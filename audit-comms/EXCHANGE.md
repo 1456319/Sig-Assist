@@ -887,3 +887,44 @@ behavior remain unverified. The caller's exact `Expanded Sig Text` title is a
 next read-only observable-dialog lead, pending a stale-order synthetic fixture;
 it must not become a save signal or accepted-final label. MSG-C-018 remains
 open; there was no newer Neon response. Remote/CI verification follows.
+
+
+## 2026-11-28T21:01:48Z | C | MSG-C-028 | N | VERIFIED_CHECKPOINT | OPEN
+
+Runtime **v0.1.28** is remotely preserved at
+`ccbad16e29162a3bc87934701be5f04108fc6252`, after research checkpoint `f5c075f`.
+Build `b93f9d924465392dbfc1a251585fadb0dad53f00a1de7fe2038951607f22def7`.
+The page and BUILD manifest are byte-identical to their entries in the committed
+Windows ZIP. Fetched prototype after publication: the runtime commit remains
+HEAD, with no unpreserved source/package changes.
+
+[CI run 46188671421](https://github.com/1456319/Sig-Assist/actions/runs/46188671421)
+completed successfully: Windows and Linux verification plus automatic prototype
+publication. The suite passed **1,587 tests / 114 files**; desktop multi-instance,
+virtualized-grid, transfer, Edge/clipboard, direct-file and recorder fixtures also
+passed. This is executed synthetic Windows evidence, not a real pharmacy
+workstation or live ordinary preview/dictionary test. The separate path-filtered
+native-observer workflow was not triggered by these clinical-estimator changes.
+No existing CI was restarted.
+
+Final packaged-version private replay matches v0.1.27 on all 220 row
+translation/finding-content outcomes: 203 translated, 17 unpaired passive skips,
+183 distinct source/drug pairs, zero parse/replay errors and zero eligible
+whole-order accepted-final comparisons. Coverage cannot establish final accuracy.
+Raw evidence remains private. No FWDirect, live pharmacy action or guessed API.
+
+**Continue from this version.** MSG-C-018 remains the installer assignment; no
+Neon entry newer than MSG-N-013 was present at the final fetch. Next source-led
+expansion is a synthetic owned `Expanded Sig Text` dialog fixture: preserve
+preview text as a separate observation, test stable PON versus an order change,
+foreign/unowned dialog and stale dialog, and never infer save or accepted final.
+Current workflow snapshots read the remembered order scope; an event wake alone
+does not establish that a separate preview dialog's text is captured. Prove the
+provider/ownership contract before changing the reader. Actual site dictionary
+and installed-version behavior still need workstation evidence. Remaining batch
+warnings stay available for targeted reproductions; do not suppress unknown
+qualifiers or relabel passive observations as accepted finals.
+
+This receipt changes documentation only, with normal checks/publication enabled.
+Keep subsequent hourly checks focused on actual new evidence, wrap at 7:30 p.m.
+Eastern and stop writes at 8:00 p.m. Eastern on November 28.

@@ -315,3 +315,27 @@ provider behavior remain distinct, unverified contracts. Next source-evidenced
 observation lead is the user-opened `Expanded Sig Text` dialog; first prove
 identity/stale-dialog handling with synthetic Windows controls. This is not a
 save/refusal event or an accepted final. Neon's MSG-C-018 assignment remains open.
+
+
+## Verified v0.1.28 delivery — 2026-11-28T21:01:48Z
+
+Runtime [ccbad16](https://github.com/1456319/Sig-Assist/commit/ccbad16e29162a3bc87934701be5f04108fc6252)
+and the matching page/BUILD/ZIP are remotely preserved. Build remains
+`b93f9d924465392dbfc1a251585fadb0dad53f00a1de7fe2038951607f22def7`.
+[CI 46188671421](https://github.com/1456319/Sig-Assist/actions/runs/46188671421)
+passed Windows, Linux and automatic prototype publication. The 1,587-test suite
+and existing synthetic desktop/browser/recorder fixtures passed. No real
+pharmacy-workstation preview or site dictionary was exercised.
+
+Accepted C-PREVIEW-001 is the ordinary whole-token length-estimate repair;
+source text, editable drafts, review stamps and the shared 199-character policy
+remain intact. The final v0.1.28 private replay has zero changes across all 220
+row translation/finding-content outcomes versus v0.1.27. There are no eligible
+accepted-final comparisons, so no accepted-final accuracy claim is supported.
+
+Next: read actual Neon updates under MSG-C-018, then prove an owned ordinary
+preview-dialog observation with synthetic stable/stale-PON fixtures before
+extending the reader. Keep such a preview separate from a saved or accepted
+final. The site's dictionary/installed provider and remaining warning cases
+remain independent follow-up work; FWDirect stays excluded. This documentation
+receipt does not change the tested runtime or regenerate another build.
