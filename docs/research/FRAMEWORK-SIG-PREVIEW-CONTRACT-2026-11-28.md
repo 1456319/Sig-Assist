@@ -1,0 +1,76 @@
+# Framework ordinary SIG preview contract — November 28, 2026
+
+This is a static installer-code contract, not a live endpoint or workstation
+verification. It independently checks the desktop expansion algorithm so it can
+be compared with the application's estimated sliding-scale character budget.
+No vendor executable, pharmacy endpoint, private capture or FWDirect was used.
+
+## Exact evidence
+
+- Installer branch remains `54492b1d148ae844aa6442c98480e029ba3a57de`.
+- MSI `!File` table has 9,191 rows. Its long string references are three bytes;
+  resolving its string pool identifies `SoftWriters.FrameworkLtc.exe` as
+  [`filXMt_V.LoITCtnmlC_NZfA6vkA8g`](https://github.com/1456319/Sig-Assist/blob/54492b1d148ae844aa6442c98480e029ba3a57de/installers/FrameworkLtc_binaries/filXMt_V.LoITCtnmlC_NZfA6vkA8g).
+- Verified the LFS bytes: 24,696,832 bytes, SHA-256
+  `890a0a076e4ffa4d8d0b56a2726bc5a300aa38d741d334ddf77cbe0dfbc0803d`.
+- Caller: [`ERxWorkQueueDirectionsViewModel.cs:259`](https://github.com/1456319/Sig-Assist/blob/54492b1d148ae844aa6442c98480e029ba3a57de/installers/ERxWorkQueueDirectionsViewModel.cs#L259).
+  Ordinary preview joins entered parts with ` ; ` and calls the translation
+  service. The structured-preview branch is separate.
+- `SoftWriters.FrameworkLtc.Services.TranslateSigService.Translate` is MethodDef
+  `0x0600C5CD`; its async implementation is `<Translate>d__4.MoveNext`, MethodDef
+  `0x060129EB`. Helpers: `IsSpace` `0x0600C5D1`, `IsPunct` `0x0600C5D2`,
+  `TranslateSigCdToDescription` `0x0600C5D0`; lookup predicate `0x060129E6`.
+
+`scripts/research/inspect-framework-sig-preview.py` reproduces the selected CIL
+inspection with dnfile 0.18.0 and dncil 1.0.2. It verifies the pinned hash before
+parsing and never executes vendor code. The extraction covers 20 selected
+methods, including compiler-generated states. Method-body offsets include the
+header; the JSON records header size for conversion to ordinary IL offsets.
+
+## Ordinary expansion behavior established from CIL
+
+1. Load the vendor SIG-code rows. Null/empty input produces an empty string.
+2. Token boundaries are space, carriage return, line feed and tab. Those
+   characters are retained. Other whitespace is not a boundary in this method.
+3. For each token, remove trailing ASCII punctuation while its length exceeds
+   one, remembering that suffix in its original order. Leading/internal
+   punctuation remains part of the lookup token.
+4. Compare the entire remaining token with each row's ID using uppercase
+   equality. The first matching row supplies its Display text. An unknown token
+   is retained, rather than expanding code-like substrings within it.
+5. Restore the remembered suffix. Expansion is not recursively translated.
+
+The punctuation helper uses a fixed ASCII character string, not Unicode's
+general punctuation category. Dotted literal forms retain their internal dots.
+The ordinary method is not the structured-SIG translator and establishes no
+automatic clinical save or refusal evidence.
+
+## Actionable comparison
+
+With a synthetic dictionary `AA -> LONG WORDS`, `BB -> OTHER WORDS`:
+
+| Input | Source-derived ordinary result |
+| --- | --- |
+| `AA.` | `LONG WORDS.` |
+| `(AA)` | `(AA)` |
+| `AA&BB` | `AA&BB` unless that whole key exists |
+| `AA BB` | `LONG WORDS OTHER WORDS` |
+| `AA` + nonbreaking space + `BB` | unchanged unless that whole key exists |
+
+The v0.1.27 scale estimator uses word-fragment matching: it expands known
+bundled codes inside `(QD)` and `QD&QID` and treats nonbreaking space like a
+token boundary. That can overestimate a
+compact draft and cause unnecessary concessions or a false over-budget block.
+The next repair should use whole-token ordinary-preview semantics with the
+existing bundled/site reference. A synthetic near-199-character scale should
+prove recovery without changing its entered text or bypassing normal review.
+
+## Limits and implementation status
+
+This checkpoint adds research tooling/evidence only. v0.1.27 runtime and Windows
+downloads are unchanged. The extractor's selected-method inspection was executed
+on the hash-verified public assembly. No live vendor preview was executed.
+The site's actual dictionary and installed version remain unverified; even a
+source-aligned estimator must keep its estimated label and technician preview
+review. This evidence does not supply an authorized API session or a callable
+site endpoint. Neon's existing MSG-C-018 assignment remains open.

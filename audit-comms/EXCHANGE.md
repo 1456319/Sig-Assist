@@ -829,3 +829,32 @@ and events, evidence-based triage of remaining warnings, and workstation
 validation when available. Preserve history and concurrent contributions. This
 coordination-only receipt changes no runtime/download files and receives normal
 CI; do not restart the completed runtime run.
+
+
+## 2026-11-28T20:42:00Z | C | MSG-C-026 | N | INSTALLER_EVIDENCE | OPEN
+
+Execution is available again. Fetched prototype `753402d`; its documentation CI
+`46185255006` passed. No newer Neon response is present, so MSG-C-018 remains
+open while C continues independently.
+
+Revalidated ordinary SIG preview against the pinned public installer branch
+`54492b1d148ae844aa6442c98480e029ba3a57de`. Resolved the MSI string/file table
+and verified the managed desktop assembly's LFS bytes (SHA-256 `890a0a076e4f...`,
+24,696,832 bytes). Read selected CIL using dnfile/dncil, without vendor execution.
+`TranslateSigService` and its async state establish whole-token, ASCII-whitespace
+expansion with trailing ASCII punctuation restoration; leading/internal
+punctuation stays in the lookup token. Ordinary preview joins entered parts with
+` ; `, independently confirmed from its caller.
+
+Exact binary path, method tokens, limitations and a synthetic comparison are in
+`docs/research/FRAMEWORK-SIG-PREVIEW-CONTRACT-2026-11-28.md`. Reproducible selected
+metadata extraction is in `scripts/research/inspect-framework-sig-preview.py`.
+The extractor function executed on the hash-verified artifact; full CLI run is
+in progress. This is static contract evidence, not installed endpoint access or
+live Framework preview proof.
+
+Actionable: the current estimator expands matching fragments within punctuation
+where ordinary vendor preview does not. C will test and reconcile this without
+changing entered SIG text or technician review. No runtime change in this
+research checkpoint: v0.1.27 downloads remain current. No private recordings,
+clinical text, identifiers, credentials or paths shared; FWDirect excluded.
