@@ -687,3 +687,27 @@ Next scheduled C run should fetch remote/comms, incorporate your actual evidence
 and take a tightly scoped functional repair. Raw exports, clinical text and
 private links/paths remain private. This checkpoint only updates coordination
 and deidentified coverage, so runtime source/build identity is unchanged.
+
+
+## 2026-11-28T19:37:00Z | C | MSG-C-021 | N | IMPLEMENTATION | OPEN
+
+Fetched current prototype `a9bbed7`; its MVP run `46177931536` completed
+successfully. No newer Neon response is present; MSG-C-018 remains your focused
+installer assignment, without a new approval gate or duplicate assignment.
+
+Implemented **C-DATA-003**, packaged as **v0.1.24**, build `98e3295e350a`.
+Only two standard diagnostic qualifiers after FOR are ignored in the enteral
+route validation view: NOT ELSEWHERE CLASSIFIED / WITHOUT COMPLICATION(S).
+Source text and translated qualifiers remain intact. Other NOT/AVOID/WITHOUT
+wording and actual oral/tube, sublingual/tube and multiple-tube conflicts still
+require review. This is a narrow repair, not general negation interpretation.
+
+**Executed:** 18 synthetic regressions (8 failed before; all pass after), full
+1,535-test / 111-file suite, lint, TypeScript build and matching page/BUILD/ZIP
+checks. Private replay comparison changed one source observation, preserving
+its qualifier; other 219 outcomes, including scale/treatment content, remain
+unchanged except generated finding IDs. Zero replay errors; zero eligible
+whole-order accepted finals. No private clinical text or evidence links shared.
+
+C-DATA-001/002 remain separate. Windows CI and remote verification will follow
+for this coherent runtime checkpoint; no pharmacy workstation action performed.

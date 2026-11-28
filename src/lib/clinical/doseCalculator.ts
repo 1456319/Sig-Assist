@@ -41,6 +41,17 @@ function parseCountToken(token: string): number {
   return Number(upper);
 }
 
+function enteralRouteReviewText(prose: string): string {
+  const indicationAt = prose.search(/\bFOR\b/);
+  if (indicationAt < 0) return prose;
+  // These diagnostic qualifiers do not negate administration. Ignore them only
+  // in this validation view after FOR; keep the complete source for translation.
+  // Other NOT/AVOID/WITHOUT wording still requires review, including instructions
+  // that occur after the diagnosis. Do not strip the whole indication tail.
+  return prose.slice(0, indicationAt) + prose.slice(indicationAt)
+    .replace(/\b(?:NOT ELSEWHERE CLASSIFIED|WITHOUT COMPLICATIONS?)\b/g, '');
+}
+
 function quantityFromStrength(drug: string, prose: string): { count: number; label: string; total: string } | undefined {
   if (/[-/+]/.test(drug) || !/\b(?:BY MOUTH|ORALLY|PO|ENTERALLY|ETUBE)\b|\b(?:VIA|PER|BY|THROUGH)\s+(?:THE\s+)?(?:PEG|G|J|NG)[ -]?TUBE\b/.test(prose)) return undefined;
   const normalizedDrug = drug
@@ -161,7 +172,7 @@ function calculateDoseAndVolumeInternal(drugName: string, rawProse: string): Dos
   const tubeMatches = [...upperProse.matchAll(/\b(?:VIA|PER|BY|THROUGH)\s+(?:THE\s+)?(PEG|G|J|NG)[ -]?TUBE\b/g)];
   const tubeRoutes: Record<string, string> = { PEG: 'PEGT', G: 'GT', J: 'JT', NG: 'NG' };
   const tubeRoute = tubeMatches[0] ? tubeRoutes[tubeMatches[0][1]] : /\b(?:ENTERALLY|ETUBE)\b/.test(upperProse) ? 'ETUBE' : undefined;
-  if (tubeRoute && (oral || sublingual || new Set(tubeMatches.map(m => m[1])).size > 1 || /\b(?:NOT|AVOID|WITHOUT)\b/.test(upperProse))) return manualResult('Conflicting Enteral Routes');
+  if (tubeRoute && (oral || sublingual || new Set(tubeMatches.map(m => m[1])).size > 1 || /\b(?:NOT|AVOID|WITHOUT)\b/.test(enteralRouteReviewText(upperProse)))) return manualResult('Conflicting Enteral Routes');
   const enteralRoute = tubeRoute || 'PO';
   const solidRoute = tubeRoute || (sublingual ? oral ? 'PO/SL' : 'SL' : 'PO');
   const cholestyramine = resolveCholestyraminePreparation(upperDrug, fullProse, oral && !sublingual && !tubeRoute ? 'PO' : '');

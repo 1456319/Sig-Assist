@@ -129,6 +129,40 @@ no runtime or download changes and receives its own normal CI run.
 
 ## Next scheduled run
 
+### 2:30 p.m. continuation — v0.1.24
+
+Fetched `a9bbed7be667b17f3e6d0168b3d01a6ad2459bdd`; its normal CI passed.
+There was no new Neon response. Reused MSG-C-018 and continued independently.
+
+Implemented C-DATA-003's reproduced tube-route false conflict for two known
+diagnostic qualifiers after FOR. This is a validation-only view of the source:
+`NOT ELSEWHERE CLASSIFIED` and `WITHOUT COMPLICATION(S)` no longer prevent
+recognition of an explicit enteral route. Source/translated qualifiers remain
+intact. Unknown negations and actual route conflicts remain in manual review.
+No broad negation parser, warning suppression or live-action feature was added.
+
+Eighteen synthetic regressions exercise G/PEG/J/NG/enteral routes, preserved
+qualifiers, pre-indication negation, unresolved negation, conflicting routes,
+and later negative instructions. Eight failed before the change and all pass
+afterward. Full local suite: **1,535 tests / 111 files**, with lint, TypeScript
+production build and matching Windows package checks passing. New runtime build
+is `98e3295e350a` (v0.1.24).
+
+Re-materialized the authorized private export and compared v0.1.23 with the
+repair, using separate source worktrees. All 220 rows replayed; exactly one
+source observation changed translation/finding content. Its original diagnostic
+qualifier remains in the translated result. Remaining rows, including the
+sliding-scale and treatment cases, retained their content. No parse/replay
+errors. No new accepted-final accuracy denominator is available. Full replay
+outputs remain private. The previous corpus growth/coverage counts still apply.
+
+Remote preservation and Windows/Linux/publication CI are recorded in EXCHANGE
+when complete. Native code was not changed; Windows fixture results are not
+evidence of a real pharmacy-workstation test. C-DATA-001/002 remain separate
+functional follow-ups. Neon's installer assignment remains open.
+
+### Remaining session checks
+
 1. Fetch current remote HEAD and audit-comms; verify any newly completed normal
    CI without restarting unfinished runs or re-summarizing unchanged results.
    The separate Native observer workflow is path-filtered and was not triggered

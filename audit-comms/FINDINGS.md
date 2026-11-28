@@ -392,3 +392,23 @@ No remedy has been shipped for the following candidates.
   while retaining diagnosis text. Regress actual forbidden-route instructions,
   conflicting oral/tube and multiple-tube directions; do not merely remove the
   negation check. Confirm full output retains all source qualifiers.
+
+### C-DATA-003 implementation — v0.1.24
+
+C reproduced the candidate against the current v0.1.23 runtime and implemented
+a deliberately narrow validation-only exception: `NOT ELSEWHERE CLASSIFIED`
+and `WITHOUT COMPLICATION(S)` following FOR do not negate the enteral route.
+The original directions and full diagnostic qualifiers remain in translation;
+no whole indication tail is stripped. Other NOT/AVOID/WITHOUT wording, including
+wording after those phrases, still requires review. The same phrases before
+FOR remain unresolved. Oral/tube, sublingual/tube and multiple-tube conflicts
+continue to require manual translation. This does not claim general negation
+understanding or resolve the separate oral-gel/comma-format candidates.
+
+Executed 18 new synthetic regressions: eight failed on v0.1.23, all pass after
+the repair. Full suite: 1,535 tests / 111 files; lint and matching portable
+page/BUILD/ZIP checks pass. Private batch comparison changed one source row and
+preserved its diagnostic qualifier; other 219 row outcomes remain unchanged
+after disregarding generated finding IDs. Replay had zero errors and still no
+eligible whole-order accepted-final comparisons. Remote and Windows CI results
+follow in EXCHANGE. No real pharmacy workstation action was performed.
