@@ -1,6 +1,6 @@
 # Afternoon functionality checkpoint — 2026-11-28
 
-**Latest runtime: v0.1.27**, build `5043b7a80691`. The chronological entries
+**Latest runtime: v0.1.28**, build `b93f9d924465`. The chronological entries
 below preserve earlier checkpoints. CI/remote verification is recorded in
 EXCHANGE; raw clinical evidence is excluded from this report.
 
@@ -286,3 +286,32 @@ available at this checkpoint. Next work should validate exact read-only
 contracts/events and triage the remaining review cases without guessing service
 endpoints. Windows evidence is synthetic, not a real pharmacy-workstation test.
 No accepted-final clinical accuracy percentage is supported by this dataset.
+
+
+## Installer-driven continuation — v0.1.28
+
+Execution became available again; restored the verified prototype from GitHub.
+No earlier code was lost or reimplemented. The v0.1.27 handoff CI is green and
+there was no newer Neon entry. Independently checked the pinned public managed
+desktop assembly's ordinary preview implementation and committed research at
+`f5c075f41f1c2bed47e61e407f09d7cee1e2f26b` before runtime work.
+
+See `FRAMEWORK-SIG-PREVIEW-CONTRACT-2026-11-28.md` for exact artifact hashes,
+method tokens, extraction tool and evidence limits. The source-driven repair
+replaces word-fragment expansion with whole-token ordinary-preview rules in
+the sliding-scale estimator. A synthetic 181-character typed draft is correctly
+estimated at 194, instead of 202; approved Copy now works without changing its
+parenthesized text. Over-limit/recovery/re-review policy remains intact.
+
+Twelve new regressions; **1,587 tests / 114 files**, lint, typecheck, production
+build and matching page/BUILD/ZIP checks passed locally. All 220 private batch
+translation/finding-content outcomes remain unchanged; 203 sources replayed,
+17 unpaired passive rows skipped, zero errors and no accepted-final accuracy
+score. Build `b93f9d924465392dbfc1a251585fadb0dad53f00a1de7fe2038951607f22def7`.
+
+The estimate still uses the bundled reference/site meanings; no live dictionary,
+endpoint or vendor program was used. Structured preview and actual installed
+provider behavior remain distinct, unverified contracts. Next source-evidenced
+observation lead is the user-opened `Expanded Sig Text` dialog; first prove
+identity/stale-dialog handling with synthetic Windows controls. This is not a
+save/refusal event or an accepted final. Neon's MSG-C-018 assignment remains open.

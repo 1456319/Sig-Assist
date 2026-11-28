@@ -1,5 +1,6 @@
 import { SIG_CODE_REFERENCE } from './sigCodeReference';
 import type { AbnormalityFinding } from './types';
+import { createOrdinarySigExpander } from './ordinarySigPreview';
 
 export const SCALE_SIG_LIMIT = 199;
 // Framework ordinary PreviewSig joins StructuredSigDocuments with this delimiter.
@@ -10,6 +11,7 @@ const siteExpansions: Record<string, string> = {
   CBS: 'CHECK BLOOD SUGAR',
   SS: 'AND INJECT SUBCUTANEOUSLY ACCORDING TO SLIDING SCALE',
 };
+const expandScaleSig = createOrdinarySigExpander(Object.entries({ ...SIG_CODE_REFERENCE, ...siteExpansions }));
 export type ScaleConcession = 'spacing' | 'diagnosis' | 'literal_ss' | 'literal_cbs';
 export interface ScaleSigMeasurement {
   rawLength: number;
@@ -24,8 +26,7 @@ export interface ScaleSigBudget extends ScaleSigMeasurement {
 export const isSlidingScaleSig = (sig: string) => /^(?:CBS|C\.B\.S\.)\s+.+?\s+(?:SS|S\.S\.)(?:\s|(?=[<>\d]))/i.test(sig.trim());
 
 export function estimateScaleExpansion(sig: string): string {
-  return sig.toUpperCase().replace(/\b(?:C\.B\.S\.|S\.S\.)|\b[A-Z0-9]+(?:[/-][A-Z0-9]+)*\b/g,
-    token => /^(?:C\.B\.S\.|S\.S\.)$/.test(token) ? token : siteExpansions[token] ?? SIG_CODE_REFERENCE[token] ?? token);
+  return expandScaleSig(sig.toUpperCase());
 }
 
 /** Measure the actual editable parts without changing spacing, codes or instructions. */

@@ -14,6 +14,19 @@ const session = { orders: [], setOrders: vi.fn(), exclusions: [], setExclusions:
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
 describe('editable shared insulin scale budget', () => {
+  it('allows an approved 194-character ordinary preview without changing its parenthesized token', async () => {
+    const source = 'Synthetic sliding scale directions';
+    const draft = 'C.B.S. QID S.S. ' + 'X'.repeat(160) + ' (QD)';
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
+    render(<ReviewContext.Provider value={session}><SigReviewPanel source={source} suggestion={draft} draft={draft}
+      approved={reviewStamp(source, draft, [])} warnings={[]} onEdit={vi.fn()} onApprove={vi.fn()} /></ReviewContext.Provider>);
+    expect(screen.queryByRole('alert')).toBeNull();
+    const copy = screen.getByRole('button', { name: 'Copy reviewed SIG' }) as HTMLButtonElement;
+    expect(copy.disabled).toBe(false);
+    fireEvent.click(copy);
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith(draft));
+  });
   it('counts entered parts together, excludes the unified preview, and follows technician edits', () => {
     const first = 'CBS QID SS 150-200=2U';
     const second = 'PLUS3U QID ' + 'X'.repeat(95);

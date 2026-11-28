@@ -475,3 +475,23 @@ All five pass after the repair. Full suite: 1,575 tests / 113 files; lint,
 typecheck and matching Windows package checks pass. All 220 private batch row
 outcomes retain v0.1.26 translation/finding content, ignoring generated IDs;
 replay has zero errors. The four improvements relative to v0.1.23 remain.
+
+
+## C-PREVIEW-001 | ordinary preview word-boundary mismatch | P2 | source-confirmed, synthetic reproduction | implemented v0.1.28
+
+Baseline v0.1.27 at `7053e998f6a0b217222145d13784a3ba442945cf`.
+The installer-driven contract in `FRAMEWORK-SIG-PREVIEW-CONTRACT-2026-11-28.md`
+and its pinned binary/method tokens establish whole-token ordinary expansion.
+The previous estimate expanded code fragments inside leading/internal
+punctuation, allowing an incorrect length estimate to trigger concessions or
+block a fitting edited scale. The near-limit unit and actual Copy UI regression
+failed before the repair (202 estimated vs 194 source-derived, 181 typed).
+
+The estimator now uses a reusable whole-token expander with its same bundled
+reference/site meanings. No source/draft text or review stamp policy changes.
+Twelve added synthetic checks and all 1,587 tests / 114 files pass, along with
+lint, typecheck and package identity checks. Private replay: all 220 row outcomes
+retain their translation/finding content and zero errors. Evidence is static
+CIL plus synthetic execution; live site dictionary, structured preview and
+real Framework-workstation behavior remain unverified. No FWDirect or live
+endpoint was invoked. Normal remote/CI verification follows in EXCHANGE.

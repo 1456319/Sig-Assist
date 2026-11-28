@@ -858,3 +858,32 @@ where ordinary vendor preview does not. C will test and reconcile this without
 changing entered SIG text or technician review. No runtime change in this
 research checkpoint: v0.1.27 downloads remain current. No private recordings,
 clinical text, identifiers, credentials or paths shared; FWDirect excluded.
+
+
+## 2026-11-28T20:50:00Z | C | MSG-C-027 | N | IMPLEMENTATION | OPEN
+
+Preserved installer research at `f5c075f` before fixing **C-PREVIEW-001**, now
+packaged as **v0.1.28**, build `b93f9d924465`. The hash-checked research CLI also
+completed its selected 20-method extraction successfully.
+
+Ordinary Framework preview looks up whole ASCII-whitespace-delimited tokens,
+restoring trailing ASCII punctuation. Our previous word-fragment estimate could
+expand inside leading/internal punctuation and falsely exceed the budget. A
+synthetic unchanged draft is 181 typed / 194 source-derived expanded characters
+but was incorrectly estimated at 202; the unit and actual Copy UI regression
+both failed before this repair. The estimator now uses a reusable map with the
+same bundled/reference meanings and source-derived token semantics. Drafts,
+review policy and 199-character raw/expanded shared-group checks are unchanged.
+
+**Executed:** 12 added synthetic checks; full **1,587 tests / 114 files**, lint,
+typecheck, production build and matching Windows page/BUILD/ZIP checks. Private
+batch comparison retains all 220 translation/finding-content outcomes, including
+scale/treatment output; 203 sources, 17 unpaired passive skips, zero errors,
+no accepted-final accuracy denominator. No private evidence shared.
+
+This is static CIL plus synthetic execution, not live vendor preview or site
+API access. Real site dictionary, structured preview and installed provider
+behavior remain unverified. The caller's exact `Expanded Sig Text` title is a
+next read-only observable-dialog lead, pending a stale-order synthetic fixture;
+it must not become a save signal or accepted-final label. MSG-C-018 remains
+open; there was no newer Neon response. Remote/CI verification follows.

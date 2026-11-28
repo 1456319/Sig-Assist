@@ -3,6 +3,13 @@ import { compactScaleSpacing, estimateScaleExpansion, fitSlidingScaleBudget, mea
 
 const padded = (size: number) => `CBS QID SS 150-200=2U ${'X'.repeat(size)} FDM2`;
 describe('site scale concessions use the expanded shared budget', () => {
+  it('does not falsely reject a fitting scale by expanding a code inside a parenthesized token', () => {
+    const draft = 'C.B.S. QID S.S. ' + 'X'.repeat(160) + ' (QD)';
+    const ordinaryPreview = 'C.B.S. FOUR TIMES A DAY S.S. ' + 'X'.repeat(160) + ' (QD)';
+    expect(ordinaryPreview.length).toBe(194);
+    expect(estimateScaleExpansion(draft)).toBe(ordinaryPreview);
+    expect(measureSlidingScaleBudget([draft]).overLimit).toBe(false);
+  });
   it('measures edited instructions exactly without applying translation concessions again', () => {
     const parts = Object.freeze([' CBS QID SS  150 - 200 = 2 U FDM2 ', ' PLUS 3 U QID ']);
     const result = measureSlidingScaleBudget(parts);

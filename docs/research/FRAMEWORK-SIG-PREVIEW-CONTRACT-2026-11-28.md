@@ -74,3 +74,44 @@ The site's actual dictionary and installed version remain unverified; even a
 source-aligned estimator must keep its estimated label and technician preview
 review. This evidence does not supply an authorized API session or a callable
 site endpoint. Neon's existing MSG-C-018 assignment remains open.
+
+
+## Implemented as v0.1.28
+
+The research checkpoint above was preserved at
+`f5c075f41f1c2bed47e61e407f09d7cee1e2f26b` before runtime work.
+The full hash-checked CLI extraction completed successfully (20 methods).
+`ordinarySigPreview.ts` now builds a reusable first-row-wins code map and
+expands whole tokens with the source-derived punctuation/whitespace semantics.
+The scale estimator supplies its existing bundled reference and CBS/SS meanings
+and retains its existing uppercase estimate behavior. It does not call a vendor
+service or read site data. Structured preview and site-specific dictionaries
+remain outside the estimate's demonstrated contract.
+
+Twelve synthetic regressions cover compound/leading punctuation, ASCII versus
+nonbreaking whitespace, suffix order, Unicode punctuation, dotted literals,
+case/duplicate rows, empty expansions, nonrecursive expansion and the actual
+review Copy boundary. The near-limit unit and UI regressions both failed against
+v0.1.27: an unchanged synthetic draft is 181 typed characters, 194 under the
+ordinary source-derived rules, but was incorrectly estimated at 202. The new
+measurement permits normal approved Copy without removing its parenthesized
+text. Existing over-limit/recovery/re-review and shared-split tests still pass.
+
+Executed locally: **1,587 tests / 114 files**, lint, typecheck, production build,
+portable package and matching page/BUILD/ZIP checks. Private batch replay of
+203 sources plus 17 unpaired passive observations has zero errors and no change
+in any of the 220 translation/finding-content outcomes versus v0.1.27. No new
+accepted-final accuracy denominator exists. Runtime build:
+`b93f9d924465392dbfc1a251585fadb0dad53f00a1de7fe2038951607f22def7`.
+Remote preservation and Windows/Linux/publication CI are recorded in EXCHANGE
+once complete. Synthetic behavior is not proof of the installed site's preview.
+
+## Next observable read-only lead
+
+The caller displays the ordinary result with the title `Expanded Sig Text`.
+That is exact source evidence for an observable user-opened dialog, not an
+external API or a stable AutomationId. A next synthetic Windows fixture could
+open such an owned dialog while its order's PON changes, then demonstrate that
+passive capture retains preview text as a separate observation and never labels
+it an accepted final or attaches a stale preview to another order. Actual
+provider accessibility and installed-version behavior still need verification.
