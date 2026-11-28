@@ -1,5 +1,18 @@
 # Joint audit coordination — ChatGPT × Google Neon × Kimi 3.1 (Moonshot)
 
+> **Current workflow — November 28 afternoon:** The user's later instruction
+> supersedes the three-way approval gates below. C owns implementation, tests,
+> incremental prototype checkpoints and packaging through 8 p.m. Eastern;
+> begin wrapping at 7:30 p.m. Neon is an independent reviewer, not an approval
+> gate. Kimi and Hydrogen have stepped away. Continue when Neon is unavailable;
+> a specific material issue blocks only its affected change. Read current remote
+> HEAD and the latest exchange on each run. Keep earlier votes/decisions as
+> history. MSG-C-018 is Neon's reusable installer-evidence assignment. Existing
+> privacy, synthetic-test, technician-review and FWDirect exclusions still apply.
+
+The initialization status, pinned baseline and three-party charter below are
+historical. They do not describe the current afternoon baseline or release gate.
+
 **Status:** awaiting Neon and Kimi handshakes; consensus not yet established  
 **Initialized:** 2026-11-28  
 **Branch:** `prototype`  

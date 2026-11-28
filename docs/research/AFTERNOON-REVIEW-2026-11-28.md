@@ -77,7 +77,8 @@ schedule and retained source qualifiers were preserved in those cases. Wound
 sites, routine/PRN separation, shift/weekday qualifiers and dressing conditions
 were retained. This focused review is not a clinical accuracy score for all
 183 cases. Several wound cases still carry generic Missing Frequency warnings;
-retain them until a separately tested source/schedule-specific repair exists.
+these come from the PRN branch without a stated interval, so no broad warning
+suppression is justified.
 Other warning categories include retained wording, additional instructions,
 unverified doses/routes, conflicting durations/routes and non-scale length.
 
@@ -87,10 +88,51 @@ IDs varied; compare clinical content separately). This repair changes review
 and transfer eligibility, not translated instructions. Private outputs retain
 provenance and repeated observations; unique-case extraction is a separate view.
 
-## Next checks
+Cross-batch comparison against the preceding two exports found that all 142
+earlier drug/prose pairs recur in this batch. There are **41 genuinely new
+pairs**, bringing the union to **183**, rather than 577 independent cases.
+The combined replay covers 557 source observations, three earlier technician
+confirmation records and 17 passive observations: 577 unique observation
+identities, two earlier policy snapshots, zero parse/replay errors and still
+zero eligible whole-order accepted-final comparisons. Retain build-specific
+observation history while counting corpus growth separately.
 
-1. Verify remote preservation and both CI workflows for the runtime commit;
-   append exact commit/run results to audit-comms when available.
+An additional independent field check covered **71 observations / 62 distinct
+pairs** with an explicit numeric tablet/capsule count, oral route and one of six
+simple literal routine frequencies. All compared dose-count/form, PO route and
+frequency fields matched. Conditional, weekday, meal, PRN, split and extra-action
+directions were excluded; indications and other clinical details were outside
+this check. A chewable tablet was checked against the root `1CHT = CHEW 1
+TABLET` reference. An independent band comparison also matched all **15 ordered
+lower-bound/upper-bound/unit-dose triples across four scales**. These are bounded
+semantic checks, not an accepted-final accuracy denominator.
+
+Private triage of the 25 unique cases with review warnings produced three
+separately reproduced functional improvement candidates. See `C-DATA-001` to
+`C-DATA-003` in FINDINGS. Their current fallback preserves source directions;
+they are not part of the v0.1.23 repair. Other flagged supplemental, conflicting,
+unsupported and over-length instructions remain visible for technician review.
+
+## Delivery verification at 1:49 p.m. Eastern
+
+Runtime and matching downloads are preserved at
+[`6177c5e897f6b5b04583af31b0e383e3b2bc5929`](https://github.com/1456319/Sig-Assist/commit/6177c5e897f6b5b04583af31b0e383e3b2bc5929),
+build `a8cf009579a28cca9317839152042e07e5bc7b8a00ff168518ea5c8144df7f1e`.
+All intended Git blobs were verified after fetching the remote commit.
+[MVP run 46177112590](https://github.com/1456319/Sig-Assist/actions/runs/46177112590)
+passed **Windows, Linux and prototype publication**. This includes Windows
+synthetic DocuTrack/Framework controls, DOM tests, desktop transfer fixtures,
+Edge/server/direct-file workflows, launcher and passive-recorder checks.
+It does not establish pharmacy-workstation compatibility or an accepted-final
+clinical accuracy percentage. The subsequent coordination/coverage update has
+no runtime or download changes and receives its own normal CI run.
+
+## Next scheduled run
+
+1. Fetch current remote HEAD and audit-comms; verify any newly completed normal
+   CI without restarting unfinished runs or re-summarizing unchanged results.
+   The separate Native observer workflow is path-filtered and was not triggered
+   by this UI-only repair; MVP checks includes its synthetic desktop fixtures.
 2. Read actual new Neon messages; critically validate any installer contract
    lead before implementing an adapter or adding an observable event.
 3. Triage remaining dataset review warnings against synthetic reproductions.

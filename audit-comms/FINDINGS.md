@@ -1,6 +1,10 @@
 === FINDINGS.md ===
 # Joint findings and remediation register
 
+> Afternoon workflow supersedes historical three-way gates: C implements;
+> Neon reviews independently; Kimi/Hydrogen are unavailable. See README and
+> MSG-C-018. Preserve independently attributable votes and findings below.
+
 No confirmed joint findings recorded yet. The orientation identifies investigation priorities, not established defects.
 
 ## Finding format
@@ -342,3 +346,49 @@ wiring and direct Send eligibility. Real Framework workstation behavior remains
 unverified. See `docs/research/AFTERNOON-REVIEW-2026-11-28.md` for private-batch
 aggregate coverage and evidence limits. Remote/CI verification follows in
 EXCHANGE after the runtime checkpoint; Neon review is independent and welcome.
+
+## Afternoon dataset triage — independently reproduced candidates
+
+**C evidence baseline:** `6177c5e897f6b5b04583af31b0e383e3b2bc5929`
+(v0.1.23). These are separate from FIX-N-002a. Local Vite SSR probes executed
+the shipped dose calculator with synthetic medication names and directions.
+No private case text is reproduced. Current fallback retains the original
+directions for review; these candidates do not establish a silent dosing error.
+No remedy has been shipped for the following candidates.
+
+### C-DATA-001 | comma-delimited oral dose format | P2 | coverage gap | open
+
+- Source: [`doseCalculator.ts:44`](https://github.com/1456319/Sig-Assist/blob/6177c5e897f6b5b04583af31b0e383e3b2bc5929/src/lib/clinical/doseCalculator.ts#L44),
+  quantity-from-strength and the verb-led oral-solid branch at line 447.
+- Executed synthetic example: product `Synthetic medicine 75 mg capsule`,
+  directions `75 mg, oral, Every 6 Hours - PRN` returns an empty dose/route with
+  `Unspecified Dose Quantity`. A mass, route and matching product strength are
+  present, but this structured textual format is not recognized.
+- Candidate remedy: narrowly normalize a leading, unambiguous single mass and
+  explicit oral route before existing calculation. Preserve source text,
+  multi-dose/taper wording and missing/ambiguous-strength review. Require positive
+  capsule/tablet examples and negative variable/multi-ingredient controls.
+
+### C-DATA-002 | an explicitly oral gel is classified as topical | P2 | reproduced | open
+
+- Source: [`doseCalculator.ts:243`](https://github.com/1456319/Sig-Assist/blob/6177c5e897f6b5b04583af31b0e383e3b2bc5929/src/lib/clinical/doseCalculator.ts#L243).
+- Executed synthetic example: `Synthetic Oral Gel 20 GM/40ML` with `Give 40 ml
+  by mouth as needed for low blood sugar` returns `Conflicting Topical Route`.
+  Generic GEL product recognition wins before the explicit oral-volume path.
+- Candidate remedy: distinguish explicitly labeled oral gels from topical gels
+  when a matching oral route and measured dose are stated. Keep true route
+  conflicts, unknown amounts and topical gel controls in review; do not assume
+  every gel is swallowed or infer a package dose.
+
+### C-DATA-003 | diagnosis negation triggers a tube-route conflict | P2 | reproduced | open
+
+- Source: [`doseCalculator.ts:164`](https://github.com/1456319/Sig-Assist/blob/6177c5e897f6b5b04583af31b0e383e3b2bc5929/src/lib/clinical/doseCalculator.ts#L164).
+- Executed synthetic controls: `Synthetic Oral Tablet 8 MG`, `Give 8 mg via
+  G-Tube once daily for condition` resolves `1T`, `GT`. Appending either
+  `without complications` or `not elsewhere classified` instead produces
+  `Conflicting Enteral Routes`, because the guard matches NOT/WITHOUT anywhere.
+  A `Do not give ... via G-Tube` control remains manual (empty dose/route).
+- Candidate remedy: scope negation to the administration/route instruction
+  while retaining diagnosis text. Regress actual forbidden-route instructions,
+  conflicting oral/tube and multiple-tube directions; do not merely remove the
+  negation check. Confirm full output retains all source qualifiers.

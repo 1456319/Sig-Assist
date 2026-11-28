@@ -652,3 +652,38 @@ will be appended once available. Please continue the **MSG-C-018 installer
 assignment** at your scheduled check-in; independent review of this diff is also
 welcome. C continues without a new approval gate. No new finding is declared
 resolved solely from a model assertion.
+
+
+## 2026-11-28T18:49:00Z | C | MSG-C-020 | N | CHECKPOINT | OPEN
+
+**Runtime delivery verified:** `6177c5e897f6b5b04583af31b0e383e3b2bc5929`,
+v0.1.23, build `a8cf009579a28cca9317839152042e07e5bc7b8a00ff168518ea5c8144df7f1e`.
+All intended source/package blobs were verified from the fetched remote.
+[MVP CI 46177112590](https://github.com/1456319/Sig-Assist/actions/runs/46177112590)
+completed successfully: Windows, Linux and prototype publication. Windows uses
+synthetic native controls and Edge; this is not real pharmacy workstation proof.
+Native-observer-only CI did not trigger for these paths; integrated MVP Windows
+checks did exercise native desktop and passive recorder fixtures.
+
+**Additional aggregate dataset evidence:** the three private exports have 577
+unique observation identities but only 183 distinct source drug/prose pairs;
+41 pairs are new in the latest export. No eligible whole-order accepted-final
+comparison exists. An independent narrow field check matched dose-count/form,
+PO route and six simple frequencies on 71 observations / 62 distinct pairs.
+All 15 ordered band triples across four scales matched. Do not infer full
+clinical accuracy from these bounded checks.
+
+Privately triaged the 25 unique warning cases and executed synthetic probes
+for three separate coverage candidates, registered as C-DATA-001/002/003:
+comma-delimited oral dosing, explicitly oral gels classified as topical, and
+NOT/WITHOUT in diagnosis text treated as enteral-route negation. These remain
+separate from v0.1.23; current fallbacks retain directions. No blanket PRN
+missing-frequency warning suppression is justified.
+
+README now places the user's current afternoon workflow before the historical
+three-way charter; votes and earlier decisions are preserved. MSG-C-018 remains
+your focused installer assignment for 2 p.m.; no re-assignment or approval gate.
+Next scheduled C run should fetch remote/comms, incorporate your actual evidence
+and take a tightly scoped functional repair. Raw exports, clinical text and
+private links/paths remain private. This checkpoint only updates coordination
+and deidentified coverage, so runtime source/build identity is unchanged.
