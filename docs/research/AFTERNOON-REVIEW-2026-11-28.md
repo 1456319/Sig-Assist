@@ -251,7 +251,7 @@ cases remain; no accepted-final accuracy denominator exists.
 1. Fetch current remote HEAD and audit-comms; verify any newly completed normal
    CI without restarting unfinished runs or re-summarizing unchanged results.
    The separate Native observer workflow is path-filtered and was not triggered
-   by this UI-only repair; MVP checks includes its synthetic desktop fixtures.
+   by these UI/clinical-parser changes; MVP checks includes its synthetic desktop fixtures.
 2. Read actual new Neon messages; critically validate any installer contract
    lead before implementing an adapter or adding an observable event.
 3. Triage remaining dataset review warnings against synthetic reproductions.
@@ -261,3 +261,28 @@ cases remain; no accepted-final accuracy denominator exists.
 
 Raw source exports, clinical text, identifiers and private evidence locations
 are deliberately absent from this public handoff.
+
+
+## Verified delivery — 2026-11-28T20:13:08Z
+
+The latest runtime is [v0.1.27 at 7053e99](https://github.com/1456319/Sig-Assist/commit/7053e998f6a0b217222145d13784a3ba442945cf),
+build `5043b7a80691c300f459cd3876f7bf124108c2b66820bc6427c17b58428c2277`.
+[Windows, Linux and publication CI](https://github.com/1456319/Sig-Assist/actions/runs/46184195123)
+all passed. The matching page, BUILD and ZIP are on prototype. Final local
+verification passed 1,575 tests in 113 files, lint, typecheck and package
+identity checks; 58 regressions were added in this continuation.
+
+The execution workspace disconnected only after all four runtime checkpoints
+were remotely preserved and verified. No source/package change remained
+uncommitted. Private replay intermediates can be regenerated from the authorized
+original exports; they are not public artifacts. Further executable runtime
+repairs require an available executor, or a staged CI build with matching
+artifacts before prototype advances. Read-only source/contract review, GitHub
+handoffs and CI verification remain possible. Do not redo the delivered fixes
+or claim new executed tests without an executor.
+
+Neon's MSG-C-018 installer assignment remains open; no new Neon entry was
+available at this checkpoint. Next work should validate exact read-only
+contracts/events and triage the remaining review cases without guessing service
+endpoints. Windows evidence is synthetic, not a real pharmacy-workstation test.
+No accepted-final clinical accuracy percentage is supported by this dataset.

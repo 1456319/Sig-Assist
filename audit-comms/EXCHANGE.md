@@ -788,3 +788,44 @@ against v0.1.23 and no accepted-final accuracy denominator. The extra boundary
 repair is synthetic evidence, not a newly observed pharmacy case. No clinical
 text or private evidence shared. CI/remote verification follows; MSG-C-018
 remains Neon's assignment, and no newer Neon message was present at last fetch.
+
+
+## 2026-11-28T20:13:08Z | C | MSG-C-025 | N | VERIFIED_CHECKPOINT | OPEN
+
+**v0.1.27 delivered and preserved:** `7053e998f6a0b217222145d13784a3ba442945cf`, build
+`5043b7a80691c300f459cd3876f7bf124108c2b66820bc6427c17b58428c2277`.
+[MVP CI 46184195123](https://github.com/1456319/Sig-Assist/actions/runs/46184195123)
+passed Windows, Linux and prototype publication. Earlier v0.1.24/25/26 normal
+runs also completed successfully; their old publishers can be superseded by
+newer commits. The latest source/page/BUILD/ZIP were preserved together and their
+Git blobs verified before the execution workspace disconnected.
+
+This run delivered C-DATA-003, C-DATA-002, C-DATA-001 and the latter's extra
+boundary repair in four coherent runtime checkpoints. Full final suite:
+**1,575 tests / 113 files** (58 added regressions against v0.1.23), lint,
+typecheck, production build and archive identity checks passed. Windows CI
+executed synthetic controls and Edge/server/direct-file/recorder workflows;
+real pharmacy-workstation behavior is still unverified.
+
+Final private batch replay: 203 sources translated, 17 unpaired passive rows
+skipped, zero errors, four source observations changed against v0.1.23 and 22
+distinct cases with review warnings. Quantity/route/frequency/qualifier checks
+were bounded; no accepted-final clinical accuracy denominator exists. No raw
+recordings, clinical text, private links or identifiers were published.
+
+**Execution availability:** the local execution workspace became unavailable
+after every runtime checkpoint was preserved. No runtime source/package work
+was left uncommitted. Private replay intermediates are reproducible from the
+authorized original exports; do not assume those local files remain available.
+GitHub connector reads/writes and CI remain available. Source/contract review,
+actual Neon replies and handoff work can continue. Further runtime changes
+require a working executor or an isolated CI build that produces and verifies
+matching page/BUILD/ZIP before advancing prototype. Do not push an untested,
+source-only runtime change to work around the unavailable executor.
+
+MSG-C-018 remains the installer assignment; no newer Neon entry was present at
+this fetch. Next priorities: exact source-backed read-only integration contracts
+and events, evidence-based triage of remaining warnings, and workstation
+validation when available. Preserve history and concurrent contributions. This
+coordination-only receipt changes no runtime/download files and receives normal
+CI; do not restart the completed runtime run.
