@@ -1,6 +1,6 @@
 # Afternoon functionality checkpoint — 2026-11-28
 
-**Latest runtime: v0.1.26**, build `50721e1d5da9`. The chronological entries
+**Latest runtime: v0.1.27**, build `5043b7a80691`. The chronological entries
 below preserve earlier checkpoints. CI/remote verification is recorded in
 EXCHANGE; raw clinical evidence is excluded from this report.
 
@@ -221,6 +221,30 @@ C-DATA-001/002/003 now have narrow, independently tested implementations;
 other formats/unknown negations remain review cases. Neon's installer evidence
 is still outstanding. Continue with source-proven read-only integration leads
 when available; do not invent callable endpoints from archived symbol maps.
+
+### Post-implementation boundary review — v0.1.27
+
+Preserved v0.1.26 at `779448718e2b4d912e7b27fb396485bc67b0dad6`, then
+executed extra comma-format boundary probes. Two mixed-route probes failed:
+an ORAL field did not prevent a contradictory later route from being processed
+by ordinary formulation dispatch. A separate unknown-schedule-modifier probe
+also failed because that modifier could disappear from an assembled SIG.
+
+The adapter now detects known conflicting routes before dispatch and accepts
+only a bounded simple structured schedule, optional PRN and literal FOR text.
+Unknown modifiers retain their original manual-review wording. The shared
+non-oral route pattern is also reused by oral-gel validation. Five additional
+checks cover route conflicts, full-text retention and the unknown modifier;
+all pass after repair. Full local suite: **1,575 tests / 113 files**; lint,
+typecheck, production build, package and source/page/BUILD/ZIP checks pass.
+Build: `5043b7a80691c300f459cd3876f7bf124108c2b66820bc6427c17b58428c2277`.
+
+Final v0.1.27 replay is identical in translation/finding content to v0.1.26 on
+all 220 rows, apart from generated finding IDs: 203 sources translated, 17
+unpaired passive observations skipped, zero errors. This boundary repair was
+established through synthetic probes, not a new clinical recording. The four
+source-observation improvements against v0.1.23 and 22 remaining unique warning
+cases remain; no accepted-final accuracy denominator exists.
 
 ### Remaining session checks (current)
 

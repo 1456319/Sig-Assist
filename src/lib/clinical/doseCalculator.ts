@@ -33,6 +33,8 @@ const WORD_TO_NUM: Record<string, number> = {
   TEN: 10,
 };
 
+const NON_ORAL_ROUTE = /\b(?:TOPICAL(?:LY)?|TPCL|BUCCAL(?:LY)?|DENTAL|SUBLINGUAL(?:LY)?|SL|SUBCUTANEOUS(?:LY)?|SQ|SC|SUBQ|INTRAVENOUS(?:LY)?|IV|INTRAMUSCULAR(?:LY)?|IM|RECTAL(?:LY)?|PR|VAGINAL(?:LY)?|PV|ENTERALLY|ETUBE|INHAL(?:E|ATION|ED)|NEB(?:ULI[ZS]ER)?|(?:PEG|G|J|NG)[ -]?TUBE)\b/;
+
 function parseCountToken(token: string): number {
   const upper = token.trim().toUpperCase();
   if (WORD_TO_NUM[upper] !== undefined) {
@@ -52,14 +54,20 @@ function enteralRouteReviewText(prose: string): string {
     .replace(/\b(?:NOT ELSEWHERE CLASSIFIED|WITHOUT COMPLICATIONS?)\b/g, '');
 }
 
-function oralSolidDoseText(drug: string, prose: string): string {
-  if (!/\b(?:TABLETS?|TABS?|CAPSULES?|CAPS?)\b/.test(drug)) return prose;
+function oralSolidDoseText(drug: string, prose: string): { text: string; issue?: string } {
+  const original = { text: prose };
+  if (!/\b(?:TABLETS?|TABS?|CAPSULES?|CAPS?)\b/.test(drug)) return original;
   const dose = prose.match(/^(\d+(?:\.\d+)?)\s*(MCG|MEQ|MG|GM|G)\s*,\s*ORAL\s*,\s*(?=\S)/);
+  if (dose && NON_ORAL_ROUTE.test(prose)) return { text: prose, issue: 'Conflicting Oral Routes' };
   // Recognize only this explicit source format and one stated mass. The existing
   // strength/formulation checks still decide whether a quantity can be derived.
   // Multiple masses (e.g. a taper) keep their original manual-review path.
-  if (!dose || [...prose.matchAll(/\b\d+(?:\.\d+)?\s*(?:MCG|MEQ|MG|GM|G)\b/g)].length !== 1) return prose;
-  return `GIVE ${dose[1]} ${dose[2]} BY MOUTH ${prose.slice(dose[0].length)}`;
+  if (!dose || [...prose.matchAll(/\b\d+(?:\.\d+)?\s*(?:MCG|MEQ|MG|GM|G)\b/g)].length !== 1) return original;
+  const schedule = prose.slice(dose[0].length);
+  // This adapter accepts the documented simple structured schedule, not arbitrary
+  // prose. Unknown modifiers must remain visible in the manual-review fallback.
+  if (!/^(?:EVERY \d+ HOURS?|Q\d+H|ONCE (?:A DAY|DAILY)|TWICE (?:A DAY|DAILY)|\d+ TIMES? (?:(?:A|PER) DAY|DAILY)|DAILY)(?:\s*(?:-\s*)?(?:PRN|AS NEEDED))?(?:\s+FOR\b[\s\S]*)?$/.test(schedule)) return { text: prose, issue: 'Unrecognized Oral Dose Schedule' };
+  return { text: `GIVE ${dose[1]} ${dose[2]} BY MOUTH ${schedule}` };
 }
 
 function quantityFromStrength(drug: string, prose: string): { count: number; label: string; total: string } | undefined {
@@ -88,7 +96,9 @@ function quantityFromStrength(drug: string, prose: string): { count: number; lab
 function calculateDoseAndVolumeInternal(drugName: string, rawProse: string): DoseCalculationResult {
   const upperDrug = drugName.toUpperCase();
   const fullProse = normalizeNumericDirections(rawProse);
-  const upperProse = oralSolidDoseText(upperDrug, normalizeNumericDirections(splitSupplementalDirections(rawProse).primary));
+  const primaryProse = normalizeNumericDirections(splitSupplementalDirections(rawProse).primary);
+  const doseProse = oralSolidDoseText(upperDrug, primaryProse);
+  const upperProse = doseProse.text;
   const abnormalities: AbnormalityFinding[] = [];
 
   if (!rawProse.trim()) {
@@ -124,6 +134,7 @@ function calculateDoseAndVolumeInternal(drugName: string, rawProse: string): Dos
     abnormalities: [...abnormalities, { id: `abn_manual_${Date.now()}`, tier: 'uncorrected_gap', title,
       message: 'Dose or formulation needs review. Recognized directions may be abbreviated; unrecognized wording is retained without guessing a dose or dosage form.', trigger: rawProse.trim() }],
   });
+  if (doseProse.issue) return manualResult(doseProse.issue);
   if (/^(?:(?:GIVE|TAKE|ADMINISTER|INSTILL|INSERT|APPLY|INHALE|USE)\s+)?-\s*\d/.test(upperProse)) return manualResult('Invalid Negative Dose');
 
   // ORAL GEL is a product label, not a topical application. Support only an
@@ -132,7 +143,7 @@ function calculateDoseAndVolumeInternal(drugName: string, rawProse: string): Dos
   const oralGel = /\bORAL\s+GEL\b/.test(upperDrug);
   if (oralGel) {
     const measuredOralDose = /^(?:GIVE|TAKE|ADMINISTER)\s+\d+(?:\.\d+)?\s*(?:ML|MILLILITERS?)\s+(?:BY MOUTH|ORALLY|PO)\b/.test(upperProse);
-    const otherRoute = /\b(?:TOPICAL(?:LY)?|TPCL|BUCCAL(?:LY)?|DENTAL|SUBLINGUAL(?:LY)?|SL|SUBCUTANEOUS(?:LY)?|SQ|SC|SUBQ|INTRAVENOUS(?:LY)?|IV|INTRAMUSCULAR(?:LY)?|IM|RECTAL(?:LY)?|PR|VAGINAL(?:LY)?|PV|ENTERALLY|ETUBE|INHAL(?:E|ATION|ED)|NEB(?:ULI[ZS]ER)?|(?:PEG|G|J|NG)[ -]?TUBE)\b/.test(upperProse);
+    const otherRoute = NON_ORAL_ROUTE.test(upperProse);
     if (!measuredOralDose || otherRoute || /\b(?:TOPICAL|BUCCAL|DENTAL|INJECTABLE)\b/.test(upperDrug)) return manualResult('Unverified Oral Gel Dose or Route');
   }
 

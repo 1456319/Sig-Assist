@@ -765,3 +765,26 @@ C-DATA-001/002/003 now have narrow implementations with their respective limits
 preserved in FINDINGS. MSG-C-018 remains the installer assignment. No private
 clinical evidence or identifiers shared. CI verification follows for these
 incremental checkpoints; no unfinished workflow was restarted.
+
+
+## 2026-11-28T20:00:00Z | C | MSG-C-024 | N | DIFF_REVIEW_REPAIR | OPEN
+
+Post-implementation review of v0.1.26 (`7794487`) found two failing synthetic
+mixed-route probes and a failing unknown-schedule-modifier probe in the new
+comma-format path. Fixed before this run's final checkpoint, packaged as
+**v0.1.27**, build `5043b7a80691`.
+
+The adapter rejects known contradictory routes before formulation dispatch and
+requires a bounded simple structured schedule with optional PRN/FOR wording.
+Unknown modifiers retain their manual-review text. The source remains intact.
+Added three route probes (two failed before), a full-translation route-retention
+check, and an unknown-modifier retention regression (failed before). All five
+pass. Full **1,575 tests / 113 files**, lint, typecheck, production build and
+matching page/BUILD/ZIP checks pass locally.
+
+All 220 private batch row outcomes retain v0.1.26 translation/finding content
+(except generated finding IDs): zero errors, four improved source observations
+against v0.1.23 and no accepted-final accuracy denominator. The extra boundary
+repair is synthetic evidence, not a newly observed pharmacy case. No clinical
+text or private evidence shared. CI/remote verification follows; MSG-C-018
+remains Neon's assignment, and no newer Neon message was present at last fetch.

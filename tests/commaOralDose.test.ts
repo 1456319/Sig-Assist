@@ -38,6 +38,9 @@ describe('single comma-delimited oral mass doses with verified solid strength', 
     ['Synthetic 75 mg capsule', '75 mg, intravenous, Every 6 Hours'],
     ['Synthetic 75 mg capsule', '75 mg, Every 6 Hours'],
     ['Synthetic 75 mg capsule', '75 mg, oral, Every 6 Hours via G-Tube'],
+    ['Synthetic 75 mg capsule', '75 mg, oral, Every 6 Hours intravenously'],
+    ['Synthetic 75 mg capsule', '75 mg, oral, Every 6 Hours subcutaneously'],
+    ['Synthetic 75 mg capsule', '75 mg, oral, Every 6 Hours SL'],
     ['Synthetic 75 mg/5ml solution', '75 mg, oral, Every 6 Hours'],
   ])('does not invent a solid quantity for unsupported or conflicting input: %s / %s', (drug, source) => {
     expect(calculateDoseAndVolume(drug, source).requiresManualTranslation).toBe(true);
@@ -51,5 +54,18 @@ describe('single comma-delimited oral mass doses with verified solid strength', 
     expect(result.primarySig).toContain('150 MG');
     expect(result.primarySig).toContain('75 MG');
     expect(result.primarySig).toContain('THEN');
+  });
+
+  it('keeps both conflicting routes visible in the manual-review SIG', () => {
+    const result = translate('Synthetic 75 mg capsule', '75 mg, oral, Every 6 Hours intravenously');
+    expect(result.primarySig).toMatch(/\b(?:ORAL|PO)\b/);
+    expect(result.primarySig).toMatch(/\b(?:INTRAVENOUSLY|IV)\b/);
+    expect(result.abnormalities.some(finding => finding.title === 'Conflicting Oral Routes')).toBe(true);
+  });
+
+  it('retains an unrecognized schedule qualifier rather than dropping it during quantity conversion', () => {
+    const source = '75 mg, oral, Every 6 Hours on alternating days';
+    expect(calculateDoseAndVolume('Synthetic 75 mg capsule', source).requiresManualTranslation).toBe(true);
+    expect(translate('Synthetic 75 mg capsule', source).primarySig).toContain('ON ALTERNATING DAYS');
   });
 });

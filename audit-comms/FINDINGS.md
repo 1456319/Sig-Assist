@@ -457,3 +457,21 @@ preserved its diagnostic qualifier; other 219 row outcomes remain unchanged
 after disregarding generated finding IDs. Replay had zero errors and still no
 eligible whole-order accepted-final comparisons. Remote and Windows CI results
 follow in EXCHANGE. No real pharmacy workstation action was performed.
+
+
+#### C-DATA-001 post-implementation boundary review — v0.1.27
+
+Additional synthetic probes identified two unsupported route combinations that
+v0.1.26 could calculate after an ORAL comma field, plus an unrecognized schedule
+modifier that could be omitted by ordinary assembly. The adapter now rejects
+known contradictory routes before formulation dispatch and requires a bounded
+simple structured schedule (with optional PRN and FOR wording). Unrecognized
+modifiers retain the manual-review text. This is deliberately not a general
+natural-language schedule parser.
+
+Added three route probes (two failed before), one full-translation conflicting
+route retention check and one qualifier-retention regression (failed before).
+All five pass after the repair. Full suite: 1,575 tests / 113 files; lint,
+typecheck and matching Windows package checks pass. All 220 private batch row
+outcomes retain v0.1.26 translation/finding content, ignoring generated IDs;
+replay has zero errors. The four improvements relative to v0.1.23 remain.
