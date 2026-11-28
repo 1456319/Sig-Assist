@@ -1,6 +1,6 @@
 # Afternoon functionality checkpoint — 2026-11-28
 
-**Latest runtime: v0.1.28**, build `b93f9d924465`. The chronological entries
+**Latest runtime: v0.1.30**, build `25387d6f7fcf`. The chronological entries
 below preserve earlier checkpoints. CI/remote verification is recorded in
 EXCHANGE; raw clinical evidence is excluded from this report.
 
@@ -339,3 +339,30 @@ extending the reader. Keep such a preview separate from a saved or accepted
 final. The site's dictionary/installed provider and remaining warning cases
 remain independent follow-up work; FWDirect stays excluded. This documentation
 receipt does not change the tested runtime or regenerate another build.
+
+
+## Passive ordinary-preview capture — v0.1.29 / v0.1.30
+
+The installer-driven next step is implemented: the recorder can observe one
+readable owned ordinary `Expanded Sig Text` dialog. Existing SIG fields stay
+separate. It does not open, focus or dismiss the dialog, call vendor services,
+or infer an actual save. Unsupported/ambiguous layouts preserve explicit states.
+The local journal and optional dataset keep preview observations unpaired and
+frame-local, with no inherited PON grouping, drug/source, final or acceptance.
+An unchanged stale preview does not become a new-order example. The recording
+panel counts changed, saved unpaired previews separately.
+
+Four new recorder/journal/dataset regressions failed on v0.1.28 and pass after
+the implementation. All 1,591 local tests / 114 files, lint, typecheck and matching
+portable package checks pass. v0.1.29's Native observer CI passed the new ownership,
+foreign-process, stale-order, ambiguity and wake-up fixtures. v0.1.30 also bounds
+alias-comparison work and adds dense-body and truly modal Form probes; their
+Windows/full-publication verification follows in EXCHANGE. Build:
+`25387d6f7fcffab4eeb8ad17c717a1d03ac3ecd71a0ad70f6cb0f48268505ee0`.
+
+The private export is unchanged; latest replay retained all 220 translation/
+finding-content outcomes, 203 source translations and 17 unpaired passive skips,
+with zero errors and no accepted-final accuracy denominator. Current native-only
+boundary refinement changes no clinical translation code. Raw evidence remains
+private. Actual site/provider and structured-preview support still need separate
+workstation evidence. No new Neon response; MSG-C-018 remains open.

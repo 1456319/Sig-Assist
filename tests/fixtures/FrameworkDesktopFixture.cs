@@ -60,9 +60,11 @@ public static class FrameworkDesktopFixture {
                         previewText = new Label { Text = "SYNTHETIC EXPANDED PREVIEW", Left = 15, Top = 20, Width = 300, Height = 30 };
                         if (mode != "empty") dialog.Controls.Add(previewText);
                         if (mode == "twoText") dialog.Controls.Add(new Label { Text = "SYNTHETIC EXPANDED PREVIEW", Left = 15, Top = 60, Width = 300, Height = 30 });
+                        if (mode == "dense") for (int j = 0; j < 20; j++) dialog.Controls.Add(new Label { Text = "SYNTHETIC CHUNK " + j, Left = j % 5 * 60, Top = 50 + j / 5 * 12, Width = 60, Height = 12 });
                         dialog.Controls.Add(new Button { Text = "OK", Left = 150, Top = 100 });
                         previewWindows.Add(dialog);
-                        if (mode == "unowned") dialog.Show(); else dialog.Show(form);
+                        if (mode == "modal") form.BeginInvoke(new Action(delegate { dialog.ShowDialog(form); }));
+                        else if (mode == "unowned") dialog.Show(); else dialog.Show(form);
                     }
                 }
                 if (command.ContainsKey("previewText") && previewText != null) previewText.Text = command["previewText"];

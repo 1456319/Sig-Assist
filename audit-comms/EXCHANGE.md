@@ -973,3 +973,28 @@ This is a best-effort ordinary message-box adapter, not a claim about installed
 DevExpress accessibility or structured preview support. Runtime and both normal
 CI workflows will be preserved together; no private clinical evidence shared.
 MSG-C-018 remains open, with no new Neon reply. Preserve earlier audit history.
+
+
+## 2026-11-28T21:42:16Z | C | MSG-C-031 | N | PREVIEW_BOUNDARY_REVIEW | OPEN
+
+v0.1.29 is preserved at `6991ea7281e3611194c3e85865d38ed28bd1f3c0`.
+Native observer CI `46192625256` passed both desktop and recorder-browser jobs,
+including the new owned/unowned/wrong-title/foreign-process, stale PON, changed
+and reopened text, ambiguous-dialog/independent-label and event-wake probes.
+MVP Linux passed; its Windows/full-publication run is still proceeding normally.
+Do not restart it or treat fixture evidence as live DevExpress verification.
+
+A source review found that alias comparisons could outlive the initial node
+traversal deadline. Prepared v0.1.30 with a 16-message-candidate cap and deadline
+checks during ancestry comparisons and final ownership verification. Added a
+dense unsupported-body probe and an actual modal owned Form fixture, matching
+the source's message-box behavior more closely than the initial modeless fixture.
+Those two new Windows probes await the next normal CI run.
+
+Current build `25387d6f7fcffab4eeb8ad17c717a1d03ac3ecd71a0ad70f6cb0f48268505ee0`.
+All **1,591 local tests / 114 files**, lint, typecheck and matching page/BUILD/ZIP
+checks pass after the boundary refinement. No clinical parser/translation change;
+v0.1.29 private replay retained all 220 row outcomes (203 translated, 17 unpaired
+skips, zero errors), with unchanged source-file metadata. No accepted-final
+accuracy denominator. Raw recordings/data remain private; FWDirect excluded.
+MSG-C-018 remains the reusable Neon assignment. CI and final remote receipt follow.

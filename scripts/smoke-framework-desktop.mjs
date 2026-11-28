@@ -103,6 +103,15 @@ try {
   assert.equal((await workflow()).preview.code, 'TEXT_UNAVAILABLE', 'Independent identical labels must not be merged.');
   await command({ preview: 'empty' });
   assert.equal((await workflow()).preview.code, 'TEXT_UNAVAILABLE');
+  await command({ preview: 'dense' });
+  const denseStart = Date.now();
+  assert.equal((await workflow()).preview.code, 'READ_LIMIT');
+  assert.ok(Date.now() - denseStart < 8000, 'An unsupported dense body must not exhaust the helper deadline.');
+  await command({ preview: 'modal' });
+  const modalPreview = await workflow();
+  assert.equal(modalPreview.ok, true, JSON.stringify(modalPreview));
+  assert.equal(modalPreview.preview.text, 'SYNTHETIC EXPANDED PREVIEW');
+  assert.equal(modalPreview.preview.association, 'unpaired');
   await command({ preview: 'closed', pon: 'SYNTHETIC-1' });
   assert.equal((await workflow()).preview.code, 'NONE');
   await command({ preview: 'owned' });
@@ -351,6 +360,6 @@ try {
   assert.equal((await run({ action: 'detect', entryWindow: entry.entryWindow })).fields.sig, undefined); // custom label remains unchanged
   const unavailable = await run({ action: 'observe', key, entryWindow: { ...entry.entryWindow, id: 'replaced-window' } });
   assert.equal(unavailable.code, 'WINDOW_UNAVAILABLE');
-  console.log('Windows UI Automation passed: passive dataset association/refusals, PON detection, SIG/times read-back, reviewed transfer, readonly refusal, explicit selection, wide-tree field reach, fresh value tokens and passive focus/privacy checks.');
+  console.log('Windows UI Automation passed: owned/unowned/foreign/stale/ambiguous/modal ordinary previews and bounded capture, passive dataset association/refusals, PON detection, SIG/times read-back, reviewed transfer, readonly refusal, explicit selection, wide-tree field reach, fresh value tokens and passive focus/privacy checks.');
 
 } finally { eventWatcher?.kill(); foreignApp?.kill(); app?.kill(); await rm(folder, { recursive: true, force: true, maxRetries: 8, retryDelay: 150 }); }

@@ -163,3 +163,18 @@ implementation; all 1,591 local tests, lint, typecheck and package checks pass.
 Windows probes cover owned/unowned and foreign-process title collisions,
 stale PON, close/reopen/changed text, ambiguous dialogs/message controls and
 event wake-up. Native execution and real-provider limits are recorded in EXCHANGE.
+
+
+## Post-implementation boundary review — v0.1.30
+
+v0.1.29's Native observer workflow `46192625256` passed desktop and browser
+checks, including its new message-window capture cases. These are executed
+synthetic Windows fixtures, not the installed DevExpress message-box provider.
+The next boundary review caps message-text candidates at 16 and checks the
+one-second preview deadline during alias ancestry comparisons as well as tree
+traversal. A blocked provider call still relies on the existing helper timeout;
+this is a bounded traversal policy, not a hard real-time UIA guarantee.
+A dense-body probe requires explicit READ_LIMIT without exhausting the helper,
+and an owned ShowDialog fixture tests capture while its parent is modal-disabled.
+Those additional probes await v0.1.30 CI. Node tests, lint, typecheck and package
+checks pass locally; preview samples remain separate/unpaired and never finals.

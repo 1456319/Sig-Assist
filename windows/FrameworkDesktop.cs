@@ -1739,6 +1739,7 @@ public static class FrameworkDesktop {
                     else if (c.ControlType == ControlType.Text) value = c.Name;
                     if (value != null && value.Length > 4000) return new { code = "TEXT_UNAVAILABLE" };
                     if (!String.IsNullOrWhiteSpace(value)) candidates.Add(new KeyValuePair<AutomationElement, string>(element, value));
+                    if (candidates.Count > 16) return new { code = "READ_LIMIT" };
                 }
                 var child = TreeWalker.RawViewWalker.GetFirstChild(element); int siblings = 0;
                 if (child != null && next.Value >= 24) return new { code = "READ_LIMIT" };
@@ -1751,19 +1752,21 @@ public static class FrameworkDesktop {
             // Collapse a wrapper only when its one descendant has identical text.
             // Independent sibling texts, even identical ones, stay ambiguous.
             var unique = candidates.GroupBy(p => Id(p.Key)).Select(g => g.First()).ToArray();
-            var leaves = unique.Where(p => !unique.Any(q => Id(p.Key) != Id(q.Key) && PreviewWithin(q.Key, Id(p.Key), entry.pid))).ToArray();
+            var leaves = unique.Where(p => !unique.Any(q => Id(p.Key) != Id(q.Key) && PreviewWithin(q.Key, Id(p.Key), entry.pid, clock))).ToArray();
             if (leaves.Length != 1 || unique.Any(p => p.Value != leaves[0].Value)) return new { code = "TEXT_UNAVAILABLE" };
             var selected = leaves[0]; string text = selected.Value; object readPattern;
             string again = selected.Key.TryGetCurrentPattern(TextPattern.Pattern, out readPattern) ? DatasetDocumentText((TextPattern)readPattern, 4000, false)
                 : selected.Key.TryGetCurrentPattern(ValuePattern.Pattern, out readPattern) ? ((ValuePattern)readPattern).Current.Value : selected.Key.Current.Name;
             var finalTitle = new StringBuilder(80); GetWindowText(handleFound, finalTitle, finalTitle.Capacity);
             if (text != again || finalTitle.ToString() != "Expanded Sig Text" || !IsWindowVisible(handleFound) || !WatchOwned(handleFound, entry)
-                || Id(AutomationElement.FromHandle(handleFound)) != rootId || !PreviewWithin(selected.Key, rootId, entry.pid)) return new { code = "WINDOW_CHANGED" };
+                || Id(AutomationElement.FromHandle(handleFound)) != rootId || !PreviewWithin(selected.Key, rootId, entry.pid, clock)) return new { code = "WINDOW_CHANGED" };
             return new { code = "OK", dialogId = rootId, text, association = "unpaired", evidence = "owned_dialog_text" };
-        } catch { return new { code = "TEXT_UNAVAILABLE" }; }
+        } catch (TimeoutException) { return new { code = "READ_LIMIT" }; }
+        catch { return new { code = "TEXT_UNAVAILABLE" }; }
     }
-    static bool PreviewWithin(AutomationElement element, string ancestor, int pid) {
+    static bool PreviewWithin(AutomationElement element, string ancestor, int pid, Stopwatch clock) {
         for (int depth = 0; element != null && depth < 32; depth++) {
+            if (clock.ElapsedMilliseconds > 1000) throw new TimeoutException();
             var c = element.Current;
             if (c.ProcessId != pid || c.IsPassword || c.IsOffscreen) return false;
             if (Id(element) == ancestor) return true;
