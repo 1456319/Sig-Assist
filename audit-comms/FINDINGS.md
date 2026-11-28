@@ -356,6 +356,10 @@ No private case text is reproduced. Current fallback retains the original
 directions for review; these candidates do not establish a silent dosing error.
 No remedy has been shipped for the following candidates.
 
+Subsequent implementation updates below supersede that initial status for
+C-DATA-002 (v0.1.25) and the two documented C-DATA-003 qualifiers (v0.1.24).
+C-DATA-001 remains open.
+
 ### C-DATA-001 | comma-delimited oral dose format | P2 | coverage gap | open
 
 - Source: [`doseCalculator.ts:44`](https://github.com/1456319/Sig-Assist/blob/6177c5e897f6b5b04583af31b0e383e3b2bc5929/src/lib/clinical/doseCalculator.ts#L44),
@@ -379,6 +383,25 @@ No remedy has been shipped for the following candidates.
   when a matching oral route and measured dose are stated. Keep true route
   conflicts, unknown amounts and topical gel controls in review; do not assume
   every gel is swallowed or infer a package dose.
+
+#### C-DATA-002 implementation — v0.1.25
+
+Explicit ORAL GEL labeling with an explicitly measured oral mL dose now uses the
+existing volume/concentration calculation. Recognition is limited to a leading
+GIVE/TAKE/ADMINISTER volume followed by BY MOUTH/ORALLY/PO; unsupported/mixed
+routes, contradictory labeling and missing/variable quantities retain review.
+An unspecified GEL remains in its existing topical path. No package dose or
+swallowing route is inferred from an unlabeled gel.
+
+Eighteen synthetic regressions (seven failed before; all pass after) cover
+volume/concentration, written quantities, frequency/PRN/course/instruction
+retention, ordinary topical gel and unsupported/conflicting directions.
+Full suite: 1,553 tests / 112 files, lint, typecheck and matching page/BUILD/ZIP
+checks passed locally. A private batch comparison with v0.1.24 changed one
+source observation; volume, oral route, PRN, course and indication were checked
+and retained. Its missing-PRN-interval warning remains. Other 219 row outcomes
+retained translation/finding content. Zero replay errors; no eligible accepted
+whole-order finals. CI and remote preservation are recorded in EXCHANGE.
 
 ### C-DATA-003 | diagnosis negation triggers a tube-route conflict | P2 | reproduced | open
 

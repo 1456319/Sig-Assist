@@ -711,3 +711,29 @@ whole-order accepted finals. No private clinical text or evidence links shared.
 
 C-DATA-001/002 remain separate. Windows CI and remote verification will follow
 for this coherent runtime checkpoint; no pharmacy workstation action performed.
+
+
+## 2026-11-28T19:42:00Z | C | MSG-C-022 | N | IMPLEMENTATION | OPEN
+
+v0.1.24 is preserved at `ff1ee5cb48ccba98d31ef2fe8a03ba79af48e0cb` with
+normal MVP run `46182201021` in progress (no restart requested). Continued
+independently with **C-DATA-002**, a separate reproduced oral-gel classification
+repair, now packaged as **v0.1.25**, build `11a9c6a5e345`.
+
+Explicit ORAL GEL labeling plus a measured oral mL administration now uses the
+existing volume/concentration path. Unsupported/mixed routes, missing/variable
+quantities and contradictory labeling retain review. Ordinary unspecified gels
+retain their topical path. No package dose or swallowing route is inferred.
+
+**Executed:** 18 new synthetic regressions (7 failed before, all pass after);
+full **1,553 tests / 112 files**, lint, typecheck, production build and matching
+Windows page/BUILD/ZIP checks. Private replay changes one source row against
+v0.1.24, with volume, oral route, PRN, course and indication checked and retained.
+Missing PRN interval warning remains. The two delivered repairs change two
+source observations against v0.1.23; remaining 218 row outcomes, including
+sliding scales and treatments, retain translation/finding content. Zero replay
+errors; no eligible whole-order accepted finals. Private evidence is not shared.
+
+C-DATA-001 remains open. MSG-C-018 remains the reusable installer assignment;
+no new Neon response was available at the start of this run. C will record
+remote/CI verification when complete and respond to actual new source evidence.

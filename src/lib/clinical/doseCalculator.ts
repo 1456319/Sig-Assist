@@ -116,6 +116,16 @@ function calculateDoseAndVolumeInternal(drugName: string, rawProse: string): Dos
   });
   if (/^(?:(?:GIVE|TAKE|ADMINISTER|INSTILL|INSERT|APPLY|INHALE|USE)\s+)?-\s*\d/.test(upperProse)) return manualResult('Invalid Negative Dose');
 
+  // ORAL GEL is a product label, not a topical application. Support only an
+  // explicit measured oral dose, then reuse the existing liquid calculation.
+  // Never infer swallowing, a package quantity, or a tube/buccal/dental route.
+  const oralGel = /\bORAL\s+GEL\b/.test(upperDrug);
+  if (oralGel) {
+    const measuredOralDose = /^(?:GIVE|TAKE|ADMINISTER)\s+\d+(?:\.\d+)?\s*(?:ML|MILLILITERS?)\s+(?:BY MOUTH|ORALLY|PO)\b/.test(upperProse);
+    const otherRoute = /\b(?:TOPICAL(?:LY)?|TPCL|BUCCAL(?:LY)?|DENTAL|SUBLINGUAL(?:LY)?|SL|SUBCUTANEOUS(?:LY)?|SQ|SC|SUBQ|INTRAVENOUS(?:LY)?|IV|INTRAMUSCULAR(?:LY)?|IM|RECTAL(?:LY)?|PR|VAGINAL(?:LY)?|PV|ENTERALLY|ETUBE|INHAL(?:E|ATION|ED)|NEB(?:ULI[ZS]ER)?|(?:PEG|G|J|NG)[ -]?TUBE)\b/.test(upperProse);
+    if (!measuredOralDose || otherRoute || /\b(?:TOPICAL|BUCCAL|DENTAL|INJECTABLE)\b/.test(upperDrug)) return manualResult('Unverified Oral Gel Dose or Route');
+  }
+
   // A measured liquid is not necessarily oral. Resolve explicit inhalation first.
   const inhaled = /\bINHAL(?:E|ATION|ED)\b/.test(upperProse);
   const nebulizerProduct = !/\b(?:HFA|AEROSOL|INHALER|DISKUS)\b|\/ACT\b/.test(upperDrug) && (/\b(?:NEBULI[ZS]ATION|NEBULI[ZS]ER|DUONEB)\b/.test(upperDrug)
@@ -251,7 +261,7 @@ function calculateDoseAndVolumeInternal(drugName: string, rawProse: string): Dos
   }
 
   // Generic topical products keep application/site and never fall through to oral tablets.
-  const isTopical = /\b(?:TOPICAL(?:LY)?|TPCL)\b/.test(upperProse) || /\b(?:SHAMPOO|CREAM|CRM|OINTMENT|OINT|LOTION|GEL)\b/.test(upperDrug);
+  const isTopical = /\b(?:TOPICAL(?:LY)?|TPCL)\b/.test(upperProse) || !oralGel && /\b(?:SHAMPOO|CREAM|CRM|OINTMENT|OINT|LOTION|GEL)\b/.test(upperDrug);
   if (isTopical) {
     if (/\b(?:BY\s+MOUTH|PO|ORALLY)\b/.test(upperProse)) return manualResult('Conflicting Topical Route');
     if (!topicalAmount && /\b(?:SMALL AMOUNT|THIN LAYER|SPARINGLY|PEA[- ]SIZED|FINGERTIP)\b/.test(upperProse)) return manualResult('Topical Amount Retained');

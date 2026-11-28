@@ -161,7 +161,33 @@ when complete. Native code was not changed; Windows fixture results are not
 evidence of a real pharmacy-workstation test. C-DATA-001/002 remain separate
 functional follow-ups. Neon's installer assignment remains open.
 
-### Remaining session checks
+### Oral-gel continuation — v0.1.25
+
+Preserved v0.1.24 at `ff1ee5cb48ccba98d31ef2fe8a03ba79af48e0cb` before
+starting this separate repair. Implemented C-DATA-002 for explicit ORAL GEL
+labeling and an explicitly measured oral mL dose. This reuses the existing
+liquid volume/concentration calculation. Unsupported/mixed routes, ambiguous
+labeling and missing/variable quantities require review. Ordinary unspecified
+gels keep their topical classification; no package quantity is inferred.
+
+Eighteen synthetic regressions were executed: seven failed before the change,
+all pass afterward. They cover volume/concentration, written quantities,
+frequency, PRN, course and supplemental-instruction retention, plus topical
+and unsupported-route controls. Full local suite: **1,553 tests / 112 files**;
+lint, application typecheck, production build, package and page/BUILD/ZIP checks
+pass. Runtime: **v0.1.25**, build
+`11a9c6a5e345f000cf4c33d6bb1e9e6b9e009f8aa05043d3352fd92268c9c656`.
+
+Private comparison with v0.1.24 changed exactly one source observation. The
+entered volume, oral route, PRN, course and indication were checked and retained;
+its missing-PRN-interval warning remains appropriate. Compared with v0.1.23,
+the two repairs change two source observations in total. All other 218 row
+outcomes retain translation/finding content, ignoring generated finding IDs.
+Sliding-scale and treatment outputs are unchanged. Replay has zero errors and
+still no eligible whole-order accepted-final comparison. Raw evidence remains
+private. C-DATA-001 and the installer-evidence assignment remain open.
+
+### Remaining session checks (current)
 
 1. Fetch current remote HEAD and audit-comms; verify any newly completed normal
    CI without restarting unfinished runs or re-summarizing unchanged results.
