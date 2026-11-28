@@ -358,7 +358,8 @@ No remedy has been shipped for the following candidates.
 
 Subsequent implementation updates below supersede that initial status for
 C-DATA-002 (v0.1.25) and the two documented C-DATA-003 qualifiers (v0.1.24).
-C-DATA-001 remains open.
+C-DATA-001 is subsequently implemented for the documented single-dose format
+in v0.1.26; unsupported/multi-dose formats retain manual review.
 
 ### C-DATA-001 | comma-delimited oral dose format | P2 | coverage gap | open
 
@@ -372,6 +373,27 @@ C-DATA-001 remains open.
   explicit oral route before existing calculation. Preserve source text,
   multi-dose/taper wording and missing/ambiguous-strength review. Require positive
   capsule/tablet examples and negative variable/multi-ingredient controls.
+
+#### C-DATA-001 implementation — v0.1.26
+
+A leading single mass, explicit ORAL comma field and subsequent schedule are
+recognized in the dose calculator's validation/calculation view for a stated
+tablet/capsule product. Existing strength, combination-product, fractional
+capsule and modified-release checks determine the derived count. The source
+directions passed to schedule/indication and supplemental-instruction handling
+are unchanged. Multiple stated masses retain their manual-review path rather
+than guessing the intended phase of a taper. This is not a general comma/CSV
+parser or permission to infer an omitted route or strength.
+
+Executed 17 new synthetic regressions (five failed before; all pass after).
+Full suite: 1,570 tests / 113 files, lint, typecheck and matching Windows package
+checks pass. Private replay comparison against v0.1.25 changes two source rows;
+derived quantity, frequency and PRN presence were independently checked. The
+ambiguous multi-dose example remains retained for review. Across all three
+repairs, four source rows change against v0.1.23; 216 row outcomes, including
+scales/treatments, retain translation/finding content. Unique source cases with
+review warnings drop from 25 to 22; this is not an accuracy percentage. Replay
+still has no errors or eligible whole-order accepted-final comparisons.
 
 ### C-DATA-002 | an explicitly oral gel is classified as topical | P2 | reproduced | open
 

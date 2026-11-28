@@ -1,5 +1,9 @@
 # Afternoon functionality checkpoint — 2026-11-28
 
+**Latest runtime: v0.1.26**, build `50721e1d5da9`. The chronological entries
+below preserve earlier checkpoints. CI/remote verification is recorded in
+EXCHANGE; raw clinical evidence is excluded from this report.
+
 ## Baseline and coordination
 
 Fetched prototype at `a2b9fccd4d30d78ac5badf60e364d3ebb75e950a`, then preserved
@@ -186,6 +190,37 @@ outcomes retain translation/finding content, ignoring generated finding IDs.
 Sliding-scale and treatment outputs are unchanged. Replay has zero errors and
 still no eligible whole-order accepted-final comparison. Raw evidence remains
 private. C-DATA-001 and the installer-evidence assignment remain open.
+
+### Comma-format continuation — v0.1.26
+
+Preserved v0.1.25 at `45a6d015bd536e0fcae4dea5f4326fa7fdc23c98` before
+starting C-DATA-001. A leading single mass plus explicit comma-delimited ORAL
+field for a tablet/capsule product now uses the existing strength-based quantity
+calculation. Existing combination-product, missing-strength, fractional capsule
+and modified-release checks remain. The calculation view changes; original
+directions, schedule/indication parsing and supplemental wording do not.
+Multi-mass regimens, missing/other routes and unsupported formulations retain
+their manual-review path. No new clinical defaults are inferred.
+
+Seventeen synthetic regressions executed: five failed before and all pass after.
+Full local suite: **1,570 tests / 113 files**; lint, typecheck, production build,
+portable package and matching page/BUILD/ZIP checks pass. Runtime build:
+`50721e1d5da949b1afb62a6594b147458f73799cb2fa6a4ffc037a6285783ab5`.
+
+Private comparison against v0.1.25 changes two source observations. Quantity
+against printed strength, frequency and PRN presence were checked independently.
+The ambiguous multi-dose example retains its review path and wording. Across
+all three repairs, four source observations change against v0.1.23; the other
+216 row outcomes retain their translation/finding content, ignoring generated
+finding IDs. Sliding-scale/treatment outputs are unchanged. There are now 22
+distinct source cases with review warnings (previously 25). That count is not
+an accuracy score: the export still supplies no accepted whole-order finals.
+All 203 sources replay without errors; 17 unpaired passive rows remain skipped.
+
+C-DATA-001/002/003 now have narrow, independently tested implementations;
+other formats/unknown negations remain review cases. Neon's installer evidence
+is still outstanding. Continue with source-proven read-only integration leads
+when available; do not invent callable endpoints from archived symbol maps.
 
 ### Remaining session checks (current)
 

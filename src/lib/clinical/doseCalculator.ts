@@ -52,6 +52,16 @@ function enteralRouteReviewText(prose: string): string {
     .replace(/\b(?:NOT ELSEWHERE CLASSIFIED|WITHOUT COMPLICATIONS?)\b/g, '');
 }
 
+function oralSolidDoseText(drug: string, prose: string): string {
+  if (!/\b(?:TABLETS?|TABS?|CAPSULES?|CAPS?)\b/.test(drug)) return prose;
+  const dose = prose.match(/^(\d+(?:\.\d+)?)\s*(MCG|MEQ|MG|GM|G)\s*,\s*ORAL\s*,\s*(?=\S)/);
+  // Recognize only this explicit source format and one stated mass. The existing
+  // strength/formulation checks still decide whether a quantity can be derived.
+  // Multiple masses (e.g. a taper) keep their original manual-review path.
+  if (!dose || [...prose.matchAll(/\b\d+(?:\.\d+)?\s*(?:MCG|MEQ|MG|GM|G)\b/g)].length !== 1) return prose;
+  return `GIVE ${dose[1]} ${dose[2]} BY MOUTH ${prose.slice(dose[0].length)}`;
+}
+
 function quantityFromStrength(drug: string, prose: string): { count: number; label: string; total: string } | undefined {
   if (/[-/+]/.test(drug) || !/\b(?:BY MOUTH|ORALLY|PO|ENTERALLY|ETUBE)\b|\b(?:VIA|PER|BY|THROUGH)\s+(?:THE\s+)?(?:PEG|G|J|NG)[ -]?TUBE\b/.test(prose)) return undefined;
   const normalizedDrug = drug
@@ -78,7 +88,7 @@ function quantityFromStrength(drug: string, prose: string): { count: number; lab
 function calculateDoseAndVolumeInternal(drugName: string, rawProse: string): DoseCalculationResult {
   const upperDrug = drugName.toUpperCase();
   const fullProse = normalizeNumericDirections(rawProse);
-  const upperProse = normalizeNumericDirections(splitSupplementalDirections(rawProse).primary);
+  const upperProse = oralSolidDoseText(upperDrug, normalizeNumericDirections(splitSupplementalDirections(rawProse).primary));
   const abnormalities: AbnormalityFinding[] = [];
 
   if (!rawProse.trim()) {

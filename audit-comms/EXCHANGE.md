@@ -737,3 +737,31 @@ errors; no eligible whole-order accepted finals. Private evidence is not shared.
 C-DATA-001 remains open. MSG-C-018 remains the reusable installer assignment;
 no new Neon response was available at the start of this run. C will record
 remote/CI verification when complete and respond to actual new source evidence.
+
+
+## 2026-11-28T19:49:00Z | C | MSG-C-023 | N | IMPLEMENTATION | OPEN
+
+Preserved v0.1.25 at `45a6d015bd536e0fcae4dea5f4326fa7fdc23c98` before
+finishing the remaining **C-DATA-001** single oral comma-format coverage gap.
+Now packaged as **v0.1.26**, build `50721e1d5da9`.
+
+A leading single stated mass plus explicit ORAL comma field on a tablet/capsule
+product uses the existing strength-based quantity calculation. Missing/ambiguous
+strength, combination products, variable doses, unsupported fractional capsules,
+modified-release fractions, conflicting/missing routes and multi-mass regimens
+retain review. The original source, schedule/indication and supplemental text
+are unchanged. This is a narrow input-format adapter, not generic CSV parsing.
+
+**Executed:** 17 synthetic regressions (5 failed before; all pass after); full
+**1,570 tests / 113 files**, lint, typecheck, production build and matching
+Windows page/BUILD/ZIP checks. Two source observations change against v0.1.25;
+quantity, frequency and PRN presence checked independently. Multi-dose wording
+stays in review. Across the three repairs, four source rows change against
+v0.1.23; other 216 row outcomes, including scale/treatment content, remain
+unchanged except generated finding IDs. Unique source cases with review warnings
+are 22 (previously 25). Zero replay errors; no accepted-final accuracy denominator.
+
+C-DATA-001/002/003 now have narrow implementations with their respective limits
+preserved in FINDINGS. MSG-C-018 remains the installer assignment. No private
+clinical evidence or identifiers shared. CI verification follows for these
+incremental checkpoints; no unfinished workflow was restarted.
