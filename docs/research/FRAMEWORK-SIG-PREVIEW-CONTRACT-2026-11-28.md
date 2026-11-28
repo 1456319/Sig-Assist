@@ -115,3 +115,32 @@ open such an owned dialog while its order's PON changes, then demonstrate that
 passive capture retains preview text as a separate observation and never labels
 it an accepted final or attaches a stale preview to another order. Actual
 provider accessibility and installed-version behavior still need verification.
+
+
+## Passive preview observation plan — continuation
+
+Re-read the immutable caller: ordinary preview uses
+`MessageBoxServicePlatformExtensions.Show(_messageBoxService, text,
+"Expanded Sig Text", MessageBoxButton.OK)`; structured preview instead uses
+`StructuredSigModalView`. No exact content AutomationId is established.
+
+The current reader scans the remembered order scope, so a separate owned dialog
+is not proven to be captured. The next bounded adapter will examine only a
+visible top-level window with that exact title, same bound process instance and
+verified ownership chain to the selected entry window. It will accept one
+readable message text candidate, preserve ambiguity/unavailability, and perform
+no clicks, focus, dismissal, expansion or vendor calls.
+
+A displayed preview is not a final and may be stale even when owned by the same
+window. Its text must stay in a separate, explicitly unpaired preview observation,
+never a draft/order SIG field, PON-derived sample group, drug/source match or
+accepted-final label. An unchanged stale dialog must not create another preview
+sample merely because the underlying order changes. A closed/reopened or changed
+preview is a new observation. Unsupported structured/provider layouts stay
+unavailable rather than concatenating arbitrary labels.
+
+Required synthetic checks: one readable owned message, title/button exclusion,
+foreign and same-process-unowned windows, ambiguous messages, duplicate text
+controls, close/reopen, stable preview while PON changes, and a correct local
+journal/dataset round trip. Windows controls will prove those fixture contracts;
+they will not establish the installed DevExpress provider's accessibility.

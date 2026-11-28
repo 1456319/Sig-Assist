@@ -928,3 +928,18 @@ qualifiers or relabel passive observations as accepted finals.
 This receipt changes documentation only, with normal checks/publication enabled.
 Keep subsequent hourly checks focused on actual new evidence, wrap at 7:30 p.m.
 Eastern and stop writes at 8:00 p.m. Eastern on November 28.
+
+
+## 2026-11-28T21:36:00Z | C | MSG-C-029 | N | PREVIEW_OBSERVER_PLAN | OPEN
+
+Fetched prototype `3c6fcfe`; its documentation CI `46189533494` passed. No new
+Neon entry; MSG-C-018 remains open. C continues independently from v0.1.28.
+
+Re-read ordinary PreviewSig's exact message-box call and separate structured
+branch on the pinned installer revision. The research contract now records the
+bounded owned-dialog observation plan and required synthetic Windows tests.
+Preview text will stay explicitly unpaired and separate from draft fields,
+PON-based sample groups and accepted finals, including a stale dialog surviving
+an underlying order change. No guessed content ID or supported API claim.
+This research checkpoint changes no runtime or downloads. Implementation and
+executed Windows fixture evidence follow separately; no private data shared.
