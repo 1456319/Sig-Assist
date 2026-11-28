@@ -11,19 +11,29 @@ const siteExpansions: Record<string, string> = {
   SS: 'AND INJECT SUBCUTANEOUSLY ACCORDING TO SLIDING SCALE',
 };
 export type ScaleConcession = 'spacing' | 'diagnosis' | 'literal_ss' | 'literal_cbs';
-export interface ScaleSigBudget {
-  parts: string[];
+export interface ScaleSigMeasurement {
   rawLength: number;
   estimatedExpandedLength: number;
   limit: number;
-  concessions: ScaleConcession[];
   overLimit: boolean;
+}
+export interface ScaleSigBudget extends ScaleSigMeasurement {
+  parts: string[];
+  concessions: ScaleConcession[];
 }
 export const isSlidingScaleSig = (sig: string) => /^(?:CBS|C\.B\.S\.)\s+.+?\s+(?:SS|S\.S\.)(?:\s|(?=[<>\d]))/i.test(sig.trim());
 
 export function estimateScaleExpansion(sig: string): string {
   return sig.toUpperCase().replace(/\b(?:C\.B\.S\.|S\.S\.)|\b[A-Z0-9]+(?:[/-][A-Z0-9]+)*\b/g,
     token => /^(?:C\.B\.S\.|S\.S\.)$/.test(token) ? token : siteExpansions[token] ?? SIG_CODE_REFERENCE[token] ?? token);
+}
+
+/** Measure the actual editable parts without changing spacing, codes or instructions. */
+export function measureSlidingScaleBudget(parts: readonly string[], limit = SCALE_SIG_LIMIT): ScaleSigMeasurement {
+  const entered = parts.filter(Boolean);
+  const rawLength = entered.join(FRAMEWORK_SPLIT_SEPARATOR).length;
+  const estimatedExpandedLength = entered.map(estimateScaleExpansion).join(FRAMEWORK_SPLIT_SEPARATOR).length;
+  return { rawLength, estimatedExpandedLength, limit, overLimit: Math.max(rawLength, estimatedExpandedLength) > limit };
 }
 
 export function compactScaleSpacing(sig: string): string {
@@ -47,11 +57,7 @@ function omitDiagnosis(sig: string): string {
 export function fitSlidingScaleBudget(input: readonly string[], limit = SCALE_SIG_LIMIT): ScaleSigBudget {
   let parts = input.map(compactScaleSpacing);
   const concessions: ScaleConcession[] = parts.some((part, index) => part !== input[index]) ? ['spacing'] : [];
-  const measure = () => {
-    const rawLength = parts.filter(Boolean).join(FRAMEWORK_SPLIT_SEPARATOR).length;
-    const estimatedExpandedLength = parts.filter(Boolean).map(estimateScaleExpansion).join(FRAMEWORK_SPLIT_SEPARATOR).length;
-    return { rawLength, estimatedExpandedLength, overLimit: Math.max(rawLength, estimatedExpandedLength) > limit };
-  };
+  const measure = () => measureSlidingScaleBudget(parts, limit);
   const stages: Array<[ScaleConcession, (sig: string) => string]> = [
     ['diagnosis', omitDiagnosis],
     ['literal_ss', sig => sig.replace(/\bSS\b/g, 'S.S.')],

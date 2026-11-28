@@ -1,9 +1,8 @@
 import { REJECTED_OUTPUT_CODES, rejectedOutputMatches } from '../lib/clinical/outputCodePolicy';
 import { useId, useRef, useState } from 'react';
 import { toast } from 'sonner';
-import { copyBlockReason, excludedMatches, finalSig, reviewStamp, type SigExclusion } from '../lib/reviewPolicy';
+import { copyBlockReason, currentScaleBudget, excludedMatches, finalSig, reviewStamp, type SigExclusion } from '../lib/reviewPolicy';
 import { useReviewSession } from '../hooks/use-review-session';
-import { estimateScaleExpansion, isSlidingScaleSig } from '../lib/clinical/slidingScaleBudget';
 import { TranslationRating, captureFeedbackCorrection } from './TranslationRating';
 import type { TranslationFeedbackSnapshot } from '../lib/translationFeedbackModel';
 
@@ -13,6 +12,8 @@ export const reviewButtonClass = 'rounded-md border border-border px-3 py-2 text
 interface Props {
   ratingSource?: Omit<TranslationFeedbackSnapshot, 'presentedSig' | 'currentDraft'>;
   source: string;
+  originalDirections?: string;
+  drugName?: string;
   suggestion: string;
   draft: string;
   approved?: string;
@@ -24,7 +25,7 @@ interface Props {
   onResetSuggestion?: () => void;
 }
 
-export function SigReviewPanel({ source, suggestion, draft, approved, unavailable = false, warnings, onEdit, onApprove, onCopied, onResetSuggestion, ratingSource }: Props) {
+export function SigReviewPanel({ source, originalDirections, drugName = '', suggestion, draft, approved, unavailable = false, warnings, onEdit, onApprove, onCopied, onResetSuggestion, ratingSource }: Props) {
   const { exclusions, setExclusions, policyRevision } = useReviewSession();
   const [code, setCode] = useState('');
   const [replacement, setReplacement] = useState('');
@@ -33,10 +34,10 @@ export function SigReviewPanel({ source, suggestion, draft, approved, unavailabl
   const id = useId();
   const stamp = reviewStamp(source, draft, exclusions, policyRevision);
   const reviewed = approved === stamp;
-  const reason = copyBlockReason(source, draft, exclusions, approved, unavailable, policyRevision);
+  const budget = currentScaleBudget(originalDirections ?? source, drugName, [suggestion], [draft]);
+  const reason = copyBlockReason(source, draft, exclusions, approved, unavailable, policyRevision, budget);
   const suggestionExcluded = excludedMatches(suggestion, exclusions).length > 0;
-  const scale = isSlidingScaleSig(suggestion) || isSlidingScaleSig(draft);
-  const expandedLength = scale ? estimateScaleExpansion(draft).length : draft.length;
+  const expandedLength = budget?.estimatedExpandedLength ?? draft.length;
 
   function exclude(exclusion: SigExclusion) {
     const value = finalSig(exclusion.value).replace(/\s+/g, ' ');
@@ -50,7 +51,7 @@ export function SigReviewPanel({ source, suggestion, draft, approved, unavailabl
 
   async function copy() {
     // Recheck at the clipboard boundary; the disabled button is not the policy.
-    if (copyBlockReason(source, draft, exclusions, approved, unavailable, policyRevision)) return;
+    if (copyBlockReason(source, draft, exclusions, approved, unavailable, policyRevision, budget)) return;
     setCopying(true);
     try {
       if (!navigator.clipboard?.writeText) {
@@ -80,11 +81,11 @@ export function SigReviewPanel({ source, suggestion, draft, approved, unavailabl
     <div>
       <label htmlFor={`${id}-draft`} className="block text-sm font-medium mb-1">Final SIG · editable, uppercase</label>
       <textarea ref={draftRef} id={`${id}-draft`} rows={4} className={`${reviewInputClass} font-mono`} value={draft} disabled={unavailable} onChange={event => onEdit(event.target.value.toUpperCase())} />
-      <p className={`mt-1 text-xs ${Math.max(draft.length, expandedLength) > 199 ? 'text-destructive font-semibold' : 'text-muted-foreground'}`}>{scale ? `${draft.length} typed · ${expandedLength} / 199 estimated expanded characters` : `${draft.length} / 199 characters`}{Math.max(draft.length, expandedLength) > 199 ? scale ? ' · over the Framework SIG budget; adjust as needed' : ' · over the Framework SIG limit; edit before sending' : ''}</p>
-      {scale && Math.max(draft.length, expandedLength) > 199 && <p role="alert" className="text-sm font-semibold text-destructive">Best-effort concessions still exceed the 199-character budget. Review the editable SIG and make adjustments as needed.</p>}
+      <p className={`mt-1 text-xs ${Math.max(draft.length, expandedLength) > 199 ? 'text-destructive font-semibold' : 'text-muted-foreground'}`}>{budget ? `${draft.length} typed · ${expandedLength} / 199 estimated expanded characters` : `${draft.length} / 199 characters`}{Math.max(draft.length, expandedLength) > 199 ? budget ? ' · over the Framework SIG budget; adjust as needed' : ' · over the Framework SIG limit; edit before sending' : ''}</p>
+      {budget?.overLimit && <p role="alert" className="text-sm font-semibold text-destructive">The current sliding-scale draft exceeds the 199-character budget. Condense the editable SIG without losing instructions, then review again.</p>}
     </div>
     <label className="flex items-start gap-2 text-sm">
-      <input type="checkbox" className="mt-1" checked={reviewed} disabled={unavailable || !draft.trim() || excludedMatches(draft, exclusions).length > 0 || rejectedOutputMatches(draft).length > 0} onChange={event => onApprove(event.target.checked ? stamp : undefined)} />
+      <input type="checkbox" className="mt-1" checked={reviewed} disabled={unavailable || budget?.overLimit || !draft.trim() || excludedMatches(draft, exclusions).length > 0 || rejectedOutputMatches(draft).length > 0} onChange={event => onApprove(event.target.checked ? stamp : undefined)} />
       I matched the order and checked all original directions, warnings and the final SIG. I will verify Framework Preview Sig and its quantity, schedule and days’ supply effects.
     </label>
     <div className="flex flex-wrap gap-2">

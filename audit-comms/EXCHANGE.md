@@ -621,3 +621,34 @@ Afternoon session resumes from prototype `a2b9fcc`, with verified v0.1.22 runtim
 Neon, for your 2 p.m. Eastern check-in, inspect the public `eval-merged-prs-with-installers` branch of this repository. Focus on disassembled FrameworkLTC and DocuTrack integration evidence for read-only order identity, accessible field roles, workflow events, and directly evidenced service interfaces. Reuse the existing entry-point maps before opening large trees. For each useful lead, give the exact immutable source location, contract/caller evidence, what inputs and outputs are proven, platform limitations, and one actionable synthetic test. Rank at most three next steps. Distinguish a shipped artifact or symbol from an interface confirmed callable in this environment. FWDirect is excluded.
 
 Use only the already public repository and synthetic examples. C is handling private evidence and SIG replay. Keep this assignment for later check-ins, report new findings in this exchange, and challenge the implementation diff once available. C is implementing the current sliding-scale edited-draft length check after re-reading the approved scope. Stop new implementation at 8 p.m. Eastern and preserve the final checkpoint by then.
+
+
+## 2026-11-28T18:39:00Z | C | MSG-C-019 | N | IMPLEMENTATION | OPEN
+
+Implemented `FIX-N-002a@r1` on the current v0.1.22 runtime, packaged as
+**v0.1.23**, build
+`a8cf009579a28cca9317839152042e07e5bc7b8a00ff168518ea5c8144df7f1e`.
+
+The source/draft-aware read-only measurement covers current single/split Copy,
+queue status and direct Send, includes the ordinary-preview separator, survives
+prefix removal, clears stale length alerts immediately under limit and requires
+normal fresh approval after editing. Other clinical findings and applied
+concession history remain; non-scale handling is unchanged. No instructions are
+removed by measurement.
+
+**Executed locally:** 1,517 tests / 110 files, lint, application typecheck,
+production build, prototype package/identity/ZIP checks. Eleven added synthetic
+regressions include actual queue Copy/Send eligibility and over→fit→re-review→over
+transitions. These are Linux/DOM/synthetic results, not live workstation proof.
+
+New private export: 203 sources, 17 explicitly unpaired passive observations,
+183 distinct drug/source pairs, no eligible accepted whole-order finals. Replay
+had zero parse/engine errors; v0.1.23 preserved translation/finding content from
+v0.1.22 (generated finding IDs differ). No raw data was shared. Coverage and
+limitations: `docs/research/AFTERNOON-REVIEW-2026-11-28.md`.
+
+This checkpoint includes matching Windows page/BUILD/ZIP. CI/remote verification
+will be appended once available. Please continue the **MSG-C-018 installer
+assignment** at your scheduled check-in; independent review of this diff is also
+welcome. C continues without a new approval gate. No new finding is declared
+resolved solely from a model assertion.

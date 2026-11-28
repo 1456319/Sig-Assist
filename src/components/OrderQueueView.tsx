@@ -2,12 +2,13 @@ import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { toast } from 'sonner';
 import { translateFreeTextSig } from '../lib/sigEngine';
 import { cancelOrder, editDraft, orderKey, saveOrder, sourceStamp, type OrderSource, type QueueOrder } from '../lib/orderQueue';
-import { copyBlockReason, finalSig, reviewStamp } from '../lib/reviewPolicy';
+import { copyBlockReason, currentScaleBudget, finalSig, reviewStamp } from '../lib/reviewPolicy';
 import { useReviewSession } from '../hooks/use-review-session';
 import { SigReviewPanel, reviewButtonClass, reviewInputClass } from './SigReviewPanel';
 import { parseInboundOrder } from '../lib/clinical/inboundParser';
 import { HL7_SAMPLE } from '../lib/clinical/fixtures';
 import { getCachedClinicalSig, translateClinicalSig } from '../lib/clinical/clinicalEngine';
+import type { ClinicalSigResult } from '../lib/clinical/types';
 import { AbnormalityBanner } from './AbnormalityBanner';
 import { MultiOrderCards } from './MultiOrderCards';
 import { traceLogger } from '../lib/diagnostics/traceLogger';
@@ -29,6 +30,12 @@ import { edcEvidenceKey, type EdcDispositionEvidence } from '../lib/iguana/edcDi
 
 const emptySource: OrderSource = { facility: '', patientRef: '', pon: '', drug: '', directions: '' };
 const sample: OrderSource = { facility: 'DEMO-FACILITY', patientRef: 'DEMO-RESIDENT', pon: 'DEMO-PON-001', drug: 'Example medication 10 mg tablet', directions: 'Take 1 tablet by mouth twice daily for 7 days.' };
+
+function orderScaleBudget(order: QueueOrder, clinical?: ClinicalSigResult) {
+  const parts = clinical?.subOrders ?? [];
+  return currentScaleBudget(order.directions, order.drug, [clinical?.primarySig || '', ...parts.map(part => part.suggestedSig)],
+    parts.length > 1 ? parts.map(part => order.subOrderDrafts?.[part.id] ?? part.suggestedSig) : [order.draft]);
+}
 
 export function OrderQueueView() {
   const { orders, setOrders, exclusions, policyRevision } = useReviewSession();
@@ -64,6 +71,7 @@ export function OrderQueueView() {
       traceId
     }, { exclusions });
   }, [selected, exclusions]);
+  const selectedScaleBudget = selected ? orderScaleBudget(selected, clinicalResult) : undefined;
   const baselineSig = useMemo(() => selectedDirections === undefined ? undefined : getCachedClinicalSig({
     id: selected?.id || 'dataset-baseline', pon: selected?.pon || '', drugName: selectedDrug || '', rawProse: selectedDirections,
     defaultSigTemplate: selectedDefaultSig, sourceFormat: 'manual_text',
@@ -151,6 +159,7 @@ export function OrderQueueView() {
           sourceFormat: 'manual_text',
           traceId: getOrderTraceId(order),
         }, { exclusions });
+        const scaleBudget = orderScaleBudget(order, clinical);
         if (clinical.subOrders.length > 1) {
           let allApproved = true;
           let allCopied = true;
@@ -162,7 +171,7 @@ export function OrderQueueView() {
               allCopied = false;
               break;
             }
-            const block = copyBlockReason(sub.suggestedSig, draftSig, exclusions, approval, false, policyRevision);
+            const block = copyBlockReason(sub.suggestedSig, draftSig, exclusions, approval, false, policyRevision, scaleBudget);
             if (block) {
               allApproved = false;
               allCopied = false;
@@ -184,7 +193,7 @@ export function OrderQueueView() {
       }
 
       const stamp = reviewStamp(sourceStamp(order), order.draft, exclusions, policyRevision);
-      if (copyBlockReason(sourceStamp(order), order.draft, exclusions, order.approved, false, policyRevision)) {
+      if (copyBlockReason(sourceStamp(order), order.draft, exclusions, order.approved, false, policyRevision, orderScaleBudget(order))) {
         map.set(order.id, 'Needs review');
       } else {
         map.set(order.id, order.copied === stamp ? 'Copied' : 'Reviewed');
@@ -281,7 +290,7 @@ export function OrderQueueView() {
           </div>
 
           {clinicalResult && clinicalResult.abnormalities.length > 0 && (
-            <AbnormalityBanner findings={clinicalResult.abnormalities} />
+            <AbnormalityBanner findings={clinicalResult.abnormalities} liveScaleBudget={!!selectedScaleBudget} />
           )}
           <AdministrationTimes times={selected.iguana?.administrationTimes ?? []} />
           {clinicalResult && clinicalResult.subOrders.length > 1 ? (
@@ -289,6 +298,8 @@ export function OrderQueueView() {
               ratingSource={ratingSource}
               key={`${selected.id}:${selected.revision}`}
               primarySig={clinicalResult.primarySig}
+              originalDirections={selected.directions}
+              drugName={selected.drug}
               subOrders={clinicalResult.subOrders}
               unavailable={selected.cancelled || !!selected.intakeHold || reviseId === selected.id}
               traceId={getOrderTraceId(selected)}
@@ -324,7 +335,7 @@ export function OrderQueueView() {
               }}
             />
           ) : (
-            <SigReviewPanel key={`${selected.id}:${selected.revision}`} source={sourceStamp(selected)} suggestion={clinicalResult?.primarySig || parsed?.sig || selected.draft}
+            <SigReviewPanel key={`${selected.id}:${selected.revision}`} source={sourceStamp(selected)} originalDirections={selected.directions} drugName={selected.drug} suggestion={clinicalResult?.primarySig || parsed?.sig || selected.draft}
               ratingSource={ratingSource}
               draft={selected.draft} approved={selected.approved} unavailable={selected.cancelled || !!selected.intakeHold || reviseId === selected.id}
               warnings={parsed?.order.issues.map(issue => `${issue.severity.toUpperCase()}: ${issue.message}`) || []}
@@ -341,9 +352,9 @@ export function OrderQueueView() {
             pon={selected.pon} sig={finalSig(selected.draft)} times={selected.iguana?.administrationTimes ?? []}
             parts={(clinicalResult?.subOrders.length ?? 0) > 1 ? clinicalResult!.subOrders.map(sub => {
               const draft = selected.subOrderDrafts?.[sub.id] ?? sub.suggestedSig;
-              return { id: sub.id, label: sub.label, sig: finalSig(draft), blocked: copyBlockReason(sub.suggestedSig, draft, exclusions, selected.subOrderApprovals?.[sub.id], selected.cancelled || !!selected.intakeHold || reviseId === selected.id, policyRevision) };
+              return { id: sub.id, label: sub.label, sig: finalSig(draft), blocked: copyBlockReason(sub.suggestedSig, draft, exclusions, selected.subOrderApprovals?.[sub.id], selected.cancelled || !!selected.intakeHold || reviseId === selected.id, policyRevision, selectedScaleBudget) };
             }) : []}
-            blocked={copyBlockReason(sourceStamp(selected), selected.draft, exclusions, selected.approved, selected.cancelled || !!selected.intakeHold || reviseId === selected.id, policyRevision)}
+            blocked={copyBlockReason(sourceStamp(selected), selected.draft, exclusions, selected.approved, selected.cancelled || !!selected.intakeHold || reviseId === selected.id, policyRevision, selectedScaleBudget)}
             onDetected={setDesktop}
             onVerifiedSig={(sig, partId) => {
               if (ratingSource) captureFeedbackCorrection({ ...ratingSource, partId,

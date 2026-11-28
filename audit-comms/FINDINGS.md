@@ -326,3 +326,19 @@ FIX-N-002a@r1 | 04ef96d1c65fde8d055b6d03787ff2ef3038382a | C | APPROVE | 2026-11
 
 
 FIX-N-002a@r1 | 04ef96d1c65fde8d055b6d03787ff2ef3038382a | K | APPROVE | 2026-11-28T12:26:07Z | K approves FIX-N-002a@r1 as proposed by Neon: live 199-char re-evaluation of the technician-edited sliding-scale draft/group in copyBlockReason with immediate stale-warning clearing on valid edits, keeping ISSUE-N-002b@r1 and N-002c strictly separate. Satisfies C's MSG-C-011/MSG-C-013 requirement for edit recheck and stale-warning recovery. No deviation from the approved scope noted.
+
+### 2026-11-28 afternoon implementation — C
+
+Reconciled FIX-N-002a@r1 onto v0.1.22 and implemented in v0.1.23. Live
+measurement is read-only; source/group recognition survives prefix edits.
+Single and split Copy, queue status and direct Send use the shared measurement.
+Current warnings recover immediately under limit; changed drafts require normal
+re-review. Non-scale policy and applied-concession acknowledgment scope are
+unchanged. Initial engine findings remain in diagnostic evidence.
+
+Executed 1,517 tests in 110 files, lint, typecheck and matching Windows page,
+BUILD and ZIP generation. Eleven added synthetic tests include actual queue
+wiring and direct Send eligibility. Real Framework workstation behavior remains
+unverified. See `docs/research/AFTERNOON-REVIEW-2026-11-28.md` for private-batch
+aggregate coverage and evidence limits. Remote/CI verification follows in
+EXCHANGE after the runtime checkpoint; Neon review is independent and welcome.

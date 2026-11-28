@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { finalSig, excludedMatches, reviewStamp, copyBlockReason, SigExclusion } from '../src/lib/reviewPolicy';
+import { finalSig, excludedMatches, reviewStamp, copyBlockReason, currentScaleBudget, SigExclusion } from '../src/lib/reviewPolicy';
 
 describe('reviewPolicy', () => {
   describe('finalSig', () => {
@@ -94,6 +94,36 @@ describe('reviewPolicy', () => {
       const draft = '1T PO BID';
       const stamp = reviewStamp('src', draft, [], 0);
       expect(copyBlockReason('src', draft, [], stamp, false, 0)).toBeUndefined();
+    });
+
+    it('rechecks source-identified scales after prefix removal and requires fresh approval after recovery', () => {
+      const source = 'Inject insulin according to sliding scale four times daily.';
+      const over = 'X'.repeat(200);
+      const fit = 'X'.repeat(199);
+      const approvedOver = reviewStamp(source, over, []);
+      const context = (draft: string) => currentScaleBudget(source, 'Synthetic insulin', [], [draft]);
+      expect(copyBlockReason(source, over, [], approvedOver, false, 0, context(over))).toContain('exceeds 199');
+      expect(copyBlockReason(source, fit, [], approvedOver, false, 0, context(fit))).toContain('Review the current order');
+      expect(copyBlockReason(source, fit, [], reviewStamp(source, fit, []), false, 0, context(fit))).toBeUndefined();
+      expect(copyBlockReason(source, over, [], reviewStamp(source, over, []), false, 0, context(over))).toContain('exceeds 199');
+    });
+
+    it('checks expanded and combined lengths, preserving a group established by the suggestion', () => {
+      const suggestion = 'CBS QID SS 150-200=2U';
+      const parts = [suggestion, 'PLUS3U QID ' + 'X'.repeat(95)];
+      const budget = currentScaleBudget('', '', [suggestion], parts);
+      expect(budget?.rawLength).toBeLessThan(199);
+      expect(budget?.overLimit).toBe(true);
+      for (const draft of parts) {
+        expect(copyBlockReason('part', draft, [], reviewStamp('part', draft, []), false, 0, budget)).toContain('group exceeds');
+      }
+      expect(currentScaleBudget('', '', [suggestion], ['X'.repeat(200)])?.overLimit).toBe(true);
+    });
+
+    it('does not apply the scale gate to an ordinary long non-scale draft', () => {
+      const draft = 'APPLY DRESSING ' + 'X'.repeat(200);
+      expect(currentScaleBudget('Change dressing daily', 'Synthetic dressing', [], [draft])).toBeUndefined();
+      expect(copyBlockReason('ordinary treatment', draft, [], reviewStamp('ordinary treatment', draft, []))).toBeUndefined();
     });
   });
 });

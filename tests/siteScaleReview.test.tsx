@@ -1,10 +1,13 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { useState } from 'react';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MultiOrderCards } from '../src/components/MultiOrderCards';
 import { SigReviewPanel } from '../src/components/SigReviewPanel';
 import { ReviewContext } from '../src/hooks/use-review-session';
-import { reviewStamp } from '../src/lib/reviewPolicy';
+import { currentScaleBudget, copyBlockReason, reviewStamp } from '../src/lib/reviewPolicy';
 import { estimateScaleExpansion } from '../src/lib/clinical/slidingScaleBudget';
+import { AbnormalityBanner } from '../src/components/AbnormalityBanner';
+import { FrameworkTransfer } from '../src/components/FrameworkDesktop';
 
 vi.mock('sonner', () => ({ toast: { error: vi.fn(), success: vi.fn() } }));
 const session = { orders: [], setOrders: vi.fn(), exclusions: [], setExclusions: vi.fn(), policyRevision: 0 };
@@ -30,7 +33,7 @@ describe('editable shared insulin scale budget', () => {
     expect((screen.getByRole('textbox', { name: /Draft SIG \(Fixed dose\)/ }) as HTMLTextAreaElement).value).toBe('PLUS3U QID');
   });
 
-  it('shows an over-budget alert without blocking a technician-approved copy', async () => {
+  it('blocks an over-budget draft even when an old approval exists', () => {
     const draft = 'C.B.S. QID S.S. 150-200=2U;' + 'X'.repeat(200);
     const writeText = vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
@@ -38,9 +41,94 @@ describe('editable shared insulin scale budget', () => {
     render(<ReviewContext.Provider value={session}><SigReviewPanel source="synthetic insulin directions" suggestion={draft} draft={draft} approved={reviewStamp('synthetic insulin directions', draft, [], 0)} warnings={[]} onEdit={vi.fn()} onApprove={vi.fn()} onCopied={onCopied} /></ReviewContext.Provider>);
     expect(screen.getByRole('alert').textContent).toContain('199-character budget');
     const copy = screen.getByRole('button', { name: 'Copy reviewed SIG' });
-    expect((copy as HTMLButtonElement).disabled).toBe(false);
+    expect((copy as HTMLButtonElement).disabled).toBe(true);
     fireEvent.click(copy);
-    await waitFor(() => expect(writeText).toHaveBeenCalledWith(draft));
-    expect(onCopied).toHaveBeenCalledOnce();
+    expect(writeText).not.toHaveBeenCalled();
+    expect(onCopied).not.toHaveBeenCalled();
+  });
+
+  it('clears the live warning on edits, requires re-review, and re-blocks a later long draft', async () => {
+    const source = 'Use insulin according to sliding scale four times daily.';
+    const long = 'C.B.S. QID S.S. 150-200=2U;' + 'X'.repeat(200);
+    const short = 'C.B.S. QID S.S. 150-200=2U';
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
+    function Review() {
+      const [draft, setDraft] = useState(long);
+      const [approved, setApproved] = useState<string>();
+      return <SigReviewPanel source={source} suggestion={long} draft={draft} approved={approved} warnings={[]}
+        onEdit={text => { setDraft(text); setApproved(undefined); }} onApprove={setApproved} />;
+    }
+    render(<ReviewContext.Provider value={session}><Review /></ReviewContext.Provider>);
+    const copy = screen.getByRole('button', { name: 'Copy reviewed SIG' }) as HTMLButtonElement;
+    const checkbox = screen.getByRole('checkbox') as HTMLInputElement;
+    const draft = screen.getByLabelText('Final SIG · editable, uppercase');
+    expect(copy.disabled).toBe(true);
+    expect(checkbox.disabled).toBe(true);
+    fireEvent.change(draft, { target: { value: short } });
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(checkbox.checked).toBe(false);
+    expect(checkbox.disabled).toBe(false);
+    expect(copy.disabled).toBe(true);
+    fireEvent.click(checkbox);
+    fireEvent.click(copy);
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith(short));
+    fireEvent.change(draft, { target: { value: 'X'.repeat(200) } });
+    expect(screen.getByRole('alert')).toBeTruthy();
+    expect(checkbox.checked).toBe(false);
+    expect(copy.disabled).toBe(true);
+    expect((draft as HTMLTextAreaElement).value).toBe('X'.repeat(200));
+  });
+
+  it('blocks every split part until the current combined group fits and the changed part is re-reviewed', async () => {
+    const first = 'CBS QID SS 150-200=2U';
+    const second = 'PLUS3U QID ' + 'X'.repeat(95);
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
+    const subOrders = [
+      { id: 'scale', label: 'Scale', suggestedSig: first, abnormalities: [] },
+      { id: 'fixed', label: 'Fixed dose', suggestedSig: second, abnormalities: [] },
+    ];
+    render(<ReviewContext.Provider value={session}><MultiOrderCards subOrders={subOrders}
+      initialApprovals={{ scale: reviewStamp(first, first, []), fixed: reviewStamp(second, second, []) }} /></ReviewContext.Provider>);
+    const copies = screen.getAllByRole('button', { name: /Copy Reviewed SIG/ }) as HTMLButtonElement[];
+    expect(copies.every(button => button.disabled)).toBe(true);
+    fireEvent.click(copies[0]);
+    expect(writeText).not.toHaveBeenCalled();
+    fireEvent.change(screen.getByLabelText('Draft SIG (Fixed dose) · editable, uppercase'), { target: { value: 'PLUS3U QID' } });
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(copies[0].disabled).toBe(false);
+    expect(copies[1].disabled).toBe(true);
+    fireEvent.click(screen.getAllByRole('checkbox')[1]);
+    fireEvent.click(copies[1]);
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith('PLUS3U QID'));
+  });
+
+  it('replaces only the stale initial length warning and retains other clinical findings', () => {
+    render(<AbnormalityBanner liveScaleBudget findings={[
+      { id: 'sliding_scale_budget_exceeded', tier: 'uncorrected_gap', title: 'Stale length', message: 'Stale count' },
+      { id: 'retained_qualifier', tier: 'uncorrected_gap', title: 'Review hold instruction', message: 'Keep the original qualifier.' },
+      { id: 'sliding_scale_concessions', tier: 'applied_correction', title: 'Concessions applied', message: 'Review Framework Preview Sig.' },
+    ]} />);
+    expect(screen.queryByText(/Stale length/)).toBeNull();
+    expect(screen.getByText('Keep the original qualifier.')).toBeTruthy();
+    expect(screen.getByText('Review Framework Preview Sig.')).toBeTruthy();
+  });
+
+  it('uses the live group gate at direct Send as well as Copy and recovers after reapproval', () => {
+    const source = 'Inject insulin according to sliding scale';
+    const long = 'X'.repeat(200);
+    const short = 'C.B.S. QID S.S. 150-200=2U';
+    const detected = { ok: true as const, token: 'synthetic-scope', pon: 'SYNTHETIC-PON', fields: { sig: { label: 'Synthetic SIG' } } };
+    const block = (draft: string, approved?: string) => copyBlockReason(source, draft, [], approved, false, 0, currentScaleBudget(source, '', [], [draft]));
+    const transfer = (draft: string, approved?: string) => <FrameworkTransfer detected={detected} pon="SYNTHETIC-PON" sig={draft} times={[]}
+      blocked={block(draft, approved)} onDetected={vi.fn()} />;
+    const rendered = render(transfer(long, reviewStamp(source, long, [])));
+    fireEvent.click(screen.getByRole('switch', { name: /I matched/ }));
+    expect((screen.getByRole('button', { name: 'Send approved SIG to Framework' }) as HTMLButtonElement).disabled).toBe(true);
+    rendered.rerender(transfer(short));
+    expect((screen.getByRole('button', { name: 'Send approved SIG to Framework' }) as HTMLButtonElement).disabled).toBe(true);
+    rendered.rerender(transfer(short, reviewStamp(source, short, [])));
+    expect((screen.getByRole('button', { name: 'Send approved SIG to Framework' }) as HTMLButtonElement).disabled).toBe(false);
   });
 });

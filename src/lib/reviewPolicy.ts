@@ -1,4 +1,6 @@
 import { rejectedOutputMatches } from './clinical/outputCodePolicy';
+import { looksLikeSlidingScale } from './clinical/slidingScale';
+import { isSlidingScaleSig, measureSlidingScaleBudget, type ScaleSigMeasurement } from './clinical/slidingScaleBudget';
 
 export interface SigExclusion {
   kind: 'code' | 'sig';
@@ -29,11 +31,19 @@ export function reviewStamp(source: string, draft: string, exclusions: SigExclus
   return JSON.stringify([source, finalSig(draft), exclusions, policyRevision, __SIG_ASSIST_BUILD__]);
 }
 
-export function copyBlockReason(source: string, draft: string, exclusions: SigExclusion[], approved?: string, unavailable = false, policyRevision = 0): string | undefined {
+/** Source/group recognition survives edits that remove the CBS/SS prefix. */
+export function currentScaleBudget(sourceDirections: string, drug: string, suggestions: readonly string[], drafts: readonly string[]): ScaleSigMeasurement | undefined {
+  if (!looksLikeSlidingScale(sourceDirections, drug) && ![...suggestions, ...drafts].some(isSlidingScaleSig)) return undefined;
+  return measureSlidingScaleBudget(drafts);
+}
+
+export function copyBlockReason(source: string, draft: string, exclusions: SigExclusion[], approved?: string, unavailable = false, policyRevision = 0, scaleBudget?: ScaleSigMeasurement): string | undefined {
   if (unavailable) return 'This order is cancelled, its source is changing, or its message profile is unverified.';
   if (!finalSig(draft)) return 'Enter a final SIG before reviewing.';
   const rejected = rejectedOutputMatches(draft);
   if (rejected.length) return `Remove rejected packaging code(s): ${rejected.join(', ')}.`;
   if (excludedMatches(draft, exclusions).length) return 'The final SIG matches a session exclusion. Edit it or undo the exclusion.';
+  const liveBudget = scaleBudget ?? currentScaleBudget(source, '', [], [draft]);
+  if (liveBudget?.overLimit) return `The current sliding-scale SIG group exceeds ${liveBudget.limit} characters (${liveBudget.rawLength} typed; ${liveBudget.estimatedExpandedLength} estimated expanded). Condense the editable parts, preserve the instructions, then review again before copying or sending.`;
   if (approved !== reviewStamp(source, draft, exclusions, policyRevision)) return 'Review the current order, directions, warnings and final SIG before copying.';
 }

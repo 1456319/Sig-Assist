@@ -4,15 +4,16 @@ import { AbnormalityBanner } from './AbnormalityBanner';
 import { Copy, Check } from 'lucide-react';
 import { toast } from 'sonner';
 import { useReviewSession } from '../hooks/use-review-session';
-import { copyBlockReason, reviewStamp } from '../lib/reviewPolicy';
+import { copyBlockReason, currentScaleBudget, reviewStamp } from '../lib/reviewPolicy';
 import { traceLogger } from '../lib/diagnostics/traceLogger';
-import { FRAMEWORK_SPLIT_SEPARATOR, estimateScaleExpansion, isSlidingScaleSig } from '../lib/clinical/slidingScaleBudget';
 import { TranslationRating, captureFeedbackCorrection } from './TranslationRating';
 import type { TranslationFeedbackSnapshot } from '../lib/translationFeedbackModel';
 
 export interface MultiOrderCardsProps {
   ratingSource?: Omit<TranslationFeedbackSnapshot, 'presentedSig' | 'currentDraft' | 'partId'>;
   primarySig?: string;
+  originalDirections?: string;
+  drugName?: string;
   subOrders: SubOrderResult[];
   unavailable?: boolean;
   traceId?: string;
@@ -25,6 +26,8 @@ export interface MultiOrderCardsProps {
 
 export const MultiOrderCards: React.FC<MultiOrderCardsProps> = ({
   primarySig,
+  originalDirections = '',
+  drugName = '',
   subOrders,
   unavailable = false,
   traceId,
@@ -54,10 +57,8 @@ export const MultiOrderCards: React.FC<MultiOrderCardsProps> = ({
   };
 
   const { exclusions, policyRevision } = useReviewSession();
-  const sharedScaleBudget = isSlidingScaleSig(primarySig || '') || subOrders.some(sub => isSlidingScaleSig(sub.suggestedSig));
   const enteredParts = subOrders.map(sub => drafts[sub.id] ?? sub.suggestedSig);
-  const groupRawLength = enteredParts.filter(Boolean).join(FRAMEWORK_SPLIT_SEPARATOR).length;
-  const groupExpandedLength = enteredParts.filter(Boolean).map(estimateScaleExpansion).join(FRAMEWORK_SPLIT_SEPARATOR).length;
+  const budget = currentScaleBudget(originalDirections, drugName, [primarySig || '', ...subOrders.map(sub => sub.suggestedSig)], enteredParts);
 
   React.useEffect(() => {
     if (unavailable) {
@@ -109,7 +110,7 @@ export const MultiOrderCards: React.FC<MultiOrderCardsProps> = ({
     const approvedStamp = approvals[subOrder.id];
     if (!approvedStamp || !draftSig.trim()) return;
 
-    const blockReason = copyBlockReason(subOrder.suggestedSig, draftSig, exclusions, approvedStamp, unavailable, policyRevision);
+    const blockReason = copyBlockReason(subOrder.suggestedSig, draftSig, exclusions, approvedStamp, unavailable, policyRevision, budget);
     if (blockReason) {
       traceLogger.warn('ui', 'MultiOrderCards', 'Clipboard copy blocked by review policy', { subOrderId: subOrder.id, blockReason }, undefined, traceId);
       toast.error(blockReason);
@@ -165,9 +166,9 @@ export const MultiOrderCards: React.FC<MultiOrderCardsProps> = ({
         </div>
       )}
 
-      {sharedScaleBudget ? <div className="rounded-md border border-amber-400 p-3 text-sm" role={Math.max(groupRawLength, groupExpandedLength) > 199 ? 'alert' : 'status'}>
-        <strong>Shared sliding-scale SIG budget: {groupExpandedLength} / 199 estimated expanded characters ({groupRawLength} typed).</strong>
-        <p>All entered SIG parts count together. The unified preview is not counted twice. {Math.max(groupRawLength, groupExpandedLength) > 199 ? 'Best-effort concessions still exceed the budget; adjust the editable parts as needed.' : 'Review every part together before entry.'}</p>
+      {budget ? <div className="rounded-md border border-amber-400 p-3 text-sm" role={budget.overLimit ? 'alert' : 'status'}>
+        <strong>Shared sliding-scale SIG budget: {budget.estimatedExpandedLength} / 199 estimated expanded characters ({budget.rawLength} typed).</strong>
+        <p>All entered SIG parts count together. The unified preview is not counted twice. {budget.overLimit ? 'The current group exceeds the budget. Condense the editable parts without losing instructions, then review again.' : 'Review every part together before entry.'}</p>
       </div> : <div className="rounded-md border border-amber-200 bg-amber-50/50 p-3 text-xs text-amber-900 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-200">
         <p className="mt-0.5 text-slate-600 dark:text-slate-400">
           Review and copy each of the {subOrders.length} order cards individually. Match each card to its intended entry in FrameworkLTC.
@@ -177,7 +178,7 @@ export const MultiOrderCards: React.FC<MultiOrderCardsProps> = ({
       {subOrders.map((subOrder) => {
         const draftSig = drafts[subOrder.id] ?? subOrder.suggestedSig;
         const approved = approvals[subOrder.id];
-        const blockReason = copyBlockReason(subOrder.suggestedSig, draftSig, exclusions, approved, unavailable, policyRevision);
+        const blockReason = copyBlockReason(subOrder.suggestedSig, draftSig, exclusions, approved, unavailable, policyRevision, budget);
         const isReviewed = Boolean(approved && !blockReason);
         const isCopied = copiedId === subOrder.id;
 
@@ -199,7 +200,7 @@ export const MultiOrderCards: React.FC<MultiOrderCardsProps> = ({
             </div>
 
             {subOrder.abnormalities && subOrder.abnormalities.length > 0 && (
-              <AbnormalityBanner findings={subOrder.abnormalities} />
+              <AbnormalityBanner findings={subOrder.abnormalities} liveScaleBudget={!!budget} />
             )}
 
             <div>
@@ -228,7 +229,7 @@ export const MultiOrderCards: React.FC<MultiOrderCardsProps> = ({
                 type="checkbox"
                 id={`review-check-${subOrder.id}`}
                 checked={isReviewed && !unavailable}
-                disabled={unavailable}
+                disabled={unavailable || budget?.overLimit}
                 onChange={(e) => handleReviewToggle(subOrder.id, e.target.checked)}
                 className="rounded border-border disabled:opacity-50 disabled:cursor-not-allowed"
               />

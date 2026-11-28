@@ -1,8 +1,21 @@
 import { describe, expect, it } from 'vitest';
-import { compactScaleSpacing, estimateScaleExpansion, fitSlidingScaleBudget, scaleBudgetFindings } from '../src/lib/clinical/slidingScaleBudget';
+import { compactScaleSpacing, estimateScaleExpansion, fitSlidingScaleBudget, measureSlidingScaleBudget, scaleBudgetFindings } from '../src/lib/clinical/slidingScaleBudget';
 
 const padded = (size: number) => `CBS QID SS 150-200=2U ${'X'.repeat(size)} FDM2`;
 describe('site scale concessions use the expanded shared budget', () => {
+  it('measures edited instructions exactly without applying translation concessions again', () => {
+    const parts = Object.freeze([' CBS QID SS  150 - 200 = 2 U FDM2 ', ' PLUS 3 U QID ']);
+    const result = measureSlidingScaleBudget(parts);
+    expect(result.rawLength).toBe(parts.join(' ; ').length);
+    expect(result.estimatedExpandedLength).toBe(parts.map(estimateScaleExpansion).join(' ; ').length);
+    expect(parts).toEqual([' CBS QID SS  150 - 200 = 2 U FDM2 ', ' PLUS 3 U QID ']);
+  });
+  it('accepts exactly 199 and blocks 200 without granting each split part a separate budget', () => {
+    expect(measureSlidingScaleBudget(['X'.repeat(199)]).overLimit).toBe(false);
+    expect(measureSlidingScaleBudget(['X'.repeat(200)]).overLimit).toBe(true);
+    expect(measureSlidingScaleBudget(['X'.repeat(98), 'Y'.repeat(98)]).overLimit).toBe(false);
+    expect(measureSlidingScaleBudget(['X'.repeat(98), 'Y'.repeat(99)]).overLimit).toBe(true);
+  });
   it('removes padding without deleting essential word/code boundaries', () => {
     expect(compactScaleSpacing('CBS QID SS  < 70 = HYPOGLYCEMIC PROTOCOL & CALL MD ; 150 - 200 = 2 U'))
       .toBe('CBS QID SS <70=HYPOGLYCEMIC PROTOCOL&CALL MD;150-200=2U');

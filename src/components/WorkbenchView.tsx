@@ -134,7 +134,7 @@ function WorkbenchReview({ result, source, datasetOrder, ratingSource }: { resul
   }, [result.finalSig]);
 
   const { exclusions } = useReviewSession();
-  return <><SigReviewPanel source={source} suggestion={result.finalSig} draft={draft} approved={approved}
+  return <><SigReviewPanel source={source} originalDirections={datasetOrder.directions} drugName={datasetOrder.drug} suggestion={result.finalSig} draft={draft} approved={approved}
     ratingSource={ratingSource}
     unavailable={result.inputMode === 'hl7' && !!result.hl7Extraction?.warning}
     warnings={result.steps.flatMap(step => step.warnings)}
@@ -229,7 +229,8 @@ export function WorkbenchView() {
           label: 'Clinical Regimen Translation',
           input: clinicalInbound?.rawProse || '',
           output: clinicalResult.primarySig,
-          warnings: clinicalResult.abnormalities.map(a => `${a.title}: ${a.message}`),
+          // Current editable panels re-evaluate the scale length on every edit.
+          warnings: clinicalResult.abnormalities.filter(a => a.id !== 'sliding_scale_budget_exceeded').map(a => `${a.title}: ${a.message}`),
           rulesApplied: ['clinical-translation-engine']
         }
       ];
@@ -439,7 +440,7 @@ export function WorkbenchView() {
               </p>
 
               {clinicalResult && clinicalResult.abnormalities.length > 0 && (
-                <AbnormalityBanner findings={clinicalResult.abnormalities} />
+                <AbnormalityBanner findings={clinicalResult.abnormalities} liveScaleBudget />
               )}
 
               {clinicalResult && clinicalResult.subOrders.length > 1 ? (
@@ -447,6 +448,8 @@ export function WorkbenchView() {
                   ratingSource={ratingSource}
                   key={clinicalInbound?.id || `${drugName}:${rawInput}`}
                   primarySig={clinicalResult.primarySig}
+                  originalDirections={clinicalInbound?.rawProse}
+                  drugName={clinicalInbound?.drugName}
                   subOrders={clinicalResult.subOrders}
                   unavailable={result?.inputMode === 'hl7' && Boolean(result?.hl7Extraction?.warning)}
                   traceId={clinicalInbound?.traceId || clinicalResult?.traceId}
