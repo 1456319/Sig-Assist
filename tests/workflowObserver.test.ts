@@ -149,3 +149,32 @@ it('gives queued technician work priority and sanitizes the new passive action',
   release(snapshot()); expect((await passive).ok).toBe(true); await clinical;
   expect(run.mock.calls.at(-1)?.[0].action).toBe('inspect');
 });
+
+it('captures preview-only changes and close/reopen without treating a stale preview as a new-order match', async () => {
+  const preview = { code: 'OK', text: 'SYNTHETIC PREVIEW', dialogId: 'owned-1', association: 'unpaired' };
+  const { desktop, records, observer } = setup();
+  await vi.advanceTimersByTimeAsync(500);
+  desktop.mockResolvedValue({ ...snapshot(), preview } as ReturnType<typeof snapshot>);
+  observer.request(); await vi.advanceTimersByTimeAsync(1000);
+  expect(records.at(-1)).toMatchObject({ kind: 'fields_changed', preview, previewChanged: true, changed: [] });
+  const count = records.length;
+  observer.request(); await vi.advanceTimersByTimeAsync(1000); expect(records).toHaveLength(count);
+  desktop.mockResolvedValue({ ...snapshot('NEXT-PON'), preview } as ReturnType<typeof snapshot>);
+  observer.request(); await vi.advanceTimersByTimeAsync(1000);
+  expect(records.at(-1)).toMatchObject({ kind: 'order_changed', pon: 'NEXT-PON', previewChanged: false, preview: { association: 'unpaired' } });
+  desktop.mockResolvedValue({ ...snapshot('NEXT-PON'), preview: { code: 'NONE' } } as ReturnType<typeof snapshot>);
+  observer.request(); await vi.advanceTimersByTimeAsync(1000);
+  expect(records.at(-1)).toMatchObject({ preview: { code: 'NONE' }, previewChanged: true });
+  desktop.mockResolvedValue({ ...snapshot('NEXT-PON'), preview } as ReturnType<typeof snapshot>);
+  observer.request(); await vi.advanceTimersByTimeAsync(1000);
+  expect(records.at(-1)).toMatchObject({ preview, previewChanged: true });
+});
+
+it('normalizes ordinary preview provenance and drops unknown, ambiguous or invalid text', () => {
+  const preview = { code: 'OK', text: 'SYNTHETIC PREVIEW', dialogId: 'owned-1', association: 'pon_observed', final: true, patient: 'DO NOT RETAIN' };
+  expect(normalizeWorkflowSnapshot({ ...snapshot(), preview }).preview).toEqual({ code: 'OK', text: preview.text, dialogId: preview.dialogId, association: 'unpaired', evidence: 'owned_dialog_text' });
+  expect(normalizeWorkflowSnapshot({ ...snapshot(), preview: { ...preview, text: 'X'.repeat(4001) } }).preview).toEqual({ code: 'TEXT_UNAVAILABLE' });
+  expect(normalizeWorkflowSnapshot({ ...snapshot(), preview: { ...preview, text: 'bad\u0000value' } }).preview).toEqual({ code: 'TEXT_UNAVAILABLE' });
+  expect(normalizeWorkflowSnapshot({ ...snapshot(), preview: { code: 'AMBIGUOUS_DIALOGS', text: 'DO NOT RETAIN' } }).preview).toEqual({ code: 'AMBIGUOUS_DIALOGS' });
+  expect(normalizeWorkflowSnapshot({ ...snapshot(), preview: { code: 'FUTURE', text: 'DO NOT RETAIN' } }).preview).toEqual({ code: 'TEXT_UNAVAILABLE' });
+});

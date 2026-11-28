@@ -495,3 +495,20 @@ retain their translation/finding content and zero errors. Evidence is static
 CIL plus synthetic execution; live site dictionary, structured preview and
 real Framework-workstation behavior remain unverified. No FWDirect or live
 endpoint was invoked. Normal remote/CI verification follows in EXCHANGE.
+
+
+## C-OBS-001 | separate ordinary preview capture | source-evidenced expansion | v0.1.29, native verification pending
+
+The installer caller opens `Expanded Sig Text` through its message-box service;
+structured preview is a different branch. An owned preview can outlive the
+order context that produced it, so PON equality and ownership cannot label it a
+final or accepted example. The existing workflow scope reader did not explicitly
+read this separate dialog.
+
+A bounded adapter now observes the exact-title window only in the selected
+process/ownership chain. Unsupported message layouts remain unavailable instead
+of concatenating labels. Preview observations stay separate and unpaired, and
+stale dialogs do not create another preview sample on an order-only transition.
+Four new Node/DOM-side regressions failed on v0.1.28, then pass locally; full
+suite is 1,591 tests. Synthetic Windows provider/ownership/event probes are added
+but await CI. Live workstation/DevExpress and structured preview remain unverified.

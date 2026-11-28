@@ -41,3 +41,19 @@ it('counts the MSI-confirmed three-character ordinary-preview delimiter in the s
   expect(over.rawLength).toBe(200); expect(over.overLimit).toBe(true);
   expect(over.parts).toEqual(['X'.repeat(196), 'Y']);
 });
+
+it('keeps ordinary previews unpaired, frame-local and separate from drug, source and final text', () => {
+  const preview = { code: 'OK', text: 'SYNTHETIC PREVIEW', dialogId: 'dialog-1', association: 'unpaired' };
+  const observed = { ...frame, preview, previewChanged: true };
+  const samples = workflowFrameSamples(observed);
+  const sample = samples.at(-1)!;
+  expect(sample).toMatchObject({ stage: 'framework_observed', sourceMatch: 'unpaired', drug: '', rawSig: preview.text,
+    observation: { role: 'ordinary_preview', view: 'ordinary_sig_preview', fields: {} } });
+  expect(sample.orderKey).not.toContain(frame.pon!);
+  expect(sample.orderKey).not.toBe(samples[0].orderKey);
+  expect(sample).not.toHaveProperty('finalSig');
+  expect(sample).not.toHaveProperty('acceptable');
+  expect(workflowFrameSamples({ ...observed, pon: 'NEXT-PON', previewChanged: false, kind: 'fields_changed', changed: [] })).toEqual([]);
+  expect(workflowFrameSamples({ ...observed, id: 13 }).at(-1)?.orderKey).not.toBe(sample.orderKey);
+  expect(workflowFrameSamples({ ...observed, preview: { ...preview, association: 'pon_observed' } })).toHaveLength(3);
+});

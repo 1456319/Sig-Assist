@@ -10,6 +10,7 @@ const exec = promisify(execFile);
 if (process.platform !== 'win32') throw new Error('This smoke test needs Windows UI Automation.');
 const folder = await mkdtemp(path.join(tmpdir(), 'sig-desktop-'));
 let app;
+let foreignApp;
 let eventWatcher;
 async function until(predicate) {
   const end = Date.now() + 10000;
@@ -28,9 +29,9 @@ try {
       if (error) reject(error); else { try { resolve(JSON.parse(stdout.replace(/^\uFEFF/, ''))); } catch (error) { reject(error); } }
     }); child.stdin.end(JSON.stringify(input));
   });
-  async function command(changes) {
+  async function command(changes, destination = folder) {
     const text = JSON.stringify({ nonce: String(Date.now()), ...changes });
-    const commandPath = path.join(folder, 'command.json');
+    const commandPath = path.join(destination, 'command.json');
     for (let attempt = 0; ; attempt++) {
       try { await writeFile(commandPath, text); break; }
       catch (error) {
@@ -39,7 +40,7 @@ try {
         await new Promise(resolve => setTimeout(resolve, 50));
       }
     }
-    await until(async () => await readFile(path.join(folder, 'ack.json'), 'utf8') === text);
+    await until(async () => await readFile(path.join(destination, 'ack.json'), 'utf8') === text);
   }
   const first = await run({ action: 'detect' });
   assert.equal(first.ok, true, JSON.stringify(first)); assert.equal(first.pon, 'SYNTHETIC-1');
@@ -72,6 +73,41 @@ try {
   assert.equal(workflowObserved.fields.quantity, 'QUANTITY PRIVATE VALUE');
   assert.equal(workflowObserved.fields.admin_times, '0900, 2100');
   assert.doesNotMatch(JSON.stringify(workflowObserved), /PAT-1|FAC-1|PASSWORD PRIVATE VALUE|HIDDEN PRIVATE VALUE/);
+  assert.equal(workflowObserved.preview.code, 'NONE');
+  await command({ preview: 'unowned' });
+  assert.equal((await workflow()).preview.code, 'NONE', 'Same-process title alone does not establish window ownership.');
+  await command({ preview: 'wrongTitle' });
+  assert.equal((await workflow()).preview.code, 'NONE');
+  await command({ preview: 'owned' });
+  const ownedPreview = await workflow();
+  assert.equal(ownedPreview.preview.code, 'OK', JSON.stringify(ownedPreview.preview));
+  assert.equal(ownedPreview.preview.text, 'SYNTHETIC EXPANDED PREVIEW');
+  assert.equal(ownedPreview.preview.association, 'unpaired');
+  assert.equal(ownedPreview.fields.draft_sig, 'OLD SIG');
+  assert.doesNotMatch(ownedPreview.preview.text, /Expanded Sig Text|OK/);
+  const foreignFolder = await mkdtemp(path.join(folder, 'foreign-'));
+  foreignApp = spawn(exe, [foreignFolder], { stdio: 'ignore' });
+  await until(() => readFile(path.join(foreignFolder, 'ready')));
+  await command({ preview: 'owned', previewText: 'FOREIGN PROCESS PREVIEW' }, foreignFolder);
+  assert.deepEqual((await workflow()).preview, ownedPreview.preview, 'Another process with the exact same dialog title must be ignored.');
+  foreignApp.kill(); foreignApp = undefined;
+  await command({ pon: 'SYNTHETIC-NEXT' });
+  const stalePreview = await workflow();
+  assert.equal(stalePreview.pon, 'SYNTHETIC-NEXT');
+  assert.deepEqual(stalePreview.preview, ownedPreview.preview, 'A stale owned dialog stays a separate unpaired observation.');
+  await command({ previewText: 'SYNTHETIC CHANGED PREVIEW' });
+  assert.equal((await workflow()).preview.text, 'SYNTHETIC CHANGED PREVIEW');
+  await command({ preview: 'twoOwned' });
+  assert.equal((await workflow()).preview.code, 'AMBIGUOUS_DIALOGS');
+  await command({ preview: 'twoText' });
+  assert.equal((await workflow()).preview.code, 'TEXT_UNAVAILABLE', 'Independent identical labels must not be merged.');
+  await command({ preview: 'empty' });
+  assert.equal((await workflow()).preview.code, 'TEXT_UNAVAILABLE');
+  await command({ preview: 'closed', pon: 'SYNTHETIC-1' });
+  assert.equal((await workflow()).preview.code, 'NONE');
+  await command({ preview: 'owned' });
+  assert.equal((await workflow()).preview.text, 'SYNTHETIC EXPANDED PREVIEW');
+  await command({ preview: 'closed' });
   await command({ quantityAliases: 'true' });
   const aliases = await workflow();
   assert.equal(aliases.fields.quantity, 'QUANTITY PRIVATE VALUE', JSON.stringify(aliases));
@@ -99,6 +135,10 @@ try {
   eventWatcher.stdin.end(JSON.stringify({ action: 'watch', entryWindow: entry.entryWindow, parentPid: process.pid }));
   await until(() => events.some(event => event.kind === 'ready'));
   const eventCount = events.length;
+  await command({ preview: 'owned' });
+  await until(() => events.slice(eventCount).some(event => event.kind === 'changed'));
+  assert.equal((await workflow()).preview.code, 'OK');
+  await command({ preview: 'closed' });
   await command({ sig: 'AUTOMATIC EVENT SYNTHETIC SIG' });
   await until(() => events.slice(eventCount).some(event => event.kind === 'changed'));
   assert.equal((await workflow()).fields.draft_sig, 'AUTOMATIC EVENT SYNTHETIC SIG');
@@ -313,4 +353,4 @@ try {
   assert.equal(unavailable.code, 'WINDOW_UNAVAILABLE');
   console.log('Windows UI Automation passed: passive dataset association/refusals, PON detection, SIG/times read-back, reviewed transfer, readonly refusal, explicit selection, wide-tree field reach, fresh value tokens and passive focus/privacy checks.');
 
-} finally { eventWatcher?.kill(); app?.kill(); await rm(folder, { recursive: true, force: true, maxRetries: 8, retryDelay: 150 }); }
+} finally { eventWatcher?.kill(); foreignApp?.kill(); app?.kill(); await rm(folder, { recursive: true, force: true, maxRetries: 8, retryDelay: 150 }); }

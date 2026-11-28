@@ -139,9 +139,10 @@ export function createWorkflowObserver({ desktop, onRecord, subscribeNative = st
       failures = 0; resumeAt = 0; status = Object.values(snapshot.fields).some(value => value.trim()) ? 'OBSERVING' : snapshot.pon ? 'IDENTITY_ONLY' : 'VIEW_ONLY'; lastCode = 'OK';
       const changed = Object.keys(snapshot.fields).filter(role => previous?.fields?.[role] !== snapshot.fields[role]);
       const removed = previous ? Object.keys(previous.fields).filter(role => !(role in snapshot.fields)) : [];
+      const previewChanged = JSON.stringify(snapshot.preview) !== JSON.stringify(previous?.preview);
       const boundary = !previous ? 'order_visible' : snapshot.pon !== previous.pon ? 'order_changed' : snapshot.view !== previous.view ? 'view_changed' : 'fields_changed';
-      if (!previous || changed.length || removed.length || snapshot.pon !== previous.pon || snapshot.view !== previous.view || snapshot.sigMode !== previous.sigMode || JSON.stringify(snapshot.unavailable) !== JSON.stringify(previous.unavailable)) {
-        publish({ kind: boundary, ...snapshot, changed, removed, readDurationMs: Math.max(0, now() - lastReadAt), evidence: 'visible_fields', outcome: 'unverified' }, version);
+      if (!previous || changed.length || removed.length || previewChanged || snapshot.pon !== previous.pon || snapshot.view !== previous.view || snapshot.sigMode !== previous.sigMode || JSON.stringify(snapshot.unavailable) !== JSON.stringify(previous.unavailable)) {
+        publish({ kind: boundary, ...snapshot, changed, removed, previewChanged, readDurationMs: Math.max(0, now() - lastReadAt), evidence: 'visible_fields', outcome: 'unverified' }, version);
       }
       previous = snapshot;
     } catch {

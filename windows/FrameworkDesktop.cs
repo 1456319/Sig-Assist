@@ -1061,6 +1061,8 @@ public static class FrameworkDesktop {
             && ((SelectionItemPattern)pattern).Current.IsSelected;
     }
     delegate bool VisitWindow(IntPtr handle, IntPtr context);
+    [DllImport("user32.dll")] static extern bool EnumWindows(VisitWindow visit, IntPtr context);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr handle, StringBuilder text, int count);
     [DllImport("user32.dll")] static extern bool EnumChildWindows(IntPtr parent, VisitWindow visit, IntPtr context);
     [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr handle);
     [DllImport("user32.dll")] static extern IntPtr GetParent(IntPtr handle);
@@ -1704,6 +1706,71 @@ public static class FrameworkDesktop {
         if (element.TryGetCurrentPattern(TextPattern.Pattern, out pattern)) return DatasetDocumentText((TextPattern)pattern, 4000, false);
         throw new InvalidOperationException();
     }
+    // Only the ordinary preview title is established by the installer caller.
+    // Ownership proves the displayed window, never which order produced its text.
+    static object OrdinaryPreview(EntryWindow entry) {
+        var clock = Stopwatch.StartNew();
+        try {
+            var dialogs = new List<IntPtr>(); int windows = 0; bool limited = false;
+            EnumWindows(delegate(IntPtr handle, IntPtr unused) {
+                if (++windows > 1024 || clock.ElapsedMilliseconds > 1000) { limited = true; return false; }
+                uint pid; GetWindowThreadProcessId(handle, out pid);
+                if (pid != entry.pid || handle.ToInt64() == entry.handle || !IsWindowVisible(handle) || !WatchOwned(handle, entry)) return true;
+                var title = new StringBuilder(80); GetWindowText(handle, title, title.Capacity);
+                if (title.ToString() == "Expanded Sig Text") dialogs.Add(handle);
+                return dialogs.Count < 2;
+            }, IntPtr.Zero);
+            if (limited) return new { code = "READ_LIMIT" };
+            if (dialogs.Count == 0) return new { code = "NONE" };
+            if (dialogs.Count != 1) return new { code = "AMBIGUOUS_DIALOGS" };
+            var handleFound = dialogs[0]; var root = AutomationElement.FromHandle(handleFound);
+            string rootId = Id(root);
+            var pending = new Stack<KeyValuePair<AutomationElement, int>>();
+            pending.Push(new KeyValuePair<AutomationElement, int>(root, 0));
+            var candidates = new List<KeyValuePair<AutomationElement, string>>(); int visited = 0;
+            while (pending.Count > 0) {
+                if (++visited > 256 || clock.ElapsedMilliseconds > 1000) return new { code = "READ_LIMIT" };
+                var next = pending.Pop(); var element = next.Key; var c = element.Current;
+                if (c.ProcessId != entry.pid || c.IsOffscreen || c.IsPassword || c.ControlType == ControlType.Button || c.ControlType == ControlType.TitleBar) continue;
+                string value = null; object pattern;
+                if (c.ControlType == ControlType.Text || c.ControlType == ControlType.Document || c.ControlType == ControlType.Edit) {
+                    if (element.TryGetCurrentPattern(TextPattern.Pattern, out pattern)) value = DatasetDocumentText((TextPattern)pattern, 4000, false);
+                    else if (element.TryGetCurrentPattern(ValuePattern.Pattern, out pattern) && ((ValuePattern)pattern).Current.IsReadOnly) value = ((ValuePattern)pattern).Current.Value;
+                    else if (c.ControlType == ControlType.Text) value = c.Name;
+                    if (value != null && value.Length > 4000) return new { code = "TEXT_UNAVAILABLE" };
+                    if (!String.IsNullOrWhiteSpace(value)) candidates.Add(new KeyValuePair<AutomationElement, string>(element, value));
+                }
+                var child = TreeWalker.RawViewWalker.GetFirstChild(element); int siblings = 0;
+                if (child != null && next.Value >= 24) return new { code = "READ_LIMIT" };
+                while (child != null) {
+                    if (++siblings > 256 || clock.ElapsedMilliseconds > 1000) return new { code = "READ_LIMIT" };
+                    pending.Push(new KeyValuePair<AutomationElement, int>(child, next.Value + 1));
+                    child = TreeWalker.RawViewWalker.GetNextSibling(child);
+                }
+            }
+            // Collapse a wrapper only when its one descendant has identical text.
+            // Independent sibling texts, even identical ones, stay ambiguous.
+            var unique = candidates.GroupBy(p => Id(p.Key)).Select(g => g.First()).ToArray();
+            var leaves = unique.Where(p => !unique.Any(q => Id(p.Key) != Id(q.Key) && PreviewWithin(q.Key, Id(p.Key), entry.pid))).ToArray();
+            if (leaves.Length != 1 || unique.Any(p => p.Value != leaves[0].Value)) return new { code = "TEXT_UNAVAILABLE" };
+            var selected = leaves[0]; string text = selected.Value; object readPattern;
+            string again = selected.Key.TryGetCurrentPattern(TextPattern.Pattern, out readPattern) ? DatasetDocumentText((TextPattern)readPattern, 4000, false)
+                : selected.Key.TryGetCurrentPattern(ValuePattern.Pattern, out readPattern) ? ((ValuePattern)readPattern).Current.Value : selected.Key.Current.Name;
+            var finalTitle = new StringBuilder(80); GetWindowText(handleFound, finalTitle, finalTitle.Capacity);
+            if (text != again || finalTitle.ToString() != "Expanded Sig Text" || !IsWindowVisible(handleFound) || !WatchOwned(handleFound, entry)
+                || Id(AutomationElement.FromHandle(handleFound)) != rootId || !PreviewWithin(selected.Key, rootId, entry.pid)) return new { code = "WINDOW_CHANGED" };
+            return new { code = "OK", dialogId = rootId, text, association = "unpaired", evidence = "owned_dialog_text" };
+        } catch { return new { code = "TEXT_UNAVAILABLE" }; }
+    }
+    static bool PreviewWithin(AutomationElement element, string ancestor, int pid) {
+        for (int depth = 0; element != null && depth < 32; depth++) {
+            var c = element.Current;
+            if (c.ProcessId != pid || c.IsPassword || c.IsOffscreen) return false;
+            if (Id(element) == ancestor) return true;
+            element = TreeWalker.RawViewWalker.GetParent(element);
+        }
+        return false;
+    }
     static object WorkflowSnapshot(EntryWindow entry, string testProcess) {
         if (entry == null) return DatasetFailure("SELECTION_REQUIRED");
         if (NotResponding(entry, testProcess)) return DatasetFailure("FRAMEWORK_NOT_RESPONDING");
@@ -1818,7 +1885,7 @@ public static class FrameworkDesktop {
             string mode = modes.Count != 1 ? "unknown" : modes.First() == "UseOrderSigRadioButton" ? "order" : modes.First() == "DirectionsFromTheMessageRadioButton" ? "message" : modes.First() == "DirectionsFromLinkedOrderRadioButton" ? "linked" : "default";
             return new { ok = true, code = "OK", view = pages.FirstOrDefault() ?? "order_window", pon = before.FirstOrDefault(),
                 fields = values, unavailable, unavailableReasons, aliasesCollapsed, sigMode = mode, partial = false,
-                association = before.Length == 1 ? "pon_observed" : "unpaired", elapsedMs = watch.ElapsedMilliseconds };
+                association = before.Length == 1 ? "pon_observed" : "unpaired", preview = OrdinaryPreview(entry), elapsedMs = watch.ElapsedMilliseconds };
         } catch { return DatasetFailure("WINDOW_UNAVAILABLE"); }
     }
     [StructLayout(LayoutKind.Sequential)] struct WatchMessage { public IntPtr hwnd; public uint message; public UIntPtr wParam; public IntPtr lParam; public uint time; public int x, y; public uint reserved; }

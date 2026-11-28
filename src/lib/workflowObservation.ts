@@ -3,6 +3,8 @@ import type { SigDatasetInput } from './sigDataset';
 export interface WorkflowFrame {
   id: number; sessionId: string; kind: string; observedAt: string;
   pon?: string | null; view?: string; fields?: Record<string, string>; changed?: string[]; sigMode?: string | null;
+  preview?: { code: string; text?: string; dialogId?: string; association?: string };
+  previewChanged?: boolean;
 }
 export interface WorkflowUpdates {
   ok: boolean; active: boolean; sessionId?: string; status: string; eventSource: string;
@@ -31,11 +33,20 @@ export function workflowFrameSamples(frame: WorkflowFrame): SigDatasetInput[] {
     : `observer-unpaired:${JSON.stringify([frame.sessionId, frame.id])}`;
   const sigs = ['order_sig', 'message_sig', 'draft_sig', 'linked_sig', 'default_sig', 'structured_sig'];
   const metadata = Object.fromEntries(Object.entries(fields).filter(([role, value]) => ['quantity', 'days_supply', 'start_date', 'delivery_date', 'delivery_id', 'batch', 'drug', 'package_type', 'admin_times'].includes(role) && typeof value === 'string' && value.length <= 4000));
-  return sigs.filter(role => typeof fields[role] === 'string' && fields[role].trim() && fields[role].length <= 4000 && (frame.kind !== 'fields_changed' || !frame.changed || frame.changed.includes(role))).map(role => ({
+  const samples: SigDatasetInput[] = sigs.filter(role => typeof fields[role] === 'string' && fields[role].trim() && fields[role].length <= 4000 && (frame.kind !== 'fields_changed' || !frame.changed || frame.changed.includes(role))).map(role => ({
     orderKey, partId: `${frame.id}:${role}`, revision: 1,
     drug: metadata.drug || '', rawSig: role === 'draft_sig' && fields.message_sig?.trim() ? fields.message_sig : fields[role],
     ...(role === 'draft_sig' ? { finalSig: fields[role] } : {}),
     stage: 'framework_observed', captureKind: 'framework_sig_observation', origin: 'framework', sourceMatch: 'unpaired',
     observation: { sessionId: frame.sessionId, frame: frame.id, role, view: frame.view || 'unknown', observedAt: frame.observedAt, ...(frame.sigMode ? { sigMode: frame.sigMode } : {}), fields: metadata },
   }));
+  // An owned preview may predate this PON. Never borrow order/drug/source context
+  // or call it a final; a PON change alone does not create another preview sample.
+  if (frame.previewChanged === true && frame.preview?.code === 'OK' && frame.preview.association === 'unpaired'
+    && typeof frame.preview.text === 'string' && frame.preview.text.trim() && frame.preview.text.length <= 4000) samples.push({
+    orderKey: `observer-preview:${JSON.stringify([frame.sessionId, frame.id])}`, partId: `${frame.id}:ordinary_preview`, revision: 1,
+    drug: '', rawSig: frame.preview.text, stage: 'framework_observed', captureKind: 'framework_sig_observation', origin: 'framework', sourceMatch: 'unpaired',
+    observation: { sessionId: frame.sessionId, frame: frame.id, role: 'ordinary_preview', view: 'ordinary_sig_preview', observedAt: frame.observedAt, fields: {} },
+  });
+  return samples;
 }

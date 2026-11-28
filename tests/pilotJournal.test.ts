@@ -159,3 +159,21 @@ it('keeps cumulative browser drops in the manifest without counting retries or r
   expect(manifest).toMatchObject({ droppedTranslation: 0, browserDroppedTranslation: 15, browserDroppedWorkflow: 0 });
   expect(manifest.browserDrops).toBeUndefined();
 });
+
+it('durably retains changed previews as unpaired observations, without final or PON attribution', async () => {
+  const journal = createPilotJournal({ baseDir: await root(), sync: false });
+  const session = await journal.start({ observeDesktop: true });
+  const frame = { id: 1, kind: 'fields_changed', ok: true, code: 'OK', pon: 'SYNTHETIC:1', view: 'directions', fields: {},
+    previewChanged: true, preview: { code: 'OK', dialogId: 'owned-1', text: 'SYNTHETIC PREVIEW', association: 'pon_observed', final: true, privateExtra: 'DO NOT RETAIN' } };
+  expect(await journal.workflow(frame, session.sessionId)).toBe(true);
+  expect(await journal.workflow({ ...frame, id: 2, pon: 'SYNTHETIC:NEXT', previewChanged: false }, session.sessionId)).toBe(true);
+  expect(journal.status()).toMatchObject({ previewSnapshots: 1, observationEvents: 2 });
+  const observations = (await lines(session.directory)).filter(row => row.code === 'framework.observation').map(row => row.observation);
+  expect(observations[0]).toMatchObject({ outcome: 'unverified', previewChanged: true,
+    preview: { code: 'OK', text: 'SYNTHETIC PREVIEW', association: 'unpaired', evidence: 'owned_dialog_text' } });
+  expect(observations[1]).not.toHaveProperty('previewChanged');
+  expect(observations[1].preview).toEqual(observations[0].preview);
+  expect(JSON.stringify(observations)).not.toContain('DO NOT RETAIN');
+  expect(observations[0].preview).not.toHaveProperty('final');
+  await journal.stop();
+});

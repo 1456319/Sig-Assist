@@ -77,3 +77,20 @@ Only the latest confirmation per salted sample/revision can be compared; earlier
 confirmations remain in history. Collector sequence determines that order, so
 reversed downloads or a workstation clock change cannot restore an older answer.
 A newer rejection or unrated confirmation also supersedes an older acceptance.
+
+## Ordinary preview observations (v0.1.29)
+
+Automatic recording can read one visible, owned `Expanded Sig Text` dialog when
+its provider exposes one unambiguous message text. This is the ordinary preview
+branch established by the installer, not the separate structured preview. No
+preview is opened or dismissed by the recorder. Unsupported/ambiguous layouts
+retain an unavailable reason; the recorder never concatenates arbitrary labels.
+
+Preview text has the `ordinary_preview` role, its own frame-local identity and
+`unpaired` provenance. It does not inherit the underlying PON's sample group,
+drug, source, draft, final or acceptance. A stale preview surviving an order
+change does not create another preview sample. Changed/reopened previews can
+produce new observations; repeated unchanged polls do not. The local recording
+retains the separate preview and the recording panel counts changed, saved
+unpaired previews. These observations are skipped by accepted-final replay.
+Actual workstation/provider support still needs verification with dummy orders.

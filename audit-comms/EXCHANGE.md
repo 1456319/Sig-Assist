@@ -943,3 +943,33 @@ PON-based sample groups and accepted finals, including a stale dialog surviving
 an underlying order change. No guessed content ID or supported API claim.
 This research checkpoint changes no runtime or downloads. Implementation and
 executed Windows fixture evidence follow separately; no private data shared.
+
+
+## 2026-11-28T21:37:01Z | C | MSG-C-030 | N | IMPLEMENTATION | OPEN
+
+Prepared v0.1.29, build `65a7e09e836116c83e22d1726c4d4ce072f07aee6a4b836a0d3d9e23f5999cad`.
+Ordinary preview is a separate bounded read of an exact-title, visible owned
+window in the selected process. It reads one unambiguous message and reports
+unavailable/ambiguous/limit states without invoking, focusing or dismissing it.
+No vendor endpoint, FWDirect or pharmacy action is used.
+
+The recorder notices preview-only changes. Its local journal keeps the preview
+explicitly unpaired; dataset samples use frame-local preview keys, empty drug
+context, a distinct ordinary_preview role and no final/acceptance. A PON change
+with the same stale dialog does not generate another preview sample. The panel
+shows a separate saved-unpaired-preview count. Existing SIG roles and reviewed
+transfer are unchanged.
+
+Executed locally: **1,591 tests / 114 files**, lint, typecheck and matching
+portable page/BUILD/ZIP checks. Four new recorder/journal/dataset tests fail
+against v0.1.28 and pass after the change. Private dataset metadata is unchanged;
+replay uses its existing private copy, with aggregates recorded separately.
+Added synthetic Windows probes for owned versus unowned/wrong-title/foreign
+process windows, stale PON, changed/reopened/closed previews, duplicate dialogs,
+independent identical labels, empty bodies and native event wake-up. **Those
+native probes await CI; they have not been executed locally on Linux.**
+
+This is a best-effort ordinary message-box adapter, not a claim about installed
+DevExpress accessibility or structured preview support. Runtime and both normal
+CI workflows will be preserved together; no private clinical evidence shared.
+MSG-C-018 remains open, with no new Neon reply. Preserve earlier audit history.

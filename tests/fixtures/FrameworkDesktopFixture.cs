@@ -42,12 +42,30 @@ public static class FrameworkDesktopFixture {
         sig.TextChanged += delegate { if (changePonOnSigWrite) pon.Text = "SYNTHETIC-CHANGED"; };
         quantity.TextChanged += delegate { if (recalculateDays) days.Text = "3"; };
         Panel decorations = null;
+        var previewWindows = new List<Form>(); Label previewText = null;
         var timer = new Timer { Interval = 50 }; string seen = "";
         timer.Tick += delegate {
             try {
                 var file = Path.Combine(args[0], "command.json"); if (!File.Exists(file)) return;
                 var text = File.ReadAllText(file); if (text == seen) return;
                 var command = new JavaScriptSerializer().Deserialize<Dictionary<string, string>>(text);
+                if (command.ContainsKey("preview")) {
+                    foreach (var window in previewWindows) { window.Close(); window.Dispose(); }
+                    previewWindows.Clear(); previewText = null;
+                    string mode = command["preview"];
+                    int count = mode == "twoOwned" ? 2 : mode == "closed" ? 0 : 1;
+                    for (int i = 0; i < count; i++) {
+                        var dialog = new Form { Text = mode == "wrongTitle" ? "Other text" : "Expanded Sig Text", Width = 360, Height = 200,
+                            StartPosition = FormStartPosition.Manual, Left = form.Left + 600 + i * 20, Top = form.Top + 150 + i * 20 };
+                        previewText = new Label { Text = "SYNTHETIC EXPANDED PREVIEW", Left = 15, Top = 20, Width = 300, Height = 30 };
+                        if (mode != "empty") dialog.Controls.Add(previewText);
+                        if (mode == "twoText") dialog.Controls.Add(new Label { Text = "SYNTHETIC EXPANDED PREVIEW", Left = 15, Top = 60, Width = 300, Height = 30 });
+                        dialog.Controls.Add(new Button { Text = "OK", Left = 150, Top = 100 });
+                        previewWindows.Add(dialog);
+                        if (mode == "unowned") dialog.Show(); else dialog.Show(form);
+                    }
+                }
+                if (command.ContainsKey("previewText") && previewText != null) previewText.Text = command["previewText"];
                 if (command.ContainsKey("pon")) pon.Text = command["pon"];
                 if (command.ContainsKey("ponLabel")) pon.AccessibleName = command["ponLabel"];
                 if (command.ContainsKey("changePonOnSigWrite")) changePonOnSigWrite = command["changePonOnSigWrite"] == "true";

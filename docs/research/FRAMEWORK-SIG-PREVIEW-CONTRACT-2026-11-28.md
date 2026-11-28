@@ -144,3 +144,22 @@ foreign and same-process-unowned windows, ambiguous messages, duplicate text
 controls, close/reopen, stable preview while PON changes, and a correct local
 journal/dataset round trip. Windows controls will prove those fixture contracts;
 they will not establish the installed DevExpress provider's accessibility.
+
+
+## v0.1.29 adapter — pending native CI
+
+Implementation uses the exact ordinary title plus selected process and native
+window ownership, not a guessed content AutomationId. It traverses at most 256
+message nodes / 24 levels with a one-second preview budget, skips title bars,
+buttons, hidden/password controls, and requires one readable logical text leaf.
+Ambiguity, unsupported layouts, changed windows and read limits remain explicit.
+A preview is always separate/unpaired even if the enclosing workflow frame has
+a PON. Unchanged previews are not recaptured merely for a new order. The dataset
+stores a frame-local ordinary_preview observation with no inherited drug/source,
+final or acceptance. Existing accepted-final evaluation skips passive previews.
+
+Four new Node/journal/dataset regressions fail on v0.1.28 and pass on the new
+implementation; all 1,591 local tests, lint, typecheck and package checks pass.
+Windows probes cover owned/unowned and foreign-process title collisions,
+stale PON, close/reopen/changed text, ambiguous dialogs/message controls and
+event wake-up. Native execution and real-provider limits are recorded in EXCHANGE.

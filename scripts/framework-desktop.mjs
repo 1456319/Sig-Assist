@@ -88,6 +88,13 @@ export async function runDesktopHelper(input, { getExecutable = helperExecutable
 // receives an opaque token, never a client-editable process/control selector.
 const rxEntryFields = new Set(['quantity', 'daysSupply', 'startDate', 'deliveryDate']);
 export const observationRoles = new Set(['order_sig', 'message_sig', 'draft_sig', 'linked_sig', 'default_sig', 'structured_sig', 'quantity', 'days_supply', 'start_date', 'delivery_date', 'delivery_id', 'batch', 'drug', 'package_type', 'admin_times']);
+function normalizeOrdinaryPreview(raw) {
+  if (!raw || typeof raw !== 'object') return undefined;
+  if (['NONE', 'AMBIGUOUS_DIALOGS', 'TEXT_UNAVAILABLE', 'READ_LIMIT', 'WINDOW_CHANGED'].includes(raw.code)) return { code: raw.code };
+  if (raw.code !== 'OK' || typeof raw.text !== 'string' || !raw.text.trim() || raw.text.length > 4000
+    || /[\x00-\x08\x0b\x0c\x0e-\x1f]/.test(raw.text) || typeof raw.dialogId !== 'string' || !raw.dialogId || raw.dialogId.length > 300) return { code: 'TEXT_UNAVAILABLE' };
+  return { code: 'OK', text: raw.text, dialogId: raw.dialogId, association: 'unpaired', evidence: 'owned_dialog_text' };
+}
 export function normalizeWorkflowSnapshot(raw) {
   const codes = new Set(['OK', 'SELECTION_REQUIRED', 'BUSY', 'PASSIVE_PAUSED', 'READ_TIMEOUT', 'WINDOW_UNAVAILABLE', 'FRAMEWORK_NOT_RESPONDING', 'CURRENT_ORDER_UNAVAILABLE', 'CURRENT_ORDER_AMBIGUOUS', 'PON_AMBIGUOUS', 'ORDER_CHANGED', 'READ_LIMIT', 'WORKFLOW_SNAPSHOT_FAILED']);
   const code = codes.has(raw?.code) ? raw.code : 'WORKFLOW_SNAPSHOT_FAILED';
@@ -97,7 +104,9 @@ export function normalizeWorkflowSnapshot(raw) {
   const view = ['directions', 'product_selection', 'work_queue', 'patient_orders', 'rx_entry'].includes(raw.view) ? raw.view : 'unknown';
   const reasons = new Set(['AMBIGUOUS_CONTROLS', 'TEXT_OR_LINEAGE_UNAVAILABLE']);
   const unavailableReasons = Object.fromEntries(Object.entries(raw.unavailableReasons ?? {}).filter(([role, reason]) => observationRoles.has(role) && reasons.has(reason)));
+  const preview = normalizeOrdinaryPreview(raw.preview);
   return { ok: true, code: 'OK', view, pon, fields, unavailable: Array.isArray(raw.unavailable) ? [...new Set(raw.unavailable.filter(role => observationRoles.has(role)))] : [],
+    ...(preview ? { preview, ...(raw.previewChanged === true ? { previewChanged: true } : {}) } : {}),
     ...(Object.keys(unavailableReasons).length ? { unavailableReasons } : {}),
     ...(Number.isSafeInteger(raw.aliasesCollapsed) && raw.aliasesCollapsed >= 0 ? { aliasesCollapsed: Math.min(640, raw.aliasesCollapsed) } : {}),
     sigMode: ['message', 'linked', 'default', 'structured', 'order'].includes(raw.sigMode) ? raw.sigMode : null, association: pon ? 'pon_observed' : 'unpaired', partial: false };
