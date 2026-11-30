@@ -2,7 +2,7 @@
 
 **TEMPORARY_INTENSIFIED_LOGGING_REMOVAL_PRIORITY_HIGH**
 
-Prototype v0.1.15. Remove or substantially reduce this investigation recorder
+Prototype recorder. Remove or substantially reduce this investigation recorder
 once the required workflow evidence has been collected. It has no automatic
 expiry. Preserve translation, technician feedback, ordinary error reporting and
 the separate local SIG dataset when removing experimental capture.
@@ -70,11 +70,13 @@ Explicit local clinical observations retain:
 
 This is passive observation: no clicking, typing, scrolling, accessibility
 recovery or prescription submission. The initial explicit window selection uses
-normal detection. Separate top-level dialogs, virtualized/offscreen fields,
-unsupported providers and very brief intermediate states can be missed. Native
-Windows fixture checks do not establish coverage of the real DevExpress screens.
-The current observer does not capture the expanded text of separate preview
-modal dialogs. Ordinary and structured preview expansion remain different paths.
+normal detection. Virtualized/offscreen fields, unsupported providers and brief
+intermediate states can be missed. The recorder separately checks for a readable
+owned ordinary `Expanded Sig Text` dialog. It can retain that preview even when
+the order scan reaches its read limit. The preview remains unpaired, and the
+failure records the phase of the order scan without retaining partial order fields.
+Real DevExpress coverage still needs a workstation check. Structured preview
+uses a separate layout that has yet to be verified.
 
 The ordinary browser/connector metadata stream still excludes raw field text,
 PONs, input keys, clipboard contents and raw exception messages. The new explicit

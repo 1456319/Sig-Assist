@@ -1305,6 +1305,9 @@ public static class FrameworkDesktop {
         string label = current.Name;
         if (current.LabeledBy != null && current.LabeledBy.Current.ProcessId == current.ProcessId
             && !current.LabeledBy.Current.IsPassword && !current.LabeledBy.Current.IsOffscreen) label = current.LabeledBy.Current.Name;
+        return NormalizeDatasetLabel(label);
+    }
+    static string NormalizeDatasetLabel(string label) {
         return Regex.Replace((label ?? "").Replace("&", "").Trim().TrimEnd(':').Trim(), @"\s+", " ");
     }
     static string DatasetDocumentText(TextPattern pattern, int limit, bool proveComplete) {
@@ -1774,49 +1777,60 @@ public static class FrameworkDesktop {
         }
         return false;
     }
+    static object WorkflowFailure(string code, object preview, string readPhase, bool partial = false) {
+        return new { ok = false, code, partial, preview, readPhase };
+    }
     static object WorkflowSnapshot(EntryWindow entry, string testProcess) {
         if (entry == null) return DatasetFailure("SELECTION_REQUIRED");
         if (NotResponding(entry, testProcess)) return DatasetFailure("FRAMEWORK_NOT_RESPONDING");
+        object preview = null;
+        string readPhase = "scope_discovery";
         try {
-            var root = RememberedRoot(entry, testProcess); var watch = Stopwatch.StartNew();
+            var root = RememberedRoot(entry, testProcess);
+            // Preview is independent of order identity and uses its own budget.
+            // Keep a verified owned dialog even when the order tree is too large.
+            preview = OrdinaryPreview(entry);
+            var watch = Stopwatch.StartNew();
             // Find only outer order scopes. FindAll(Descendants) used to walk
             // every cell inside each scope before the bounded reader even ran.
             var candidates = new List<AutomationElement>();
             var discovery = new Stack<KeyValuePair<AutomationElement, int>>();
-            discovery.Push(new KeyValuePair<AutomationElement, int>(root, 0));
-            var discoveryCache = ObservationIdentityRequest(); int discoveryVisited = 0;
+            var request = ObservationIdentityRequest();
+            request.Add(AutomationElement.LabeledByProperty);
+            discovery.Push(new KeyValuePair<AutomationElement, int>(root.GetUpdatedCache(request), 0));
+            int discoveryVisited = 0;
             while (discovery.Count > 0) {
-                if (++discoveryVisited > 640 || watch.ElapsedMilliseconds > 3000) return DatasetFailure("READ_LIMIT", true);
-                var nextScope = discovery.Pop(); var candidate = nextScope.Key.GetUpdatedCache(discoveryCache);
+                if (++discoveryVisited > 640 || watch.ElapsedMilliseconds > 3000) return WorkflowFailure("READ_LIMIT", preview, readPhase, true);
+                var nextScope = discovery.Pop(); var candidate = nextScope.Key;
                 if (ObservationBoolean(candidate, AutomationElement.IsPasswordProperty) || !Object.Equals(Cached(candidate, AutomationElement.ProcessIdProperty), entry.pid)) continue;
                 string candidateId = Text(Cached(candidate, AutomationElement.AutomationIdProperty)), candidateClass = Text(Cached(candidate, AutomationElement.ClassNameProperty));
                 bool isScope = DatasetView(candidateId) || DatasetView(candidateClass);
                 if (isScope) {
                     if (WorkflowWithin(candidate, entry.id, entry)) candidates.Add(candidate);
-                    if (candidates.Count > 32) return DatasetFailure("READ_LIMIT", true);
+                    if (candidates.Count > 32) return WorkflowFailure("READ_LIMIT", preview, readPhase, true);
                     continue;
                 }
                 if (candidateId == "ERxTriageManagerView" || candidateClass == "ERxTriageManagerView" || Cached(candidate, AutomationElement.ControlTypeProperty) as ControlType == ControlType.DataGrid
                     || new[] { "ERxGrid", "ERxOrderGrid", "ERxPatientOrderGrid", "PatientOrdersGrid", "FolderGridControl" }.Contains(candidateId)) continue;
-                var descendant = TreeWalker.RawViewWalker.GetFirstChild(candidate, discoveryCache);
-                if (nextScope.Value >= 24 && descendant != null) return DatasetFailure("READ_LIMIT", true);
+                var descendant = TreeWalker.RawViewWalker.GetFirstChild(candidate, request);
+                if (nextScope.Value >= 24 && descendant != null) return WorkflowFailure("READ_LIMIT", preview, readPhase, true);
                 int siblings = 0;
                 while (descendant != null) {
-                    if (++siblings > 640 || watch.ElapsedMilliseconds > 3000) return DatasetFailure("READ_LIMIT", true);
+                    if (++siblings > 640 || watch.ElapsedMilliseconds > 3000) return WorkflowFailure("READ_LIMIT", preview, readPhase, true);
                     discovery.Push(new KeyValuePair<AutomationElement, int>(descendant, nextScope.Value + 1));
-                    descendant = TreeWalker.RawViewWalker.GetNextSibling(descendant, discoveryCache);
+                    descendant = TreeWalker.RawViewWalker.GetNextSibling(descendant, request);
                 }
             }
             var outer = candidates.ToArray();
-            if (outer.Length != 1) return DatasetFailure(outer.Length == 0 ? "CURRENT_ORDER_UNAVAILABLE" : "CURRENT_ORDER_AMBIGUOUS");
+            if (outer.Length != 1) return WorkflowFailure(outer.Length == 0 ? "CURRENT_ORDER_UNAVAILABLE" : "CURRENT_ORDER_AMBIGUOUS", preview, readPhase);
+            readPhase = "field_traversal";
             var scope = new DatasetScope { element = outer[0], id = Id(outer[0]) };
             var pending = new Stack<KeyValuePair<AutomationElement, int>>(); pending.Push(new KeyValuePair<AutomationElement, int>(scope.element, 0));
             var fields = new Dictionary<string, List<AutomationElement>>(); var pages = new HashSet<string>();
             var modes = new HashSet<string>(); int visited = 0;
-            var request = ObservationIdentityRequest();
             while (pending.Count > 0) {
-                if (++visited > 640 || watch.ElapsedMilliseconds > 3000) return DatasetFailure("READ_LIMIT", true);
-                var next = pending.Pop(); var element = next.Key.GetUpdatedCache(request);
+                if (++visited > 640 || watch.ElapsedMilliseconds > 3000) return WorkflowFailure("READ_LIMIT", preview, readPhase, true);
+                var next = pending.Pop(); var element = next.Key;
                 if (ObservationBoolean(element, AutomationElement.IsPasswordProperty) || !Object.Equals(Cached(element, AutomationElement.ProcessIdProperty), entry.pid)) continue;
                 string id = Text(Cached(element, AutomationElement.AutomationIdProperty)), name = Text(Cached(element, AutomationElement.NameProperty)), cls = Text(Cached(element, AutomationElement.ClassNameProperty));
                 bool offscreen = ObservationBoolean(element, AutomationElement.IsOffscreenProperty);
@@ -1830,7 +1844,7 @@ public static class FrameworkDesktop {
                     // already has a separate bounded detail-grid reader.
                     if (id == "ERxGrid") { scope.grids.Add(element); continue; }
                     if (type == ControlType.DataGrid || new[] { "ERxOrderGrid", "ERxPatientOrderGrid", "PatientOrdersGrid", "FolderGridControl" }.Contains(id)) continue;
-                    string label = DatasetLabel(element);
+                    string label = Cached(element, AutomationElement.LabeledByProperty) is AutomationElement ? DatasetLabel(element) : NormalizeDatasetLabel(name);
                     if (PonLabel.IsMatch(label) || PonInline.IsMatch(name)) scope.pons.Add(element);
                     string role;
                     if (!WorkflowFields.TryGetValue(id, out role)) WorkflowFields.TryGetValue(name, out role);
@@ -1853,19 +1867,21 @@ public static class FrameworkDesktop {
                         else if (element.TryGetCurrentPattern(TogglePattern.Pattern, out p) && ((TogglePattern)p).Current.ToggleState == ToggleState.On) modes.Add(modeName);
                     }
                 }
-                var child = TreeWalker.RawViewWalker.GetFirstChild(element);
-                if (next.Value >= 24 && child != null) return DatasetFailure("READ_LIMIT", true);
+                var child = TreeWalker.RawViewWalker.GetFirstChild(element, request);
+                if (next.Value >= 24 && child != null) return WorkflowFailure("READ_LIMIT", preview, readPhase, true);
                 int siblings = 0;
                 while (child != null) {
-                    if (++siblings > 640 || watch.ElapsedMilliseconds > 3000) return DatasetFailure("READ_LIMIT", true);
-                    pending.Push(new KeyValuePair<AutomationElement, int>(child, next.Value + 1)); child = TreeWalker.RawViewWalker.GetNextSibling(child);
+                    if (++siblings > 640 || watch.ElapsedMilliseconds > 3000) return WorkflowFailure("READ_LIMIT", preview, readPhase, true);
+                    pending.Push(new KeyValuePair<AutomationElement, int>(child, next.Value + 1)); child = TreeWalker.RawViewWalker.GetNextSibling(child, request);
                 }
             }
             // WorkQueue is a shell around the selected wizard page.
             if (pages.Count > 1) pages.Remove("work_queue");
-            if (pages.Count > 1) return DatasetFailure("CURRENT_ORDER_AMBIGUOUS");
+            if (pages.Count > 1) return WorkflowFailure("CURRENT_ORDER_AMBIGUOUS", preview, readPhase);
+            readPhase = "order_identity";
             string[] before; try { before = DatasetPons(scope, entry, watch); } catch { before = new string[0]; }
-            if (before.Length > 1) return DatasetFailure("PON_AMBIGUOUS");
+            if (before.Length > 1) return WorkflowFailure("PON_AMBIGUOUS", preview, readPhase);
+            readPhase = "field_read";
             var values = new Dictionary<string, string>(); var unavailable = new List<string>();
             var unavailableReasons = new Dictionary<string, string>(); int aliasesCollapsed = 0;
             foreach (var pair in fields) {
@@ -1877,19 +1893,20 @@ public static class FrameworkDesktop {
                 aliasesCollapsed += unique.Length - editors.Length;
                 if (editors.Length != 1) { unavailable.Add(pair.Key); unavailableReasons[pair.Key] = "AMBIGUOUS_CONTROLS"; continue; }
                 try {
-                    if (watch.ElapsedMilliseconds > 3000) return DatasetFailure("READ_LIMIT", true);
+                    if (watch.ElapsedMilliseconds > 3000) return WorkflowFailure("READ_LIMIT", preview, readPhase, true);
                     string value = WorkflowText(editors[0], scope, entry);
-                    if (value != WorkflowText(editors[0], scope, entry)) return DatasetFailure("ORDER_CHANGED");
+                    if (value != WorkflowText(editors[0], scope, entry)) return WorkflowFailure("ORDER_CHANGED", preview, readPhase);
                     values[pair.Key] = value;
                 } catch { unavailable.Add(pair.Key); unavailableReasons[pair.Key] = "TEXT_OR_LINEAGE_UNAVAILABLE"; }
             }
+            readPhase = "order_identity";
             string[] after; try { after = DatasetPons(scope, entry, watch); } catch { after = new string[0]; }
-            if (!before.SequenceEqual(after) || !WorkflowWithin(scope.element, entry.id, entry)) return DatasetFailure("ORDER_CHANGED");
+            if (!before.SequenceEqual(after) || !WorkflowWithin(scope.element, entry.id, entry)) return WorkflowFailure("ORDER_CHANGED", preview, readPhase);
             string mode = modes.Count != 1 ? "unknown" : modes.First() == "UseOrderSigRadioButton" ? "order" : modes.First() == "DirectionsFromTheMessageRadioButton" ? "message" : modes.First() == "DirectionsFromLinkedOrderRadioButton" ? "linked" : "default";
             return new { ok = true, code = "OK", view = pages.FirstOrDefault() ?? "order_window", pon = before.FirstOrDefault(),
                 fields = values, unavailable, unavailableReasons, aliasesCollapsed, sigMode = mode, partial = false,
-                association = before.Length == 1 ? "pon_observed" : "unpaired", preview = OrdinaryPreview(entry), elapsedMs = watch.ElapsedMilliseconds };
-        } catch { return DatasetFailure("WINDOW_UNAVAILABLE"); }
+                association = before.Length == 1 ? "pon_observed" : "unpaired", preview, elapsedMs = watch.ElapsedMilliseconds };
+        } catch { return WorkflowFailure("WINDOW_UNAVAILABLE", preview, readPhase); }
     }
     [StructLayout(LayoutKind.Sequential)] struct WatchMessage { public IntPtr hwnd; public uint message; public UIntPtr wParam; public IntPtr lParam; public uint time; public int x, y; public uint reserved; }
     delegate void WatchCallback(IntPtr hook, uint eventId, IntPtr hwnd, int objectId, int childId, uint threadId, uint time);

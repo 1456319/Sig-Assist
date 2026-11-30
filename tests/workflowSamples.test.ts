@@ -57,3 +57,15 @@ it('keeps ordinary previews unpaired, frame-local and separate from drug, source
   expect(workflowFrameSamples({ ...observed, id: 13 }).at(-1)?.orderKey).not.toBe(sample.orderKey);
   expect(workflowFrameSamples({ ...observed, preview: { ...preview, association: 'pon_observed' } })).toHaveLength(3);
 });
+
+it('exports only the independent preview from an incomplete order read', () => {
+  const failures = workflowFrameSamples({
+    ...frame, kind: 'observation_unavailable', previewChanged: true,
+    preview: { code: 'OK', text: 'OWNED PREVIEW', association: 'unpaired' },
+  });
+  expect(failures).toHaveLength(1);
+  expect(failures[0]).toMatchObject({ rawSig: 'OWNED PREVIEW', sourceMatch: 'unpaired', stage: 'framework_observed',
+    observation: { role: 'ordinary_preview', fields: {} } });
+  expect(failures[0]).not.toHaveProperty('finalSig');
+  expect(failures[0].orderKey).not.toContain(frame.pon!);
+});

@@ -116,7 +116,16 @@ try {
   assert.equal((await workflow()).preview.code, 'NONE');
   await command({ preview: 'owned' });
   assert.equal((await workflow()).preview.text, 'SYNTHETIC EXPANDED PREVIEW');
-  await command({ preview: 'closed' });
+  await command({ denseObserver: 'true' });
+  const limitedOrder = await workflow();
+  assert.equal(limitedOrder.ok, false);
+  assert.equal(limitedOrder.code, 'READ_LIMIT');
+  assert.equal(limitedOrder.readPhase, 'field_traversal');
+  assert.equal(limitedOrder.fields, undefined);
+  assert.equal(limitedOrder.pon, undefined);
+  assert.equal(limitedOrder.preview.text, 'SYNTHETIC EXPANDED PREVIEW');
+  assert.equal(limitedOrder.preview.association, 'unpaired');
+  await command({ preview: 'closed', denseObserver: 'false' });
   await command({ quantityAliases: 'true' });
   const aliases = await workflow();
   assert.equal(aliases.fields.quantity, 'QUANTITY PRIVATE VALUE', JSON.stringify(aliases));

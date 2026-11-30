@@ -25,8 +25,9 @@ export async function readWorkflowUpdates(after: number, sessionId?: string, sig
 
 /** Observations retain their role. Neither PON equality nor button events certify a save. */
 export function workflowFrameSamples(frame: WorkflowFrame): SigDatasetInput[] {
-  if (!['order_visible', 'order_changed', 'view_changed', 'fields_changed'].includes(frame.kind) || !frame.fields || !Number.isSafeInteger(frame.id) || frame.id < 1 || typeof frame.sessionId !== 'string' || !Number.isFinite(Date.parse(frame.observedAt))) return [];
-  const fields = frame.fields;
+  const unavailable = frame.kind === 'observation_unavailable';
+  if ((!unavailable && !['order_visible', 'order_changed', 'view_changed', 'fields_changed'].includes(frame.kind)) || !Number.isSafeInteger(frame.id) || frame.id < 1 || typeof frame.sessionId !== 'string' || !Number.isFinite(Date.parse(frame.observedAt))) return [];
+  const fields = unavailable ? {} : frame.fields ?? {};
   // With no observed PON, only the fields inside this one frame can be grouped.
   const orderKey = frame.pon
     ? `observer:${frame.sessionId}:${frame.pon}`

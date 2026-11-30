@@ -31,7 +31,7 @@ public static class FrameworkDesktopFixture {
         var quantityAliasWrapper = new Panel { Name = "RxEntryPrescription_QtyEdit", AccessibleName = "RxEntryPrescription_QtyEdit", Bounds = quantity.Bounds, Visible = false };
         var independentQuantity = new TextBox { Name = "RxEntryPrescription_QtyEdit", AccessibleName = "Quantity", Text = "INDEPENDENT SYNTHETIC QUANTITY", Left = 20, Top = 500, Width = 500, Visible = false };
         entry.Controls.Add(quantityAliasWrapper); entry.Controls.Add(independentQuantity);
-        Panel observationGrid = null;
+        Panel observationGrid = null, denseObserver = null;
         var orderWrapper = new Panel { Name = "ERxWorkQueueWizardView", AccessibleName = "Order wrapper", Left = 0, Top = 0, Width = 660, Height = 650 };
         orderWrapper.Controls.Add(entry); form.Controls.Add(orderWrapper);
         var otherOrder = new Panel { Name = "ERxWorkQueueWizardView", AccessibleName = "Other order", Visible = false, Left = 670, Top = 10, Width = 360, Height = 180 };
@@ -68,6 +68,16 @@ public static class FrameworkDesktopFixture {
                     }
                 }
                 if (command.ContainsKey("previewText") && previewText != null) previewText.Text = command["previewText"];
+                if (command.ContainsKey("denseObserver")) {
+                    if (command["denseObserver"] == "true" && denseObserver == null) {
+                        denseObserver = new Panel { AccessibleName = "Synthetic dense workflow", Left = 550, Top = 10, Width = 80, Height = 240 };
+                        denseObserver.SuspendLayout();
+                        for (int i = 0; i < 660; i++) denseObserver.Controls.Add(new Label { Text = "Decoration " + i, Left = 0, Top = (i % 12) * 16, Width = 70, Height = 16 });
+                        denseObserver.ResumeLayout(); entry.Controls.Add(denseObserver);
+                    } else if (command["denseObserver"] != "true" && denseObserver != null) {
+                        entry.Controls.Remove(denseObserver); denseObserver.Dispose(); denseObserver = null;
+                    }
+                }
                 if (command.ContainsKey("pon")) pon.Text = command["pon"];
                 if (command.ContainsKey("ponLabel")) pon.AccessibleName = command["ponLabel"];
                 if (command.ContainsKey("changePonOnSigWrite")) changePonOnSigWrite = command["changePonOnSigWrite"] == "true";

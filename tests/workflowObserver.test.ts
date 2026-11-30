@@ -178,3 +178,21 @@ it('normalizes ordinary preview provenance and drops unknown, ambiguous or inval
   expect(normalizeWorkflowSnapshot({ ...snapshot(), preview: { code: 'AMBIGUOUS_DIALOGS', text: 'DO NOT RETAIN' } }).preview).toEqual({ code: 'AMBIGUOUS_DIALOGS' });
   expect(normalizeWorkflowSnapshot({ ...snapshot(), preview: { code: 'FUTURE', text: 'DO NOT RETAIN' } }).preview).toEqual({ code: 'TEXT_UNAVAILABLE' });
 });
+
+it('preserves a new owned preview across read limits without duplicating it on order recovery', async () => {
+  const { desktop, observer, records } = setup();
+  const preview = { code: 'OK', dialogId: 'DIALOG:1', text: 'SYNTHETIC PREVIEW' };
+  desktop.mockResolvedValue({ ok: false, code: 'READ_LIMIT', readPhase: 'field_traversal', preview, partial: true } as unknown as ReturnType<typeof snapshot>);
+  await vi.advanceTimersByTimeAsync(500);
+  expect(records[0]).toMatchObject({ kind: 'observation_unavailable', code: 'READ_LIMIT', readPhase: 'field_traversal',
+    previewChanged: true, preview: { ...preview, association: 'unpaired' } });
+  expect(records[0]).not.toHaveProperty('pon');
+  observer.request(); await vi.advanceTimersByTimeAsync(1000);
+  expect(records).toHaveLength(1);
+  desktop.mockResolvedValue({ ...snapshot('DUMMY:2'), preview });
+  observer.request(); await vi.advanceTimersByTimeAsync(1000);
+  expect(records.at(-1)).toMatchObject({ pon: 'DUMMY:2', previewChanged: false });
+  desktop.mockResolvedValue({ ...snapshot('DUMMY:2'), preview: { ...preview, text: 'UPDATED PREVIEW' } });
+  observer.request(); await vi.advanceTimersByTimeAsync(1000);
+  expect(records.at(-1)).toMatchObject({ previewChanged: true, preview: { text: 'UPDATED PREVIEW' } });
+});

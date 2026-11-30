@@ -6,7 +6,8 @@ FRAMEWORK DESKTOP PILOT
 Run Start-Iguana-Connector.bat in the same Windows/Citrix session as Framework.
 Detect open E-Rx fills the search when Framework exposes its PON. Select the
 matching order, review the SIG and administration times, and approve it.
-Multiple PONs show a warning; approved sending remains available. If needed,
+Direct Send requires one matching PON. Use reviewed Copy for manual entry if the
+destination cannot be verified. If needed,
 use Choose Framework SIG field and click the destination within eight seconds. Verify Preview Sig and
 save in Framework. No prescription is saved or submitted by Sig-Assist.
 Actual Framework screen compatibility needs an on-site check. If unavailable,

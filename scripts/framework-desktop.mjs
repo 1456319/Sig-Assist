@@ -98,15 +98,20 @@ function normalizeOrdinaryPreview(raw) {
 export function normalizeWorkflowSnapshot(raw) {
   const codes = new Set(['OK', 'SELECTION_REQUIRED', 'BUSY', 'PASSIVE_PAUSED', 'READ_TIMEOUT', 'WINDOW_UNAVAILABLE', 'FRAMEWORK_NOT_RESPONDING', 'CURRENT_ORDER_UNAVAILABLE', 'CURRENT_ORDER_AMBIGUOUS', 'PON_AMBIGUOUS', 'ORDER_CHANGED', 'READ_LIMIT', 'WORKFLOW_SNAPSHOT_FAILED']);
   const code = codes.has(raw?.code) ? raw.code : 'WORKFLOW_SNAPSHOT_FAILED';
-  if (raw?.ok !== true || code !== 'OK' || raw.partial === true) return { ok: false, code: code === 'OK' ? 'READ_LIMIT' : code, ...(raw?.retryAfterMs > 0 ? { retryAfterMs: Math.min(60000, raw.retryAfterMs) } : {}) };
+  const preview = normalizeOrdinaryPreview(raw?.preview);
+  const previewFields = preview ? { preview, ...(raw.previewChanged === true ? { previewChanged: true } : {}) } : {};
+  if (raw?.ok !== true || code !== 'OK' || raw.partial === true) {
+    const readPhase = ['scope_discovery', 'field_traversal', 'field_read', 'order_identity'].includes(raw?.readPhase) ? raw.readPhase : undefined;
+    return { ok: false, code: code === 'OK' ? 'READ_LIMIT' : code, ...previewFields, ...(readPhase ? { readPhase } : {}),
+      ...(raw?.retryAfterMs > 0 ? { retryAfterMs: Math.min(60000, raw.retryAfterMs) } : {}) };
+  }
   const fields = Object.fromEntries(Object.entries(raw.fields ?? {}).filter(([role, value]) => observationRoles.has(role) && typeof value === 'string' && value.length <= 4000 && !/[\x00-\x08\x0b\x0c\x0e-\x1f]/.test(value)));
   const pon = typeof raw.pon === 'string' && /^[A-Za-z0-9][A-Za-z0-9_.:/-]{0,99}$/.test(raw.pon) && raw.pon !== 'PON' ? raw.pon : null;
   const view = ['directions', 'product_selection', 'work_queue', 'patient_orders', 'rx_entry'].includes(raw.view) ? raw.view : 'unknown';
   const reasons = new Set(['AMBIGUOUS_CONTROLS', 'TEXT_OR_LINEAGE_UNAVAILABLE']);
   const unavailableReasons = Object.fromEntries(Object.entries(raw.unavailableReasons ?? {}).filter(([role, reason]) => observationRoles.has(role) && reasons.has(reason)));
-  const preview = normalizeOrdinaryPreview(raw.preview);
   return { ok: true, code: 'OK', view, pon, fields, unavailable: Array.isArray(raw.unavailable) ? [...new Set(raw.unavailable.filter(role => observationRoles.has(role)))] : [],
-    ...(preview ? { preview, ...(raw.previewChanged === true ? { previewChanged: true } : {}) } : {}),
+    ...previewFields,
     ...(Object.keys(unavailableReasons).length ? { unavailableReasons } : {}),
     ...(Number.isSafeInteger(raw.aliasesCollapsed) && raw.aliasesCollapsed >= 0 ? { aliasesCollapsed: Math.min(640, raw.aliasesCollapsed) } : {}),
     sigMode: ['message', 'linked', 'default', 'structured', 'order'].includes(raw.sigMode) ? raw.sigMode : null, association: pon ? 'pon_observed' : 'unpaired', partial: false };

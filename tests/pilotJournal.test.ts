@@ -177,3 +177,19 @@ it('durably retains changed previews as unpaired observations, without final or 
   expect(observations[0].preview).not.toHaveProperty('final');
   await journal.stop();
 });
+
+it('saves the preview and read phase while discarding incomplete order fields', async () => {
+  const journal = createPilotJournal({ baseDir: await root(), sync: false });
+  const session = await journal.start({ observeDesktop: true });
+  await journal.workflow({ id: 1, kind: 'observation_unavailable', code: 'READ_LIMIT', readPhase: 'scope_discovery',
+    pon: 'SYNTHETIC-PON', fields: { draft_sig: 'INCOMPLETE ORDER FIELD' }, previewChanged: true,
+    preview: { code: 'OK', dialogId: 'owned-1', text: 'SYNTHETIC PREVIEW' },
+  }, session.sessionId);
+  const record = (await lines(session.directory)).find(row => row.code === 'framework.observation').observation;
+  expect(record).toMatchObject({ code: 'READ_LIMIT', readPhase: 'scope_discovery', previewChanged: true,
+    preview: { text: 'SYNTHETIC PREVIEW', association: 'unpaired' }, outcome: 'unverified' });
+  expect(record).not.toHaveProperty('fields');
+  expect(record).not.toHaveProperty('pon');
+  expect(journal.status()).toMatchObject({ failedObservationReads: 1, previewSnapshots: 1 });
+  await journal.stop();
+});

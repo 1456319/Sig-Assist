@@ -43,7 +43,8 @@ export function createWorkflowObserver({ desktop, onRecord, subscribeNative = st
   let sessionId, running = false, accepting = false, generation = 0, sequence = 0, ring = [], ringDropped = 0, queueDropped = 0, reportedDrops = 0;
   let timer, fallback, unsubscribe, bindingKey, subscribing = false, subscriptionRetryAt = 0, subscriptionGeneration = 0;
   let reading = false, requested = false, firstRequestAt = 0, lastReadAt = -Infinity, resumeAt = 0, failures = 0;
-  let previous, lastCode, lastStatusAt = -Infinity, status = 'STOPPED', eventSource = 'waiting', writeChain = Promise.resolve();
+  let previous, lastCode, lastReadPhase, lastPreviewState, lastReadablePreview;
+  let lastStatusAt = -Infinity, status = 'STOPPED', eventSource = 'waiting', writeChain = Promise.resolve();
   const iso = () => new Date(now()).toISOString();
   const active = () => running;
   function publish(frame, version = generation) {
@@ -92,7 +93,8 @@ export function createWorkflowObserver({ desktop, onRecord, subscribeNative = st
     const current = binding(), key = current ? JSON.stringify([current.pid, current.started, current.id, current.handle]) : '';
     if (key !== bindingKey) {
       unsubscribe?.(); unsubscribe = undefined; subscriptionGeneration++; subscribing = false;
-      bindingKey = key; previous = undefined; lastCode = undefined; resumeAt = 0; failures = 0;
+      bindingKey = key; previous = undefined; lastCode = undefined; lastReadPhase = undefined;
+      lastPreviewState = undefined; lastReadablePreview = undefined; resumeAt = 0; failures = 0;
       eventSource = current ? 'connecting' : 'selection_required';
       subscriptionRetryAt = 0;
     }
@@ -126,22 +128,27 @@ export function createWorkflowObserver({ desktop, onRecord, subscribeNative = st
       const raw = await desktop('workflow-snapshot');
       if (!running || !accepting || generation !== version || key !== (binding() ? JSON.stringify([binding().pid, binding().started, binding().id, binding().handle]) : '')) return;
       const snapshot = normalizeWorkflowSnapshot(raw);
+      const previewState = snapshot.preview && JSON.stringify(snapshot.preview);
+      const previewStateChanged = !!previewState && previewState !== lastPreviewState;
+      const previewChanged = snapshot.preview?.code === 'OK' ? previewState !== lastReadablePreview : previewStateChanged;
+      if (previewState) lastPreviewState = previewState;
+      if (snapshot.preview?.code === 'OK') lastReadablePreview = previewState;
+      else if (snapshot.preview?.code === 'NONE') lastReadablePreview = undefined;
       if (!snapshot.ok) {
         status = snapshot.code;
         if (['READ_TIMEOUT', 'FRAMEWORK_NOT_RESPONDING', 'WORKFLOW_SNAPSHOT_FAILED'].includes(status)) {
           failures++; resumeAt = now() + Math.min(60000, 10000 * 2 ** (failures - 1));
         } else if (snapshot.retryAfterMs) resumeAt = now() + snapshot.retryAfterMs;
-        if (lastCode !== status || now() - lastStatusAt >= 30000) {
-          publish({ kind: 'observation_unavailable', code: status, readDurationMs: Math.max(0, now() - lastReadAt), evidence: 'read_attempt', outcome: 'unverified' }, version); lastStatusAt = now();
+        if (lastCode !== status || lastReadPhase !== snapshot.readPhase || previewStateChanged || now() - lastStatusAt >= 30000) {
+          publish({ kind: 'observation_unavailable', ...snapshot, previewChanged, readDurationMs: Math.max(0, now() - lastReadAt), evidence: 'read_attempt', outcome: 'unverified' }, version); lastStatusAt = now();
         }
-        lastCode = status; previous = undefined; return;
+        lastCode = status; lastReadPhase = snapshot.readPhase; previous = undefined; return;
       }
       failures = 0; resumeAt = 0; status = Object.values(snapshot.fields).some(value => value.trim()) ? 'OBSERVING' : snapshot.pon ? 'IDENTITY_ONLY' : 'VIEW_ONLY'; lastCode = 'OK';
       const changed = Object.keys(snapshot.fields).filter(role => previous?.fields?.[role] !== snapshot.fields[role]);
       const removed = previous ? Object.keys(previous.fields).filter(role => !(role in snapshot.fields)) : [];
-      const previewChanged = JSON.stringify(snapshot.preview) !== JSON.stringify(previous?.preview);
       const boundary = !previous ? 'order_visible' : snapshot.pon !== previous.pon ? 'order_changed' : snapshot.view !== previous.view ? 'view_changed' : 'fields_changed';
-      if (!previous || changed.length || removed.length || previewChanged || snapshot.pon !== previous.pon || snapshot.view !== previous.view || snapshot.sigMode !== previous.sigMode || JSON.stringify(snapshot.unavailable) !== JSON.stringify(previous.unavailable)) {
+      if (!previous || changed.length || removed.length || previewStateChanged || snapshot.pon !== previous.pon || snapshot.view !== previous.view || snapshot.sigMode !== previous.sigMode || JSON.stringify(snapshot.unavailable) !== JSON.stringify(previous.unavailable)) {
         publish({ kind: boundary, ...snapshot, changed, removed, previewChanged, readDurationMs: Math.max(0, now() - lastReadAt), evidence: 'visible_fields', outcome: 'unverified' }, version);
       }
       previous = snapshot;
@@ -152,6 +159,7 @@ export function createWorkflowObserver({ desktop, onRecord, subscribeNative = st
   function stop() {
     running = false; accepting = false; generation++; subscriptionGeneration++; clearTimeout(timer); clearInterval(fallback);
     unsubscribe?.(); unsubscribe = undefined; subscribing = false; previous = undefined; bindingKey = undefined; requested = false;
+    lastPreviewState = undefined; lastReadablePreview = undefined; lastReadPhase = undefined;
     if (!status.startsWith('LOCAL_WRITE')) status = 'STOPPED';
   }
   return {
