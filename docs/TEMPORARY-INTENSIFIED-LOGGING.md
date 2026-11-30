@@ -95,8 +95,12 @@ record/counter: it means capture really missed actions, not just browser replay.
 
 ## Durability and limits
 
-Workflow and translation streams rotate at 2 MB, with 64 MB per stream and an
-eight-hour monotonic session limit. Rotation and new sessions preserve old files.
+Workflow and translation files rotate at about 2 MB per part. Rotation preserves
+all previous parts. Recording uses the configured folder and continues until
+you stop it, the connector closes or a file write fails. It has no automatic
+session duration or total file size cutoff. PSR operates separately. Pausing
+PSR for a break or phone call can leave a screenshot gap while the text journal
+continues. Use recorded errors and timestamps when diagnosing that gap.
 File writes are serialized and synced before acknowledgment. File failures stop
 capture and remain visible. Exports/bundles snapshot acknowledged files; sort by
 `seq` to reconstruct order across streams. UTC, timezone offset and monotonic

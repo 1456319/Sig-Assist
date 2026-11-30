@@ -72,10 +72,10 @@ export function safeDesktop(raw) {
   return result;
 }
 
-export function createPilotJournal({ baseDir, baseDirs = baseDir ? [baseDir] : [], maxStreamBytes = 64 * 1024 * 1024, rotateBytes = 2 * 1024 * 1024, maxDurationMs = 8 * 60 * 60 * 1000, now = Date.now, monotonic = () => performance.now(), sync = true } = {}) {
+export function createPilotJournal({ baseDir, baseDirs = baseDir ? [baseDir] : [], rotateBytes = 2 * 1024 * 1024, now = Date.now, monotonic = () => performance.now(), sync = true } = {}) {
   let session, chain = Promise.resolve(), key, previous = new Map(), fileErrorCode; const unsynced = new Set();
   const serialize = fn => { const p = chain.then(fn); chain = p.catch(() => {}); return p; };
-  const status = () => session ? { ok: true, marker: REMOVAL_PRIORITY, configured: baseDirs.length > 0, ...Object.fromEntries(Object.entries(session).filter(([k]) => !['streams', 'batches', 'files', 'startedTick', 'browserDrops'].includes(k))), ...(fileErrorCode ? { fileErrorCode } : {}), maxStreamBytes, maxDurationMs } : { ok: true, marker: REMOVAL_PRIORITY, active: false, configured: baseDirs.length > 0, ...(fileErrorCode ? { fileError: true, fileErrorCode } : {}) };
+  const status = () => session ? { ok: true, marker: REMOVAL_PRIORITY, configured: baseDirs.length > 0, ...Object.fromEntries(Object.entries(session).filter(([k]) => !['streams', 'batches', 'files', 'startedTick', 'browserDrops'].includes(k))), ...(fileErrorCode ? { fileErrorCode } : {}) } : { ok: true, marker: REMOVAL_PRIORITY, active: false, configured: baseDirs.length > 0, ...(fileErrorCode ? { fileError: true, fileErrorCode } : {}) };
   const pseudonym = value => key && typeof value === 'string' && value ? createHmac('sha256', key).update(value).digest('hex').slice(0, 32) : undefined;
   async function manifest() {
     await writeFile(path.join(session.directory, 'manifest.json'), JSON.stringify({ ...status(), directory: undefined, files: session.files }, null, 2), { mode: 0o600 });
@@ -83,17 +83,15 @@ export function createPilotJournal({ baseDir, baseDirs = baseDir ? [baseDir] : [
   async function append(stream, code, fields, flush = true) {
     if (!session?.active) { if (session) session[stream === 'workflow' ? 'droppedWorkflow' : 'droppedTranslation']++; return false; }
     const elapsedMs = Math.max(0, Math.round(monotonic() - session.startedTick));
-    if (elapsedMs > maxDurationMs) { session.active = false; session.stopReason = 'DURATION_LIMIT'; session.limitReached = true; session[stream === 'workflow' ? 'droppedWorkflow' : 'droppedTranslation']++; await manifest(); return false; }
     const state = session.streams[stream];
     const record = { marker: REMOVAL_PRIORITY, sessionId: session.sessionId, seq: ++session.seq, at: new Date(now()).toISOString(), elapsedMs, timezoneOffset: new Date(now()).getTimezoneOffset(), stream, code, ...fields };
     const bytes = Buffer.from(JSON.stringify(record) + '\n');
-    if (bytes.length > 1024 * 1024 || state.bytes + bytes.length > maxStreamBytes) { session[stream === 'workflow' ? 'droppedWorkflow' : 'droppedTranslation']++; session.limitReached = true; return false; }
     if (state.partBytes && state.partBytes + bytes.length > rotateBytes) { state.part++; state.partBytes = 0; }
     const name = `${stream}-${String(state.part).padStart(4, '0')}.jsonl`;
     const handle = await open(path.join(session.directory, name), 'a', 0o600);
     try { await handle.writeFile(bytes); if (sync && flush) await handle.sync(); else if (sync) unsynced.add(path.join(session.directory, name)); } finally { await handle.close(); }
     if (!session.files.includes(name)) session.files.push(name);
-    state.bytes += bytes.length; state.partBytes += bytes.length; session[stream === 'workflow' ? 'workflowEvents' : 'translationEvents']++;
+    state.partBytes += bytes.length; session[stream === 'workflow' ? 'workflowEvents' : 'translationEvents']++;
     return true;
   }
   async function guarded(fn) {
@@ -123,7 +121,7 @@ export function createPilotJournal({ baseDir, baseDirs = baseDir ? [baseDir] : [
       }
       if (!directory) throw Object.assign(new Error('Configured recording destinations are unavailable.'), { code: 'DESTINATION_UNAVAILABLE' });
       key = randomBytes(32); previous = new Map(); unsynced.clear(); fileErrorCode = undefined;
-      session = { sessionId, directory, active: true, startedMs, startedTick: monotonic(), startedAt: new Date(startedMs).toISOString(), appVersion: version(body?.appVersion), observeDesktop: body?.observeDesktop !== false, automaticObservation: body?.observeDesktop !== false, rawClinicalText: body?.observeDesktop !== false, seq: 0, workflowEvents: 0, translationEvents: 0, droppedWorkflow: 0, droppedTranslation: 0, browserDroppedWorkflow: 0, browserDroppedTranslation: 0, browserDrops: new Map(), limitReached: false, fileError: false, batches: new Set(), files: [], streams: { workflow: { bytes: 0, part: 1, partBytes: 0 }, translation: { bytes: 0, part: 1, partBytes: 0 } } };
+      session = { sessionId, directory, active: true, startedMs, startedTick: monotonic(), startedAt: new Date(startedMs).toISOString(), appVersion: version(body?.appVersion), observeDesktop: body?.observeDesktop !== false, automaticObservation: body?.observeDesktop !== false, rawClinicalText: body?.observeDesktop !== false, seq: 0, workflowEvents: 0, translationEvents: 0, droppedWorkflow: 0, droppedTranslation: 0, browserDroppedWorkflow: 0, browserDroppedTranslation: 0, browserDrops: new Map(), fileError: false, batches: new Set(), files: [], streams: { workflow: { part: 1, partBytes: 0 }, translation: { part: 1, partBytes: 0 } } };
       for (const field of ['appBuildId', 'bridgeBuildId', 'desktopBuildId']) if (/^[a-f0-9]{64}$/.test(body?.[field] || '')) session[field] = body[field];
       await append('workflow', 'session.start', { appVersion: session.appVersion, nodeVersion: process.version, platform: process.platform, arch: process.arch, observeDesktop: session.observeDesktop }); await manifest(); return status();
     })),
@@ -149,8 +147,6 @@ export function createPilotJournal({ baseDir, baseDirs = baseDir ? [baseDir] : [
       for (const filename of unsynced) { const handle = await open(filename, 'r+'); try { await handle.sync(); } finally { await handle.close(); } }
       unsynced.clear();
       session.batches.add(body.batchId);
-      // A session is bounded; reject further clients visibly rather than evict retry IDs.
-      if (session.batches.size >= 100000) { session.active = false; session.stopReason = 'BATCH_LIMIT'; }
       await manifest(); return status();
     })),
     workflow: (raw, expectedSessionId) => serialize(() => guarded(async () => {

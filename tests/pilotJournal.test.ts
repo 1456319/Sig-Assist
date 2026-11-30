@@ -73,17 +73,24 @@ it('uses only the supplied roots, falls back to the configured mapped root, and 
   expect(createPilotJournal().status()).toMatchObject({ active: false, configured: false });
 });
 
-it('shows translation drops without evicting workflow and uses monotonic duration even when wall-clock time moves backwards', async () => {
-  const folder = await root(); let wall = 1700000000000, elapsed = 0;
-  const journal = createPilotJournal({ baseDir: folder, maxStreamBytes: 2500, maxDurationMs: 100, now: () => wall, monotonic: () => elapsed, sync: false });
-  const status = await journal.start({});
-  await journal.ingest({ sessionId: status.sessionId, batchId: 'burst', events: Array.from({ length: 30 }, () => ({ code: 'trace', fields: { messageLength: 25 } })) });
-  wall -= 10000; elapsed = 50;
-  await journal.record('checkpoint', { checkpoint: 'sig-reviewed' });
-  expect(journal.status().droppedTranslation).toBeGreaterThan(0);
-  expect((await lines(status.directory)).some(x => x.fields?.checkpoint === 'sig-reviewed' && x.elapsedMs === 50)).toBe(true);
-  elapsed = 101; await journal.record('recorder.heartbeat');
-  expect(journal.status()).toMatchObject({ active: false, stopReason: 'DURATION_LIMIT' });
+it('continues saving both streams past the old shift limit across a backward wall-clock change', async () => {
+  const folder = await root();
+  let wall = 1700000000000;
+  let elapsed = 0;
+  const journal = createPilotJournal({ baseDir: folder, rotateBytes: 600, now: () => wall, monotonic: () => elapsed, sync: false });
+  const session = await journal.start({});
+  const batch = { sessionId: session.sessionId, batchId: 'initial', events: [{ code: 'trace' }] };
+  await journal.ingest(batch);
+  wall -= 10000;
+  elapsed = 9 * 60 * 60 * 1000;
+  await journal.record('recorder.heartbeat');
+  expect(await journal.ingest(batch)).toMatchObject({ duplicate: true });
+  await journal.ingest({ ...batch, batchId: 'later' });
+  expect(journal.status()).toMatchObject({ active: true, droppedTranslation: 0, droppedWorkflow: 0 });
+  const saved = await lines(session.directory);
+  expect(saved.filter(row => row.code === 'trace')).toHaveLength(2);
+  expect(saved.some(row => row.code === 'recorder.heartbeat' && row.elapsedMs === elapsed)).toBe(true);
+  expect(await journal.stop()).toMatchObject({ active: false, stopReason: 'TECHNICIAN_STOPPED' });
 });
 
 it('allowlists hostile browser/provider data, records field changes as keyed tokens, and omits unknown labels and raw errors', async () => {

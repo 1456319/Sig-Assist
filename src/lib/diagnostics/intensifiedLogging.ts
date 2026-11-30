@@ -12,8 +12,7 @@ export interface JournalStatus {
   ok: boolean; active: boolean; configured?: boolean; sessionId?: string; directory?: string; startedAt?: string;
   workflowEvents?: number; translationEvents?: number; droppedWorkflow?: number; droppedTranslation?: number;
   browserDroppedWorkflow?: number; browserDroppedTranslation?: number;
-  limitReached?: boolean; fileError?: boolean; stopReason?: string; desktopCode?: string; desktopPartial?: boolean;
-  maxStreamBytes?: number; maxDurationMs?: number;
+  fileError?: boolean; stopReason?: string; desktopCode?: string; desktopPartial?: boolean;
   bundleFile?: string; selectionRequired?: boolean; automaticObservation?: boolean; observationEvents?: number; rawClinicalText?: boolean;
   fieldSnapshots?: number; screenOnlySnapshots?: number; previewSnapshots?: number; buttonEvents?: number; failedObservationReads?: number;
   fileErrorCode?: string;

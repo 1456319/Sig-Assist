@@ -59,3 +59,23 @@ errors or eligible accepted-final comparisons. The report archive also
 contains unresolved scale, formulation and product-specific dosing cases.
 Those require separate reproductions before their translation rules change.
 The Windows package is v0.1.32, build `c42555e0927d`.
+
+Full v0.1.32 [Windows, Linux and publication checks](https://github.com/1456319/Sig-Assist/actions/runs/46356717273)
+passed on `d900c888559ed809082031da11c421ee38c7d896`, including 1,601 tests
+and synthetic Windows desktop and browser workflows.
+
+## Continuous text recording in v0.1.33
+
+Removed the automatic eight-hour, 64 MiB-per-stream and total batch cutoffs.
+Both streams still rotate files, preserving all recorded parts. The recorder
+runs until the technician stops it, the connector closes or the destination
+cannot accept a write. Per-read and transient queue bounds protect the live
+workflow while the local journal can grow across rotations. A synthetic
+nine-hour session crosses the old time limit, handles a backwards wall-clock
+change and retains both later events and batch retry deduplication.
+
+PSR can pause independently during calls or breaks. Its missing actions
+should not be interpreted as a recorder outage. For the next workstation
+sample, leave an ordinary Preview Sig dialog visible for about ten seconds
+on a dummy order. Check whether the separate unpaired preview count rises,
+and look at the order read phase if the recorder reports READ_LIMIT.
