@@ -79,3 +79,13 @@ should not be interpreted as a recorder outage. For the next workstation
 sample, leave an ordinary Preview Sig dialog visible for about ten seconds
 on a dummy order. Check whether the separate unpaired preview count rises,
 and look at the order read phase if the recorder reports READ_LIMIT.
+
+Verified v0.1.33 runtime `676f884b307eade341100cc0f984944e3fb0ab95`, build
+`4c5e0dfc4fd99eca4fdc18b3bcebae979449053d3018ca6ea807ca70abd42e4e`.
+The page, manifest and ZIP match. [Full CI](https://github.com/1456319/Sig-Assist/actions/runs/46358015830)
+passed Windows, Linux and publication. [Native observer CI](https://github.com/1456319/Sig-Assist/actions/runs/46358015862)
+passed both synthetic desktop and recorder-browser jobs. The 1,601-test suite,
+lint, typecheck and package verification passed. A separate local stress check
+saved 1,200 synthetic observations (71,120,589 bytes across 35 parts) at a
+simulated nine hours without drops. All 71 private replay outcomes matched
+v0.1.32. Workstation timing and actual preview availability remain open.
