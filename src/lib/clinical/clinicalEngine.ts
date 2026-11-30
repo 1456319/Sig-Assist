@@ -14,6 +14,18 @@ import { resolveLidocainePatch } from './lidocainePatch';
 import { looksLikeSlidingScale } from './slidingScale';
 import { fitSlidingScaleBudget, scaleBudgetFindings } from './slidingScaleBudget';
 
+function sameStandaloneApapLimit(supplemental: string | undefined, code: string | undefined, drugName: string): boolean {
+  const expectedMg = code === '3GME' ? 3000 : code === 'NTE4' ? 4000 : undefined;
+  if (!supplemental || expectedMg === undefined) return false;
+  const limit = /^(?:DO NOT|NOT TO) EXCEED\s+(\d+(?:,\d{3})*(?:\.\d+)?)\s*(MG|GMS?|GRAMS?|G)(?:\s+OF\s+(ACETAMINOPHEN|TYLENOL|APAP))?\s+(?:IN|PER)\s+(?:A\s+)?24\s*(?:HOURS?|HRS?|HR|H)(?:\s+PERIOD)?[.;]?$/i.exec(supplemental.trim());
+  if (!limit) return false;
+  // An unnamed limit is equivalent only for an identifiable single-ingredient
+  // product. Leave a combination product's unnamed limit in the source wording.
+  if (!limit[3] && !/^(?:ACETAMINOPHEN|APAP|TYLENOL(?: (?:EXTRA|REGULAR) STRENGTH)?)\s+(?:(?:ORAL|TAB(?:LET)?S?|CAPLETS?)\s+)*\d+(?:\.\d+)?\s*MG(?:\s+(?:ORAL|TAB(?:LET)?S?|CAPLETS?))*$/i.test(drugName.trim())) return false;
+  const amount = Number(limit[1].replace(/,/g, ''));
+  return (limit[2].toUpperCase() === 'MG' ? amount : amount * 1000) === expectedMg;
+}
+
 function assembleSig(
   drugName: string,
   rawProse: string,
@@ -34,7 +46,9 @@ function assembleSig(
     ? { primary: rawProse, supplemental: '' }
     : splitSupplementalDirections(doseRes.scheduleProse || rawProse);
   const preparationTemplate = doseRes.preparationWasExplicit ? doseRes.preparationTemplate : defaultTemplate?.trim() || doseRes.preparationTemplate;
-  const freqRes = resolveFrequencyAndSchedule(clauses.primary, preparationTemplate, drugName);
+  const duplicateApapLimit = sameStandaloneApapLimit(clauses.supplemental, doseRes.apapLimitToken, drugName);
+  const primary = duplicateApapLimit ? clauses.primary.replace(/\s+PLEASE$/i, '') : clauses.primary;
+  const freqRes = resolveFrequencyAndSchedule(primary, preparationTemplate, drugName);
   const allAbnormalities = [...doseRes.abnormalities, ...freqRes.abnormalities];
   if (/\bNAUSEA AND VOMITING\b/i.test(rawProse)) allAbnormalities.push({ id: 'site_fnv_alias', tier: 'applied_correction', title: 'Site Nausea/Vomiting Code Applied',
     message: 'FNV replaces nausea and vomiting under the reported site packaging convention. The root expansion says nausea OR vomiting; verify the source indication.', correction: 'NAUSEA AND VOMITING → FNV', trigger: rawProse });
@@ -69,7 +83,7 @@ function assembleSig(
   const finish = (sig: string) => {
     if (generatedPreparation && doseRes.preparationInstructions) sig += ` ${doseRes.preparationInstructions}`;
     if (clauses.supplemental) {
-      if (doseRes.apapLimitToken && sig.split(/\s+/).includes(doseRes.apapLimitToken) && /^(?:DO NOT|NOT TO) EXCEED\s*\d[\d,]*(?:\.\d+)?\s*(?:MG|GMS?|GRAMS?|G)\s+OF\s+(?:ACETAMINOPHEN|TYLENOL|APAP)\s+(?:IN|PER)\s+(?:A\s+)?24\s*(?:HOURS?|HRS?|HR|H)(?:\s+PERIOD)?[.;]?$/i.test(clauses.supplemental.trim())) return sig;
+      if (duplicateApapLimit && doseRes.apapLimitToken && sig.split(/\s+/).includes(doseRes.apapLimitToken)) return sig;
       const repeat = clauses.supplemental.toUpperCase().trim();
       const simpleEyeRepeat = /^(?:APPLY|INSTILL)\s+(?:\d+|ONE|TWO)\s+DROPS?\s+(?:(?:EVERY MORNING|IN THE MORNING|DAILY)\s+(?:IN|TO)\s+(?:THE\s+)?(?:LEFT|RIGHT|BOTH|EACH)\s+EYES?|(?:IN|TO)\s+(?:THE\s+)?(?:LEFT|RIGHT|BOTH|EACH)\s+EYES?\s+(?:EVERY MORNING|IN THE MORNING|DAILY))[.;]?$/;
       if (simpleEyeRepeat.test(repeat)) {

@@ -23,12 +23,17 @@ export function translateRecognizedPhrases(rawProse: string): string {
     .replace(/\bRECTALLY\b/g, 'PR')
     .replace(/\bTOPICALLY\b/g, 'TPCL')
     .replace(/\b(?:VIA|USING)\s+(?:A\s+)?NEBULI[ZS]ER\b/g, 'NEB')
+    .replace(/\b(?:EVERY|EACH)\s+(DAY|EVENING|NIGHT)\s+SHIFT\s+EVERY\s+(\d+)\s+DAYS?(?:\(S\)|(?!\w))/g,
+      (original, shift: string, days: string) => {
+        const code = `QDQ${Number(days)}D`;
+        return SIG_CODE_REFERENCE[code]?.startsWith('ONCE DAILY EVERY ') ? `${code} (DURING ${shift} SHIFT)` : original;
+      })
     .replace(/\bEVERY\s+OTHER\s+DAY\b/g, 'QOD')
     .replace(/\bEVERY\s+(\d+)\s*(?:HOURS?|HRS?)\b/g, (original, n: string) => Number(n) > 0 ? hourlySchedule(n) : original)
     .replace(/\b(?:4\s+TIMES\s+(?:A|PER|EACH)\s+DAY|4\s+TIMES\s+DAILY)\b/g, 'QID')
     .replace(/\b(?:3\s+TIMES\s+(?:A|PER|EACH)\s+DAY|3\s+TIMES\s+DAILY)\b/g, 'TID')
     .replace(/\b(?:2\s+TIMES\s+(?:A|PER|EACH)\s+DAY|TWICE\s+(?:DAILY|A DAY))\b/g, 'BID')
-    .replace(/\b(?:1\s+TIME\s+(?:A|PER|EACH)\s+DAY|ONCE\s+(?:A\s+)?DAY|EVERY\s+DAY|DAILY)\b/g, 'QD')
+    .replace(/\b(?:1\s+TIME\s+(?:A|PER|EACH)\s+DAY|ONCE\s+(?:A\s+)?DAY|EVERY\s+DAY|DAILY)\b(?!(?:\s+AND\s+(?:DAY|EVENING|NIGHT))?\s+SHIFT\b)/g, 'QD')
     .replace(/\bAS\s+NEEDED\b/g, 'PRN')
     .replace(/\bFOR\s+(\d+)\s*(DAYS?|WEEKS?|MONTHS?|HOURS?)\b/g, (original, n: string, unit: string) => {
       const token = `X${n}${unit.startsWith('D') ? 'D' : unit.startsWith('W') ? 'WK' : unit.startsWith('M') ? 'M' : 'H'}`;

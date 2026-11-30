@@ -31,3 +31,31 @@ cached labels where possible and retains the same scope, identity and traversal
 limits. Workstation performance has yet to be measured on the new build.
 Synthetic coverage exercises an owned preview beside a dense, over-limit order.
 Prototype package and Windows CI verification follow separately.
+
+The v0.1.31 Native observer run
+[46356352634](https://github.com/1456319/Sig-Assist/actions/runs/46356352634)
+passed the Windows desktop and recorder-browser jobs. It exercised preview
+capture during a bounded, incomplete order read. The build remains to be
+checked on the pharmacy workstation.
+
+## Translation repair in v0.1.32
+
+Two discrepancy patterns reproduced with synthetic directions. Partial
+translation previously abbreviated the beginning of a day-shift clause as
+QD. The supported single-shift and day-interval form now keeps the interval
+and explicit shift together. An unknown interval stays in plain language,
+and a device without a verified route still requires review. No route is
+inferred from the product.
+
+A standalone APAP limit already represented by the matching 24-hour limit
+code appeared again in the supplemental text. The translator now recognizes
+that exact amount and period, including an unnamed cap for a recognizable
+single-ingredient APAP product. Different amounts, periods, conditional
+wording and unnamed caps for combination products retain their source wording.
+
+Seven synthetic checks cover these boundaries. Private replay changed two
+intended rows out of 71, with 53 translated, 18 passive skips, and zero
+errors or eligible accepted-final comparisons. The report archive also
+contains unresolved scale, formulation and product-specific dosing cases.
+Those require separate reproductions before their translation rules change.
+The Windows package is v0.1.32, build `c42555e0927d`.
