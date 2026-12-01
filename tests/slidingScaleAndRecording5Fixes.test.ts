@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { translateClinicalSig } from '../src/lib/clinical/clinicalEngine';
 import { parseSlidingScale } from '../src/lib/clinical/slidingScale';
+import { parseProseSlidingScale } from '../src/lib/clinical/slidingScaleProse';
+import { measureSlidingScaleBudget } from '../src/lib/clinical/slidingScaleBudget';
+import { copyBlockReason, currentScaleBudget, reviewStamp } from '../src/lib/reviewPolicy';
 
 describe('sliding-scale parsing improvements (v0.1.35)', () => {
   it('parses compound MORE THAN / LESS THAN call-MD thresholds and diabetic indication', () => {
@@ -63,12 +66,59 @@ describe('sliding-scale parsing improvements (v0.1.35)', () => {
       }
     );
     expect(result.subOrders).toHaveLength(2);
-    expect(result.subOrders[0].suggestedSig).toContain('INJ 8 UN SQ TID FDM');
-    expect(result.subOrders[1].suggestedSig).toContain('CBS TID SS 0-150=0U;151-200=1U;201-250=2U;251+=3U');
+    expect(result.subOrders[0].suggestedSig).toContain('INJ 8 UN SQ TID');
+    expect(result.subOrders[0].suggestedSig).toContain('HOLD INSULIN AND NOTIFY MD');
+    expect(result.subOrders[1].suggestedSig).toMatch(/(?:CBS|C\.B\.S\.) TID (?:SS|S\.S\.) 0-150=0U;151-200=1U;201-250=2U;251\+=3U/);
     expect(result.subOrders[1].suggestedSig).toContain('NTE 45U/DAY');
     expect(result.subOrders[1].suggestedSig).toContain('IN ADDITION TO SCHEDULED 8U DOSE');
     expect(result.primarySig).not.toContain('MAJOR DEPRESSIVE DISORDER');
     expect(result.subOrders[1].abnormalities.some(a => a.id === 'incomplete_sliding_scale')).toBe(false);
+    const parts = result.subOrders.map(order => order.suggestedSig);
+    const budget = measureSlidingScaleBudget(parts);
+    expect(budget.overLimit).toBe(true);
+    expect(result.abnormalities).toContainEqual(expect.objectContaining({ id: 'sliding_scale_budget_exceeded' }));
+  });
+
+  it('blocks a split group after a long edit and permits recovery after review', () => {
+    const raw = 'Inject 3 units SQ every morning AND Inject per sliding scale SQ every morning: 150-200=1 unit;201+=2 units';
+    const drug = 'SYNTHETIC RAPID INSULIN PEN';
+    const result = translateClinicalSig({ id: 'SYN-GROUP-RECOVERY', drugName: drug, rawProse: raw, sourceFormat: 'manual_text' });
+    const parts = result.subOrders.map(order => order.suggestedSig);
+    expect(parts).toHaveLength(2);
+    const budget = measureSlidingScaleBudget(parts);
+    expect(budget.overLimit).toBe(false);
+    expect(currentScaleBudget(raw, drug, parts, parts)).toEqual(budget);
+    const edited = [`${parts[0]} ${'X'.repeat(199)}`, parts[1]];
+    const approved = reviewStamp(raw, parts[1], []);
+    expect(copyBlockReason(raw, parts[1], [], approved, false, 0, currentScaleBudget(raw, drug, parts, edited))).toContain('group exceeds 199');
+    expect(copyBlockReason(raw, parts[1], [], undefined, false, 0, currentScaleBudget(raw, drug, parts, parts))).toContain('Review the current order');
+    expect(copyBlockReason(raw, parts[1], [], approved, false, 0, currentScaleBudget(raw, drug, parts, parts))).toBeUndefined();
+  });
+
+  it('does not hoist a band-specific course to the common scale schedule', () => {
+    const source = 'Inject per sliding scale SQ BID: 150-200=1 unit; 201+=2 units and recheck in 2 hours for 2 days';
+    const parsed = parseProseSlidingScale(source);
+    expect(parsed.incomplete).toBe(true);
+    expect(parsed.schedule).not.toContain('FOR 2 DAYS');
+    expect(parsed.abnormalities).toContainEqual(expect.objectContaining({ id: 'incomplete_sliding_scale', trigger: source }));
+  });
+
+  it('preserves once when it qualifies rechecking in a one-time scale', () => {
+    const parsed = parseProseSlidingScale('Inject per sliding scale: 150-200=1 unit; 201+=2 units and recheck once in 2 hours, subcutaneously one time only for 1 day');
+    expect(parsed.bands).toContain('RECHECK ONCE IN 2 HOURS');
+  });
+
+  it('retains an unverified scheduled-plus-scale combination for review', () => {
+    const rawProse = 'Take 1 tablet by mouth daily AND Inject as per sliding scale: 150-200=1 unit;201+=2 units SQ BID';
+    const result = translateClinicalSig({
+      id: 'SYN-UNVERIFIED-SCALE-SPLIT',
+      drugName: 'SYNTHETIC TABLET 25 MG',
+      rawProse,
+      sourceFormat: 'manual_text',
+    });
+    expect(result.subOrders).toHaveLength(1);
+    expect(result.primarySig).toContain(rawProse.toUpperCase());
+    expect(result.abnormalities).toContainEqual(expect.objectContaining({ id: 'unverified_scheduled_scale_regimens' }));
   });
 });
 
@@ -104,7 +154,7 @@ describe('recording 5 clinical translation fixes (v0.1.35)', () => {
   it('applies the 12ON lidocaine patch template to 4% Salonpas patches', () => {
     const result = translateClinicalSig({
       id: 'SYN-SALONPAS-4',
-      drugName: 'Salonpas Pain Relieving Topical Patch 4 %',
+      drugName: 'Salonpas Lidocaine Pain Relieving Topical Patch 4 %',
       rawProse: 'Apply to right shoulder topically one time a day for Pain remove in the pm',
       sourceFormat: 'manual_text',
     });
@@ -112,14 +162,26 @@ describe('recording 5 clinical translation fixes (v0.1.35)', () => {
     expect(result.primarySig).toContain('12ON');
   });
 
-  it('does not apply 12ON to non-4% Salonpas patches', () => {
+  it.each(['Salonpas Pain Relieving Topical Patch', 'Salonpas Menthol Topical Patch 4 %'])('does not infer lidocaine from the Salonpas brand: %s', drugName => {
     const result = translateClinicalSig({
       id: 'SYN-SALONPAS-MENTHOL',
-      drugName: 'Salonpas Pain Relieving Topical Patch',
+      drugName,
       rawProse: 'Apply to right shoulder topically one time a day for Pain',
       sourceFormat: 'manual_text',
     });
     expect(result.primarySig).not.toContain('12ON');
+  });
+
+  it('retains the source directions when a 4% Salonpas patch lacks an active ingredient', () => {
+    const rawProse = 'Apply one patch topically daily and remove at bedtime.';
+    const result = translateClinicalSig({
+      id: 'SYN-SALONPAS-UNVERIFIED',
+      drugName: 'Salonpas Pain Relieving Topical Patch 4 %',
+      rawProse,
+      sourceFormat: 'manual_text',
+    });
+    expect(result.primarySig).toBe(rawProse.toUpperCase());
+    expect(result.abnormalities).toContainEqual(expect.objectContaining({ id: 'unverified_patch_ingredient' }));
   });
 
   it('deduplicates repeated patch application sentences on lidocaine 4% patches', () => {
@@ -130,5 +192,19 @@ describe('recording 5 clinical translation fixes (v0.1.35)', () => {
       sourceFormat: 'manual_text',
     });
     expect(result.primarySig).toBe('1PA TPCL TO UPPER BACK Q24H PRN FOR BACK PAIN 12ON');
+  });
+
+  it.each([
+    'apply 2 patches every 24 hours as needed for back pain',
+    'apply 1 patch to lower back topically every 24 hours as needed for back pain',
+    'apply 1 patch every 24 hours as needed for back pain then stop',
+  ])('retains second patch directions that change an instruction: %s', additional => {
+    const result = translateClinicalSig({
+      id: 'SYN-LIDOCAINE-NON-DUP',
+      drugName: 'Lidocaine Topical Patch 4 %',
+      rawProse: `Apply to upper back topically every 24 hours as needed for back pain. ${additional}. Remove after 12 hours.`,
+      sourceFormat: 'manual_text',
+    });
+    expect(result.primarySig).toContain(additional.toUpperCase());
   });
 });

@@ -11,7 +11,7 @@ import { splitMixedTabletDose } from './paxitFractionalDose';
 import { applyOutputCodePolicy } from './outputCodePolicy';
 import { resolveTreatmentOrder } from './treatmentOrderEngine';
 import { resolveLidocainePatch } from './lidocainePatch';
-import { looksLikeSlidingScale } from './slidingScale';
+import { isInsulinProduct, looksLikeSlidingScale } from './slidingScale';
 import { fitSlidingScaleBudget, scaleBudgetFindings } from './slidingScaleBudget';
 
 function sameStandaloneApapLimit(supplemental: string | undefined, code: string | undefined, drugName: string): boolean {
@@ -316,9 +316,26 @@ function translateClinicalSigInternal(inbound: InboundOrder, preferences?: Parti
     // Scheduled insulin followed by an explicit AND + sliding scale is two
     // distinct regimens (scheduled dose + correction scale).
     const scaleRegimens = inbound.rawProse.split(/\s+AND\s+(?=(?:(?:INJECT|GIVE|ADMINISTER)\s+(?:AS\s+PER\s+|PER\s+)?(?:THE\s+)?(?:SLIDING|CORRECTION)\s+SCALE|(?:SLIDING|CORRECTION)\s+SCALE)\b)/i);
-    if (scaleRegimens.length === 2
-        && !looksLikeSlidingScale(scaleRegimens[0], inbound.drugName)
-        && looksLikeSlidingScale(scaleRegimens[1], inbound.drugName)) {
+    if (scaleRegimens.length > 1) {
+      const [scheduled, scale] = scaleRegimens;
+      const routine = splitSupplementalDirections(scheduled).primary;
+      const scheduledDose = /^\s*INJECT\s+\d+(?:\.\d+)?\s+UNITS?\s+(?:SUBCUTANEOUS(?:LY)?|SQ|SC|SUBQ)\b/i.test(routine);
+      const schedule = resolveFrequencyAndSchedule(routine);
+      if (scaleRegimens.length !== 2 || !isInsulinProduct(inbound.drugName) || !scheduledDose
+          || !schedule.frequencyToken || schedule.prnToken || looksLikeSlidingScale(scheduled, inbound.drugName)
+          || !looksLikeSlidingScale(scale, inbound.drugName)) {
+        const primarySig = uppercaseDirections(inbound.rawProse);
+        const abnormalities: AbnormalityFinding[] = [{
+          id: 'unverified_scheduled_scale_regimens',
+          tier: 'uncorrected_gap',
+          title: 'Combined Sliding-Scale Directions Require Review',
+          message: 'The fixed-dose and sliding-scale regimens could not be independently established. Review the full source directions before splitting or copying.',
+          trigger: inbound.rawProse,
+        }];
+        return { primarySig, abnormalities, traceId, subOrders: [{
+          id: `${inbound.id}_single`, label: 'Order 1 of 1', suggestedSig: primarySig, abnormalities,
+        }] };
+      }
       const compiled = scaleRegimens.map(p => assembleSig(inbound.drugName, p, inbound.defaultSigTemplate, preferences, inbound.indication));
       const abnormalities = compiled.flatMap(p => p.abnormalities);
       const primarySig = compiled.map(p => p.sig).join(' **SPLIT** ');
@@ -527,20 +544,6 @@ export function translateClinicalSig(inbound: InboundOrder, preferences?: Partia
     return { ...sub, suggestedSig: final.sig, abnormalities: [...sub.abnormalities, ...final.findings] };
   });
   if (scale) {
-    if (result.abnormalities.some(a => a.id === 'scheduled_and_sliding_scale_split') && subOrders.length === 2) {
-      const budget = fitSlidingScaleBudget([subOrders[1].suggestedSig]);
-      const findings = scaleBudgetFindings(budget);
-      const updatedSubs = [
-        subOrders[0],
-        { ...subOrders[1], suggestedSig: budget.parts[0], abnormalities: [...subOrders[1].abnormalities, ...findings] },
-      ];
-      return {
-        ...result,
-        primarySig: updatedSubs.map(sub => sub.suggestedSig).join(' **SPLIT** '),
-        subOrders: updatedSubs,
-        abnormalities: [...result.abnormalities, ...primary.findings, ...findings],
-      };
-    }
     // Only entered parts count. The unified read-only preview duplicates them.
     const budget = fitSlidingScaleBudget(subOrders.length > 1 ? subOrders.map(sub => sub.suggestedSig) : [primary.sig]);
     const findings = scaleBudgetFindings(budget);

@@ -81,7 +81,14 @@ export function parseProseSlidingScale(source: string): ParsedSlidingScale {
   const diagnosisSource = `${text} ${baseInstruction || ''}`;
   const diagnosis = diagnosisSource.match(/\bFDM[12]?\b/)?.[0] || (diagnosisSource.match(/\bFOR\s+((?:TYPE [12] )?DIABETES(?: MELLITUS)?(?: TYPE [12])?|DIABETIC|DM[12]?)\b/)?.[1]);
   const lastSection = sections[sections.length - 1] || '';
-  const courses = [...new Set([...header.matchAll(coursePattern), ...lastSection.matchAll(coursePattern)].map(match => match[0]))];
+  const lastCourses = [...lastSection.matchAll(coursePattern)];
+  // A trailing duration is common only when it is attached to an explicit,
+  // separately delimited administration schedule, not a band or recheck.
+  const trailingCourse = new RegExp(`[,.;]\\s*(?:SQ|SC|SUBQ|SUBCUTANEOUS(?:LY)?)\\s+(?:(?:ONE|1)\\s+TIME\\s+ONLY|X1\\s+ONLY)\\s+(${coursePattern.source})[.\\s]*$`).exec(lastSection)?.[1];
+  if (lastCourses.length && (lastCourses.length !== 1 || !trailingCourse)) {
+    return fail('A duration in a glucose band could apply to that band or its follow-up. The original directions were retained for review.', scheduleText(header));
+  }
+  const courses = [...new Set([...header.matchAll(coursePattern)].map(match => match[0]).concat(trailingCourse || []))];
   const isOneTimeOnly = /\b(?:(?:ONE|1)\s+TIME\s+ONLY|X1\s+ONLY)\b/.test(schedule);
   const shared = [schedule, ...courses, diagnosis ? `FOR ${diagnosis.replace(/^FDM/, 'DM').replace(/^DIABETIC$/, 'DM')}` : ''].filter(Boolean).join(' ');
   // SS/CBS account for the ordinary preamble, not for extra source qualifiers.
@@ -111,7 +118,7 @@ export function parseProseSlidingScale(source: string): ParsedSlidingScale {
     action = clean(`${currentCarry} ${action}`)
       .replace(/(?:[.;,]\s*)?\bIF(?:\s+(?:(?:THE\s+)?(?:READINGS?|BS|BG|BLOOD SUGAR|BLOOD GLUCOSE)(?:\s+(?:IS|ARE))?))?\s*$/, '')
       .replace(schedulePattern, '')
-      .replace(index === found.length - 1 ? coursePattern : /$^/, '')
+      .replace(index === found.length - 1 && trailingCourse ? trailingCourse : /$^/, '')
       .replace(/\b(?:FDM[12]?|FOR\s+(?:(?:TYPE [12] )?DIABETES(?: MELLITUS)?(?: TYPE [12])?|DIABETIC|DM[12]?))\b/g, '')
       .replace(/\b(?:SQ|SC|SUBQ|SUBCUTANEOUS(?:LY)?)\b/g, '');
     const actions: string[] = [];
@@ -139,11 +146,14 @@ export function parseProseSlidingScale(source: string): ParsedSlidingScale {
         action = action.replace(/^\s*(?:GIVE|ADMINISTER|INJECT)\s+(\d+(?:\.\d+)?)\s+UNITS?\b/, (raw, number: string) => Number(number) === doseValue ? '' : raw);
         action = action.replace(/^\s*(?:GIVE|ADMINISTER|INJECT)(?=$|[\s,;:.])/, '');
       }
-      if (isOneTimeOnly) action = action.replace(/\bONCE\b/g, '');
+      if (isOneTimeOnly) action = action.replace(/^\s*ONCE(?=\s*(?:[.,;]|$))/, '');
     }
     action = action.replace(/\b(?:(?:FOLLOW|INITIATE|START|BEGIN|BEING|PERFORM|PER)\s+(?:THE\s+)?)?HYPOGLYCEMI[AC]\s+PROTOCOL\b/g, () => { actions.push('HYPOGLYCEMIC PROTOCOL'); return ''; });
-    action = action.replace(/\bRECHECK\s+(?:(?:BS|BG|CBS|BLOOD SUGAR|BLOOD GLUCOSE)\s+)?(?:IN\s*|AFTER\s+)?(\d+(?:\.\d+)?)\s*(HOURS?|HRS?|H|MINUTES?|MINS?)\b/g,
-      (_m, count: string, units: string) => { actions.push(`RECHECK ${count}${units.startsWith('H') ? 'H' : 'MIN'}`); return ''; });
+    action = action.replace(/\bRECHECK\s+(?:(?:BS|BG|CBS|BLOOD SUGAR|BLOOD GLUCOSE)\s+)?(?:(ONCE)\s+)?(?:IN\s*|AFTER\s+)?(\d+(?:\.\d+)?)\s*(HOURS?|HRS?|H|MINUTES?|MINS?)\b/g,
+      (_m, once: string | undefined, count: string, units: string) => {
+        actions.push(once ? `RECHECK ONCE IN ${count} ${units}` : `RECHECK ${count}${units.startsWith('H') ? 'H' : 'MIN'}`);
+        return '';
+      });
     action = action.replace(/\bIF\s+(?:(?:THE\s+)?(?:READINGS?|BLOOD SUGAR|GLUCOSE)\s+)?(?:(?:IS|ARE|REMAIN)\s+)?STILL\s+(HIGH|ABNORMAL)\s*,?\s*CALL MD\b/g,
       (_m, state: string) => { actions.push(`CALL MD IF STILL ${state}`); return ''; });
     action = action.replace(/\bCALL MD\b/g, () => { actions.push('CALL MD'); return ''; });

@@ -40,11 +40,15 @@ function normalizeScale(raw: string): string {
     .replace(/((?<![\d.])\b\d+(?:\.\d+)?\s*(?:-|TO)\s*\d+(?:\.\d+)?|\b\d+(?:\.\d+)?\s*\+|(?:[<>]=?|GREATER THAN(?: OR EQUALS?(?: TO)?)?|LESS THAN(?: OR EQUALS?(?: TO)?)?)\s*\d+(?:\.\d+)?)\s*MG\s*\/\s*DL\b/g, '$1');
 }
 
+export function isInsulinProduct(drugName: string): boolean {
+  return /\b(?:INSULIN|LISPRO|ASPART|GLULISINE|HUMALOG|HUMULIN|NOVOLOG|NOVOLIN|APIDRA|ADMELOG|FIASP|LYUMJEV)\b/i.test(drugName);
+}
+
 /** Shared routing guard: never let a condition's dose become a fixed insulin dose. */
 export function looksLikeSlidingScale(raw: string, drugName = ''): boolean {
   const upper = normalizeScale(raw);
   if (/\b(?:(?:SLIDING|CORRECTION)\s+SCALE|PER\s+(?:THE\s+)?SCALE)\b/.test(upper)) return true;
-  const insulin = /\b(?:INSULIN|LISPRO|ASPART|GLULISINE|HUMALOG|HUMULIN|NOVOLOG|NOVOLIN|APIDRA|ADMELOG|FIASP|LYUMJEV)\b/i.test(drugName) || /\bINSULIN\b/.test(upper);
+  const insulin = isInsulinProduct(drugName) || /\bINSULIN\b/.test(upper);
   const markers = [...upper.matchAll(conditionPattern)];
   if (!insulin || markers.length < 2) return false;
   const dose = /^[\s,:=]*(?:(?:GIVE|ADMINISTER|INJECT)\s+)?\d+(?:\.\d+)?(?:\s*(?:UNITS?|U|UNIS|UNITES)\b)?(?=$|[\s,;:.&])/;

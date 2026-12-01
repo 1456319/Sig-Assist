@@ -317,9 +317,25 @@ function calculateDoseAndVolumeInternal(drugName: string, rawProse: string): Dos
     }
   }
 
-  // Inhaler / Diskus "take 1 capsule" correction rule
-  const isInhaler = upperDrug.includes('DISKUS') || upperDrug.includes('INHALER') || upperDrug.includes('AER') || upperDrug.includes('HFA');
-  if (isInhaler) {
+  const inhalerProduct = /\b(?:DISKUS|INHALERS?|HFA)\b|\b(?:INHALATION|INH)\s+(?:AEROSOL|POWDER)\b/.test(upperDrug);
+  if (inhalerProduct && /\b(?:PUFFS?|INHALATIONS?)\b/.test(upperProse)) {
+    const puffs = /^(?:(?:INHALE|USE|GIVE|ADMINISTER)\s+)?([1-9]\d*)\s*(?:PUFFS?|INHALATIONS?)\b/.exec(upperProse);
+    if (!puffs || /\b(?:DO NOT|NOT TO|AVOID|SWALLOW|TABLETS?|CAPSULES?)\b/.test(upperProse)) {
+      return manualResult('Unverified Inhaler Puff Dose');
+    }
+    abnormalities.push({
+      id: 'site_inhaler_puff_code',
+      tier: 'applied_correction',
+      title: 'Site Inhaler Code Applied',
+      message: 'This site uses PO with the puff code for oral inhalers. Compare Framework Preview Sig with the source inhalation directions before copying.',
+      correction: `${puffs[1]}P PO`,
+      trigger: rawProse,
+    });
+    return { doseToken: `${puffs[1]}P`, routeToken: 'PO', abnormalities, isApap, apapLimitToken };
+  }
+
+  // Legacy inhaler / Diskus "take 1 capsule" correction rule.
+  if (inhalerProduct || upperDrug.includes('AER')) {
     if (upperProse.includes('CAPSULE') || upperProse.includes('TABLET')) {
       abnormalities.push({
         id: `abn_inhaler_${Date.now()}`,
@@ -334,8 +350,6 @@ function calculateDoseAndVolumeInternal(drugName: string, rawProse: string): Dos
     const count = countMatch ? countMatch[1] : '1';
     return {
       doseToken: `${count}P`,
-      // "Inhale orally" describes oral inhalation, not swallowing a dose.
-      // Retain the legacy oral-only path when no inhalation/puff is stated.
       routeToken: oral && !inhaled && !/\b(?:PUFFS?|INHALATIONS?)\b/.test(upperProse) ? 'PO' : 'BY INHALATION',
       abnormalities,
       isApap,

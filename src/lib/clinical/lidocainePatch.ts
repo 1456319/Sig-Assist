@@ -10,10 +10,8 @@ export function isLidocainePatch(drug: string): boolean {
   const upper = drug.toUpperCase();
   return (
     /\bPATCH\b/.test(upper) &&
-    (
-      (/\b(?:LIDOCAINE|LIDODERM)\b/.test(upper) && (/[45]\s*%/.test(upper) || /\b(?:4|5)\b/.test(upper) || /\bLIDODERM\b/.test(upper))) ||
-      (/\bSALONPAS\b/.test(upper) && /\b4\s*%/.test(upper))
-    )
+    /\b(?:LIDOCAINE|LIDODERM)\b/.test(upper) &&
+    (/[45]\s*%/.test(upper) || /\b(?:4|5)\b/.test(upper) || /\bLIDODERM\b/.test(upper))
   );
 }
 
@@ -29,7 +27,21 @@ export function resolveLidocainePatch(
   rawProse: string,
   inboundIndication?: string
 ): { sig: string; abnormalities: AbnormalityFinding[] } | undefined {
-  if (!isLidocainePatch(drugName)) return undefined;
+  if (!isLidocainePatch(drugName)) {
+    const upper = drugName.toUpperCase();
+    if (!/\bSALONPAS\b/.test(upper) || !/\bPATCH\b/.test(upper) || !/\b4\s*%/.test(upper)
+        || /\b(?:MENTHOL|METHYL SALICYLATE|CAPSAICIN)\b/.test(upper)) return undefined;
+    return {
+      sig: uppercaseDirections(rawProse),
+      abnormalities: [{
+        id: 'unverified_patch_ingredient',
+        tier: 'uncorrected_gap',
+        title: 'Patch Ingredient Requires Review',
+        message: 'Verify the active ingredient on the selected product before applying the lidocaine removal template.',
+        trigger: rawProse,
+      }],
+    };
+  }
 
   let prose = rawProse.replace(/\*+/g, ' ').replace(/\s+/g, ' ').trim();
   const normalizedSite = (site: string) => site.toUpperCase().replace(/\bLEFT\b/g, 'LT').replace(/\bRIGHT\b/g, 'RT').trim();
@@ -106,20 +118,23 @@ export function resolveLidocainePatch(
 
   // 6. Frequency & PRN
   const clauses = splitSupplementalDirections(prose);
-  if (clauses.supplemental && /^APPLY\s+(?:\d+|ONE|TWO|THREE|FOUR)\s+PATCH(?:ES)?\b/i.test(clauses.supplemental)) {
-    const supFreq = resolveFrequencyAndSchedule(clauses.supplemental);
-    const priFreq = resolveFrequencyAndSchedule(clauses.primary);
-    const supInd = extractIndicationToken(clauses.supplemental);
-    const priInd = extractIndicationToken(clauses.primary);
-    if (
-      supFreq.frequencyToken === priFreq.frequencyToken &&
-      supFreq.prnToken === priFreq.prnToken &&
-      supInd === priInd &&
-      !supFreq.holdToken &&
-      !supFreq.durationToken
-    ) {
-      clauses.supplemental = '';
+  if (clauses.supplemental && /^APPLY\s+(?:TO\b|(?:\d+|ONE|TWO|THREE|FOUR)\s+PATCH(?:ES)?\b)/i.test(clauses.supplemental)) {
+    const comparable = (text: string) => uppercaseDirections(text).replace(/[.;,\s]+$/, '');
+    const primary = /^APPLY(?: (?:1|ONE) PATCH)? TO .+? TOPICALLY (.+)$/.exec(comparable(clauses.primary));
+    const duplicate = /^APPLY (?:1|ONE) PATCH (.+)$/.exec(comparable(clauses.supplemental));
+    if (!primary || !duplicate || primary[1] !== duplicate[1]) {
+      return {
+        sig: uppercaseDirections(rawProse),
+        abnormalities: [{
+          id: 'multiple_patch_applications',
+          tier: 'uncorrected_gap',
+          title: 'Multiple Patch Applications Require Review',
+          message: 'Review the site, patch count, schedule and removal directions for each application.',
+          trigger: rawProse,
+        }],
+      };
     }
+    clauses.supplemental = undefined;
   }
   const freqRes = resolveFrequencyAndSchedule(clauses.primary);
   let freqToken = freqRes.frequencyToken || 'QD';
