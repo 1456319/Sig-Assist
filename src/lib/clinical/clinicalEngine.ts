@@ -48,7 +48,17 @@ function assembleSig(
   const preparationTemplate = doseRes.preparationWasExplicit ? doseRes.preparationTemplate : defaultTemplate?.trim() || doseRes.preparationTemplate;
   const duplicateApapLimit = sameStandaloneApapLimit(clauses.supplemental, doseRes.apapLimitToken, drugName);
   const primary = duplicateApapLimit ? clauses.primary.replace(/\s+PLEASE$/i, '') : clauses.primary;
-  const freqRes = resolveFrequencyAndSchedule(primary, preparationTemplate, drugName);
+  const schedule = resolveFrequencyAndSchedule(primary, preparationTemplate, drugName);
+  // A terminal meal phrase after a simple BP hold is already represented by
+  // the with-meals frequency code. Leave separate or qualified hold actions alone.
+  const mealHold = !clauses.supplemental && !schedule.blendedTemplate && /^(?:WMQD|WMBID|WMTID)$/.test(schedule.frequencyToken)
+    ? /^(\((?:H|HOLD (?:IF|WHEN)) (?:SBP|SYSTOLIC BLOOD PRESSURE) (?:GREATER THAN|LESS THAN|[<>])\s*\d{2,3}(?: MMHG)?),\s*WITH MEALS\)$/.exec(schedule.holdToken || '') : null;
+  const freqRes = mealHold ? {
+    ...schedule,
+    holdToken: `${mealHold[1]})`,
+    abnormalities: schedule.abnormalities.map(finding => finding.title === 'Hold Directive Detected'
+      ? { ...finding, correction: `Preserved hold parameter directive: ${mealHold[1]})` } : finding),
+  } : schedule;
   const allAbnormalities = [...doseRes.abnormalities, ...freqRes.abnormalities];
   if (/\bNAUSEA AND VOMITING\b/i.test(rawProse)) allAbnormalities.push({ id: 'site_fnv_alias', tier: 'applied_correction', title: 'Site Nausea/Vomiting Code Applied',
     message: 'FNV replaces nausea and vomiting under the reported site packaging convention. The root expansion says nausea OR vomiting; verify the source indication.', correction: 'NAUSEA AND VOMITING → FNV', trigger: rawProse });
