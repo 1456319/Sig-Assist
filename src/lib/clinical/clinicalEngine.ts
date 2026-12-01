@@ -313,6 +313,31 @@ function translateClinicalSigInternal(inbound: InboundOrder, preferences?: Parti
 
     const paxitEval = evaluatePaxitPackaging(inbound.drugName, inbound.rawProse);
 
+    // Scheduled insulin followed by an explicit AND + sliding scale is two
+    // distinct regimens (scheduled dose + correction scale).
+    const scaleRegimens = inbound.rawProse.split(/\s+AND\s+(?=(?:(?:INJECT|GIVE|ADMINISTER)\s+(?:AS\s+PER\s+|PER\s+)?(?:THE\s+)?(?:SLIDING|CORRECTION)\s+SCALE|(?:SLIDING|CORRECTION)\s+SCALE)\b)/i);
+    if (scaleRegimens.length === 2
+        && !looksLikeSlidingScale(scaleRegimens[0], inbound.drugName)
+        && looksLikeSlidingScale(scaleRegimens[1], inbound.drugName)) {
+      const compiled = scaleRegimens.map(p => assembleSig(inbound.drugName, p, inbound.defaultSigTemplate, preferences, inbound.indication));
+      const abnormalities = compiled.flatMap(p => p.abnormalities);
+      const primarySig = compiled.map(p => p.sig).join(' **SPLIT** ');
+      abnormalities.push({
+        id: 'scheduled_and_sliding_scale_split',
+        tier: 'applied_correction',
+        title: 'Scheduled Insulin and Sliding Scale Separated',
+        message: 'Scheduled insulin and sliding-scale directions are presented separately. Verify both orders and any shared maximum daily dose against the original.',
+        trigger: inbound.rawProse,
+      });
+      const subOrders = compiled.map((p, i) => ({
+        id: `${inbound.id}_split_${i + 1}`,
+        label: `Order ${i + 1} of ${compiled.length}`,
+        suggestedSig: p.sig,
+        abnormalities: p.abnormalities,
+      }));
+      return { primarySig, subOrders, abnormalities, traceId };
+    }
+
     // An explicit second administration is a separate regimen, not an
     // indication or supplemental sentence. Keep routine and PRN frequencies,
     // doses and course restrictions on their own clauses.
@@ -502,6 +527,20 @@ export function translateClinicalSig(inbound: InboundOrder, preferences?: Partia
     return { ...sub, suggestedSig: final.sig, abnormalities: [...sub.abnormalities, ...final.findings] };
   });
   if (scale) {
+    if (result.abnormalities.some(a => a.id === 'scheduled_and_sliding_scale_split') && subOrders.length === 2) {
+      const budget = fitSlidingScaleBudget([subOrders[1].suggestedSig]);
+      const findings = scaleBudgetFindings(budget);
+      const updatedSubs = [
+        subOrders[0],
+        { ...subOrders[1], suggestedSig: budget.parts[0], abnormalities: [...subOrders[1].abnormalities, ...findings] },
+      ];
+      return {
+        ...result,
+        primarySig: updatedSubs.map(sub => sub.suggestedSig).join(' **SPLIT** '),
+        subOrders: updatedSubs,
+        abnormalities: [...result.abnormalities, ...primary.findings, ...findings],
+      };
+    }
     // Only entered parts count. The unified read-only preview duplicates them.
     const budget = fitSlidingScaleBudget(subOrders.length > 1 ? subOrders.map(sub => sub.suggestedSig) : [primary.sig]);
     const findings = scaleBudgetFindings(budget);

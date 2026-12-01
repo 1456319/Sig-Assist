@@ -20,7 +20,7 @@ export interface ParsedSlidingScale {
 const recipient = '(?:NP\\s*\\/\\s*PA|PA\\s*\\/\\s*NP|MD|NP|PA|PROVIDER|PRESCRIBER|PHYSICIAN)';
 const comparison = '(?:[<>]=?|GREATER THAN(?: OR EQUALS?(?: TO)?)?|LESS THAN(?: OR EQUALS?(?: TO)?)?)';
 const threshold = `(?:${comparison})\\s*\\d+(?:\\.\\d+)?`;
-const glucose = '(?:(?:BS|BG|CBS|BLOOD (?:SUGAR|GLUCOSE))\\s*)?';
+const glucose = '(?:(?:BS|BG|CBS|BLOOD (?:SUGAR|GLUCOSE))\\s*(?:IS\\s+)?)?';
 const conditionList = `${glucose}${threshold}(?:\\s+(?:OR|AND)\\s+${glucose}${threshold})*`;
 const conditionPattern = /(?<![\d.])\b\d+(?:\.\d+)?\s*(?:-|TO)\s*\d+(?:\.\d+)?|\b\d+(?:\.\d+)?\s*\+|(?:[<>]=?|GREATER THAN(?: OR EQUALS?(?: TO)?)?|LESS THAN(?: OR EQUALS?(?: TO)?)?)\s*\d+(?:\.\d+)?/g;
 
@@ -28,6 +28,10 @@ function normalizeScale(raw: string): string {
   return normalizeNumericDirections(raw).replace(/\bSLIDING[\s-]+SCALE\b/g, 'SLIDING SCALE').replace(/[–—−]/g, '-')
     .replace(/≥/g, '>=').replace(/≤/g, '<=')
     .replace(/([<>])\s*(?:OR\s*)?=/g, '$1=')
+    .replace(/\bAT\s+OR\s+(?:ABOVE|OVER)\s+(?=\d)/g, '>=')
+    .replace(/\bAT\s+OR\s+(?:BELOW|UNDER)\s+(?=\d)/g, '<=')
+    .replace(/\b(?:MORE\s+THAN|ABOVE|OVER)\s+(?=\d)/g, '>')
+    .replace(/\b(?:BELOW|UNDER)\s+(?=\d)/g, '<')
     .replace(/\b(\d+(?:\.\d+)?)\s+(?:OR GREATER|AND (?:ABOVE|HIGHER)|OR MORE)\b/g, '>=$1')
     // "400 or less than 60" contains two opposite thresholds. Do not turn 400 into <=400.
     .replace(/\b(\d+(?:\.\d+)?)\s+(?:OR LESS(?!\s+THAN\b)|AND (?:BELOW|LOWER))\b/g, '<=$1')
@@ -82,7 +86,7 @@ function parseLegacySlidingScale(raw: string): ParsedSlidingScale {
   // the matched notification clause, retaining every condition and recipient.
   const notifications = [
     new RegExp(`\\b(?:NOTIFY|NOTIFIED|CALL)\\s+(${recipient})\\s+(?:IF|FOR)\\s+(${conditionList})`, 'g'),
-    new RegExp(`(${conditionList})\\s+(?:NOTIFY|NOTIFIED|CALL)\\s+(${recipient})\\b`, 'g'),
+    new RegExp(`(?:\\b(?:IF|FOR)\\s+)?(${conditionList})\\s*,?\\s*(?:NOTIFY|NOTIFIED|CALL)\\s+(${recipient})\\b`, 'g'),
   ];
   notifications.forEach((pattern, index) => {
     upper = upper.replace(pattern, (_whole, first: string, second: string) => {
@@ -136,8 +140,23 @@ function parseLegacySlidingScale(raw: string): ParsedSlidingScale {
   // Separate a qualified action before combining the tail with the header's
   // common schedule. Otherwise "AT BEDTIME GIVE HALF..." becomes an extra
   // bedtime frequency and only GIVE HALF survives, losing its dose scope.
-  const tailClauses = splitSupplementalDirections(tail, { allowScaleActions: true });
-  const retainedInstructions = tailClauses.supplemental ? retainAction(tailClauses.supplemental) : undefined;
+  const scaleTrailingNotes: string[] = [];
+  const cleanTail = tail
+    .replace(/\bNTE\s+(\d+(?:\.\d+)?)U\/DAY\b/g, (_m, maxUnits: string) => {
+      scaleTrailingNotes.push(`NTE ${maxUnits}U/DAY`);
+      return ' ';
+    })
+    .replace(/\b(?:ADMINISTER|GIVE|INJECT)?\s*(?:THE\s+)?SLIDING\s+SCALE\s+INSULIN\s+IN\s+ADDITION\s+TO\s+(?:THE\s+)?SCHEDULED\s+(?:[A-Z]+\s+)?(\d+(?:\.\d+)?)\s*(?:UNITS?|U)\b(?:\s+(?:SUBCUTANEOUS(?:LY)?|SQ|SC|SUBQ))?(?:\s+(?:(?:[1-4]|ONE|TWO|THREE|FOUR)\s+TIMES?\s+(?:(?:A|PER|EACH)\s+DAY|DAILY)|TWICE\s+DAILY|DAILY|QD|BID|TID|QID|ACHS|AC|QHS))?/g,
+      (_m, scheduledUnits: string) => {
+        scaleTrailingNotes.push(`IN ADDITION TO SCHEDULED ${scheduledUnits}U DOSE`);
+        return ' ';
+      });
+  const tailClauses = splitSupplementalDirections(cleanTail, { allowScaleActions: true });
+  const retainedParts = [
+    ...scaleTrailingNotes,
+    ...(tailClauses.supplemental ? [retainAction(tailClauses.supplemental)] : []),
+  ];
+  const retainedInstructions = retainedParts.length ? retainedParts.join('. ') : undefined;
   const prefixSchedule = header.replace(/\b(?:(?:SLIDING|CORRECTION)\s+SCALE|SCALE|INJECT|GIVE|ADMINISTER|AS|PER|THE|IF|FOR BS|FOR BG)\b/g, '').replace(/[:;,]/g, ' ').trim();
   const common = `${prefixSchedule} ${tailClauses.primary}`;
   const route = /\b(?:SUBCUTANEOUS(?:LY)?|SQ|SUBQ|SC)\b/.test(common) ? 'SQ'
@@ -225,6 +244,7 @@ function parseLegacySlidingScale(raw: string): ParsedSlidingScale {
 
 export function parseSlidingScale(raw: string): ParsedSlidingScale {
   const canonical = raw.toUpperCase()
+    .replace(/\bMDD\s*[:=]?\s*(\d+(?:\.\d+)?)\s*(?:UNITS?|U)\b/g, 'NTE $1U/DAY')
     .replace(/\bCALLD\s*\/\s*NP\b/g, 'CALL MD')
     .replace(/\bCALL(?=MD\b)/g, 'CALL ')
     .replace(/\b(?:CALL|NOTIFY|NOTIFIED)\s+(?:MD|NP|PA)(?:\s*(?:\/|AND)\s*(?:MD|NP|PA))+/g, 'CALL MD')
@@ -235,7 +255,8 @@ export function parseSlidingScale(raw: string): ParsedSlidingScale {
   const leadingHold = firstCondition >= 0 && /\bHOLD(?:\s+INSULIN)?\s+(?:IF|FOR|WHEN)[^.;]*$/.test(canonical.slice(0, firstCondition));
   const conditionalFollowup = /\bIF\s+(?:(?:THE\s+)?(?:READINGS?|BLOOD SUGAR|GLUCOSE)\s+)?(?:(?:IS|ARE)\s+)?STILL\s+(?:HIGH|ABNORMAL)\b/.test(canonical);
   const result = legacy.incomplete || leadingHold || conditionalFollowup ? parseProseSlidingScale(canonical) : legacy;
-  const findings = canonical !== raw.toUpperCase() ? [{ id: 'site_scale_notification', tier: 'applied_correction' as const,
+  const rawWithNte = raw.toUpperCase().replace(/\bMDD\s*[:=]?\s*(\d+(?:\.\d+)?)\s*(?:UNITS?|U)\b/g, 'NTE $1U/DAY');
+  const findings = canonical !== rawWithNte ? [{ id: 'site_scale_notification', tier: 'applied_correction' as const,
     title: 'Site Notification Wording Applied', message: 'Notification recipient/purpose variants use CALL MD under the technician-specified scale format.', trigger: raw }] : [];
   return { ...result, retainedSource: canonical, abnormalities: [...findings, ...result.abnormalities] };
 }

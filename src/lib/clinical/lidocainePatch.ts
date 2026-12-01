@@ -9,9 +9,11 @@ import { splitSupplementalDirections, uppercaseDirections } from './instructionC
 export function isLidocainePatch(drug: string): boolean {
   const upper = drug.toUpperCase();
   return (
-    /\b(?:LIDOCAINE|LIDODERM)\b/.test(upper) &&
     /\bPATCH\b/.test(upper) &&
-    (/[45]\s*%/.test(upper) || /\b(?:4|5)\b/.test(upper) || /\bLIDODERM\b/.test(upper))
+    (
+      (/\b(?:LIDOCAINE|LIDODERM)\b/.test(upper) && (/[45]\s*%/.test(upper) || /\b(?:4|5)\b/.test(upper) || /\bLIDODERM\b/.test(upper))) ||
+      (/\bSALONPAS\b/.test(upper) && /\b4\s*%/.test(upper))
+    )
   );
 }
 
@@ -104,6 +106,21 @@ export function resolveLidocainePatch(
 
   // 6. Frequency & PRN
   const clauses = splitSupplementalDirections(prose);
+  if (clauses.supplemental && /^APPLY\s+(?:\d+|ONE|TWO|THREE|FOUR)\s+PATCH(?:ES)?\b/i.test(clauses.supplemental)) {
+    const supFreq = resolveFrequencyAndSchedule(clauses.supplemental);
+    const priFreq = resolveFrequencyAndSchedule(clauses.primary);
+    const supInd = extractIndicationToken(clauses.supplemental);
+    const priInd = extractIndicationToken(clauses.primary);
+    if (
+      supFreq.frequencyToken === priFreq.frequencyToken &&
+      supFreq.prnToken === priFreq.prnToken &&
+      supInd === priInd &&
+      !supFreq.holdToken &&
+      !supFreq.durationToken
+    ) {
+      clauses.supplemental = '';
+    }
+  }
   const freqRes = resolveFrequencyAndSchedule(clauses.primary);
   let freqToken = freqRes.frequencyToken || 'QD';
 

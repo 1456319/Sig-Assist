@@ -19,7 +19,7 @@ export const INDICATION_MAP: Record<string, string> = {
   AFIB: 'FAFIB', T1DM: 'FDM1', PNA: 'FPNE', NAUSEA: 'FNAU',
   'NAUSEA AND VOMITING': 'FNV', // Reported site packaging convention; shown as a correction.
   CAD: 'FCAD', 'BENIGN PROSTATIC HYPERPLASIA': 'FBPH', 'PARKINSON DISEASE': 'FPD',
-  ANTICOAGULANTS: 'FACOAG', ANTICOAGULATION: 'FACOAG', DIABETES: 'FDM',
+  ANTICOAGULANTS: 'FACOAG', ANTICOAGULATION: 'FACOAG', DIABETES: 'FDM', DIABETIC: 'FDM',
   'MILD/MODERATE PAIN': 'FMMP', CONSITPATION: 'FCON', HT: 'FHTN',
 
 };
@@ -102,10 +102,27 @@ export function indicationSpan(prose: string): { start: number; end: number } | 
   return { start, end: start + Math.min(...[tail.length, clinicalEnd, scheduleEnd].filter(n => n >= 0)) };
 }
 
+const SPLIT_DURATION_CONTINUATION = /^(?:FOR\s+(?:UP\s+TO\s+)?|X\s*)\d[\d./ -]*\s*(?:DAYS?|D\b|WEEKS?|WK\b|MONTHS?|HOURS?|DOSES?|ADMINISTRATIONS?)\s+(OR|AND)\s+([^.;]+)/i;
+
 export function extractIndicationToken(prose: string): string | undefined {
   prose = protectIndicationDurations(prose);
   const span = indicationSpan(prose);
-  return span ? resolveIndicationToken(prose.slice(span.start, span.end)) : undefined;
+  if (!span) return undefined;
+  const primary = resolveIndicationToken(prose.slice(span.start, span.end));
+  if (!primary) return undefined;
+  const continuation = prose.slice(span.end).match(SPLIT_DURATION_CONTINUATION);
+  if (!continuation) return primary;
+  const conj = continuation[1].toUpperCase();
+  let extra = continuation[2].trim();
+  let hospiceTag = '';
+  if (/,\s*HOSPICE(?:\s+PATIENT)?\s*$/i.test(extra)) {
+    extra = extra.replace(/,\s*HOSPICE(?:\s+PATIENT)?\s*$/i, '').trim();
+    hospiceTag = ' (HOSPICE)';
+  }
+  const extraClean = extra.toUpperCase().replace(/[.;,\s]+$/, '').trim();
+  if (!extraClean) return `${primary}${hospiceTag}`;
+  const mappedExtra = INDICATION_MAP[extraClean] || extraClean;
+  return `${primary} ${conj} ${mappedExtra}${hospiceTag}`;
 }
 
 export function administrationScheduleProse(prose: string): string {

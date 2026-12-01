@@ -3,7 +3,7 @@ import type { ParsedSlidingScale } from './slidingScale';
 import type { AbnormalityFinding } from './types';
 
 const markers = /(?<![\d.])\b\d+(?:\.\d+)?\s*(?:-|TO)\s*\d+(?:\.\d+)?|\b\d+(?:\.\d+)?\s*\+|(?:[<>]=?|GREATER THAN(?: OR EQUALS?(?: TO)?)?|LESS THAN(?: OR EQUALS?(?: TO)?)?)\s*\d+(?:\.\d+)?/g;
-const schedulePattern = /\b(?:BEFORE\s+(?:EACH\s+)?MEALS?(?:\s+(?:AND|&)\s+(?:AT\s+)?BEDTIME)?|WITH\s+(?:EACH\s+)?MEALS?(?:\s+(?:AND|&)\s+(?:AT\s+)?BEDTIME)?|AFTER\s+MEALS?(?:\s+AND\s+(?:AT\s+)?BEDTIME)?|(?:AT\s+)?BEDTIME|(?:[1-4]|ONE|TWO|THREE|FOUR)\s+TIMES?\s+(?:(?:A|PER|EACH)\s+DAY|DAILY)|TWICE DAILY|DAILY|EVERY\s+\d+\s+HOURS?|Q\d+H|ACHS|AC\/HS|WMHS|PCHS|AC|QD|BID|TID|QID|QAM|QPM|QHS)\b/g;
+const schedulePattern = /\b(?:BEFORE\s+(?:EACH\s+)?MEALS?(?:\s+(?:AND|&)\s+(?:AT\s+)?BEDTIME)?|WITH\s+(?:EACH\s+)?MEALS?(?:\s+(?:AND|&)\s+(?:AT\s+)?BEDTIME)?|AFTER\s+MEALS?(?:\s+AND\s+(?:AT\s+)?BEDTIME)?|(?:AT\s+)?BEDTIME|(?:[1-4]|ONE|TWO|THREE|FOUR)\s+TIMES?\s+(?:(?:A|PER|EACH)\s+DAY|DAILY)|(?:ONE|1)\s+TIME\s+ONLY|X1\s+ONLY|TWICE DAILY|DAILY|EVERY\s+\d+\s+HOURS?|Q\d+H|ACHS|AC\/HS|WMHS|PCHS|AC|QD|BID|TID|QID|QAM|QPM|QHS)\b/g;
 const scheduleText = (text: string) => [...text.matchAll(schedulePattern)].map(match => match[0]).join(' ');
 const coursePattern = /\b(?:FOR\s+(?:UP\s+TO\s+)?|X\s*)\d+(?:\.\d+|\s*[-/]\s*\d+)?\s*(?:DAYS?|D\b|WEEKS?|WKS?|WK\b|MONTHS?|MOS?|HOURS?|HRS?|HR\b|H\b)\b/g;
 const clean = (text: string) => text.replace(/^[\s,;:=.&]+|[\s,;:=.&]+$/g, '').trim();
@@ -20,9 +20,23 @@ export function fixedScaleDoseRemainder(source: string, hold?: string): string {
 /** Second grammar for prose tables and distributed low-glucose/base clauses. */
 export function parseProseSlidingScale(source: string): ParsedSlidingScale {
   let text = normalizeNumericDirections(source).replace(/[–—−]/g, '-').replace(/≥/g, '>=').replace(/≤/g, '<=')
+    .replace(/\bAT\s+OR\s+(?:ABOVE|OVER)\s+(?=\d)/g, '>=')
+    .replace(/\bAT\s+OR\s+(?:BELOW|UNDER)\s+(?=\d)/g, '<=')
+    .replace(/\b(?:MORE\s+THAN|ABOVE|OVER)\s+(?=\d)/g, '>')
+    .replace(/\b(?:BELOW|UNDER)\s+(?=\d)/g, '<')
     .replace(/\b(\d+)\s+(?:OR GREATER|AND ABOVE|OR MORE)\b/g, '>=$1')
     .replace(/\b(\d+)\s+(?:OR LESS(?!\s+THAN)|AND BELOW)\b/g, '<=$1')
     .replace(/(\b\d+\s*-\s*\d+|[<>]=?\s*\d+|\b\d+\+)\s*MG\s*\/\s*DL\b/g, '$1');
+  const trailingNotes: string[] = [];
+  text = text.replace(/\bNTE\s+(\d+(?:\.\d+)?)U\/DAY\b/g, (_m, maxUnits: string) => {
+    trailingNotes.push(`NTE ${maxUnits}U/DAY`);
+    return ' ';
+  });
+  text = text.replace(/\b(?:ADMINISTER|GIVE|INJECT)?\s*(?:THE\s+)?SLIDING\s+SCALE\s+INSULIN\s+IN\s+ADDITION\s+TO\s+(?:THE\s+)?SCHEDULED\s+(?:[A-Z]+\s+)?(\d+(?:\.\d+)?)\s*(?:UNITS?|U)\b(?:\s+(?:SUBCUTANEOUS(?:LY)?|SQ|SC|SUBQ))?(?:\s+(?:(?:[1-4]|ONE|TWO|THREE|FOUR)\s+TIMES?\s+(?:(?:A|PER|EACH)\s+DAY|DAILY)|TWICE\s+DAILY|DAILY|QD|BID|TID|QID|ACHS|AC|QHS))?/g,
+    (_m, scheduledUnits: string) => {
+      trailingNotes.push(`IN ADDITION TO SCHEDULED ${scheduledUnits}U DOSE`);
+      return ' ';
+    });
   const abnormalities: AbnormalityFinding[] = [];
   const finding = (id: string, message: string, trigger?: string) => abnormalities.push({ id, tier: 'uncorrected_gap', title: 'Scale Instruction Retained for Review', message, trigger });
   let baseInstruction: string | undefined;
@@ -65,9 +79,11 @@ export function parseProseSlidingScale(source: string): ParsedSlidingScale {
     // correction frequency (for example, QHS basal plus an unscheduled scale).
     || (trailingBase ? scheduleText(baseInstruction || '') : '');
   const diagnosisSource = `${text} ${baseInstruction || ''}`;
-  const diagnosis = diagnosisSource.match(/\bFDM[12]?\b/)?.[0] || (diagnosisSource.match(/\bFOR\s+((?:TYPE [12] )?DIABETES(?: MELLITUS)?(?: TYPE [12])?|DM[12]?)\b/)?.[1]);
-  const courses = [...header.matchAll(coursePattern)].map(match => match[0]);
-  const shared = [schedule, ...courses, diagnosis ? `FOR ${diagnosis.replace(/^FDM/, 'DM')}` : ''].filter(Boolean).join(' ');
+  const diagnosis = diagnosisSource.match(/\bFDM[12]?\b/)?.[0] || (diagnosisSource.match(/\bFOR\s+((?:TYPE [12] )?DIABETES(?: MELLITUS)?(?: TYPE [12])?|DIABETIC|DM[12]?)\b/)?.[1]);
+  const lastSection = sections[sections.length - 1] || '';
+  const courses = [...new Set([...header.matchAll(coursePattern), ...lastSection.matchAll(coursePattern)].map(match => match[0]))];
+  const isOneTimeOnly = /\b(?:(?:ONE|1)\s+TIME\s+ONLY|X1\s+ONLY)\b/.test(schedule);
+  const shared = [schedule, ...courses, diagnosis ? `FOR ${diagnosis.replace(/^FDM/, 'DM').replace(/^DIABETIC$/, 'DM')}` : ''].filter(Boolean).join(' ');
   // SS/CBS account for the ordinary preamble, not for extra source qualifiers.
   // Course wording goes through the existing duration resolver; other wording
   // remains visible instead of disappearing when the numeric table parses.
@@ -95,7 +111,8 @@ export function parseProseSlidingScale(source: string): ParsedSlidingScale {
     action = clean(`${currentCarry} ${action}`)
       .replace(/(?:[.;,]\s*)?\bIF(?:\s+(?:(?:THE\s+)?(?:READINGS?|BS|BG|BLOOD SUGAR|BLOOD GLUCOSE)(?:\s+(?:IS|ARE))?))?\s*$/, '')
       .replace(schedulePattern, '')
-      .replace(/\b(?:FDM[12]?|FOR\s+(?:(?:TYPE [12] )?DIABETES(?: MELLITUS)?(?: TYPE [12])?|DM[12]?))\b/g, '')
+      .replace(index === found.length - 1 ? coursePattern : /$^/, '')
+      .replace(/\b(?:FDM[12]?|FOR\s+(?:(?:TYPE [12] )?DIABETES(?: MELLITUS)?(?: TYPE [12])?|DIABETIC|DM[12]?))\b/g, '')
       .replace(/\b(?:SQ|SC|SUBQ|SUBCUTANEOUS(?:LY)?)\b/g, '');
     const actions: string[] = [];
     const glucagon = /\bGLUCAGON\b/.test(action);
@@ -118,7 +135,11 @@ export function parseProseSlidingScale(source: string): ParsedSlidingScale {
       doseValue = Number(dose[1]); actions.unshift(`${doseValue}U`); action = action.slice(dose[0].length);
       if (!dose[2]) abnormalities.push({ id: 'sliding_scale_implied_units', tier: 'applied_correction', title: 'Scale Units Made Explicit', message: 'Bare insulin scale doses were formatted with U.', trigger: marker });
       if (/UNIS|UNITES/.test(dose[2] || '')) abnormalities.push({ id: 'insulin_unit_typo', tier: 'applied_correction', title: 'Insulin Unit Typo Normalized', message: 'The dose-unit spelling was normalized to U.', trigger: dose[0] });
-      if (!dose[2]) action = action.replace(/^\s*(?:GIVE|ADMINISTER|INJECT)\s+(\d+(?:\.\d+)?)\s+UNITS?\b/, (raw, number: string) => Number(number) === doseValue ? '' : raw);
+      if (!dose[2]) {
+        action = action.replace(/^\s*(?:GIVE|ADMINISTER|INJECT)\s+(\d+(?:\.\d+)?)\s+UNITS?\b/, (raw, number: string) => Number(number) === doseValue ? '' : raw);
+        action = action.replace(/^\s*(?:GIVE|ADMINISTER|INJECT)(?=$|[\s,;:.])/, '');
+      }
+      if (isOneTimeOnly) action = action.replace(/\bONCE\b/g, '');
     }
     action = action.replace(/\b(?:(?:FOLLOW|INITIATE|START|BEGIN|BEING|PERFORM|PER)\s+(?:THE\s+)?)?HYPOGLYCEMI[AC]\s+PROTOCOL\b/g, () => { actions.push('HYPOGLYCEMIC PROTOCOL'); return ''; });
     action = action.replace(/\bRECHECK\s+(?:(?:BS|BG|CBS|BLOOD SUGAR|BLOOD GLUCOSE)\s+)?(?:IN\s*|AFTER\s+)?(\d+(?:\.\d+)?)\s*(HOURS?|HRS?|H|MINUTES?|MINS?)\b/g,
@@ -146,6 +167,7 @@ export function parseProseSlidingScale(source: string): ParsedSlidingScale {
     return values.length === 2 ? [values[0], values[1]] : band.condition.startsWith('<') ? [-Infinity, values[0] - (band.condition.startsWith('<=') ? 0 : 1)] : [values[0] + (band.condition.startsWith('>') ? 1 : 0), Infinity];
   });
   for (let i = 1; i < intervals.length; i++) if (intervals[i][0] !== intervals[i - 1][1] + 1) finding(intervals[i][0] <= intervals[i - 1][1] ? 'sliding_scale_overlap' : 'sliding_scale_gap', 'Source scale boundaries were retained; no missing or overlapping dose was invented.');
+  const extraNotes = [headerQualifier, ...trailingNotes].filter(Boolean).join('. ');
   return { bands: bands.map(band => `${band.condition}=${band.action}`).join(';'), schedule: shared, route: 'SQ', baseInstruction,
-    retainedInstructions: headerQualifier || undefined, abnormalities, incomplete: false };
+    retainedInstructions: extraNotes || undefined, abnormalities, incomplete: false };
 }
