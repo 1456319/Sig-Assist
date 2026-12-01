@@ -35,3 +35,19 @@ Inhaler route shorthand needs evidence of the actual site expansion before
 changing route output. Potentially conflicting PRN directions stay under
 review. Their resolution is a product decision, since splitting them does
 not answer which interval the sender intended.
+
+## Verified delivery and reviewer handoff
+
+v0.1.34 is at runtime commit `449a6cc52555800c32b5336e9f26040849e6cec1`,
+build `86040c16d2519ea8e133146c06e53413de9ce140266b387712f0af1448541b7a`.
+All 1,605 tests passed. [Windows, Linux and publication CI](https://github.com/1456319/Sig-Assist/actions/runs/46638289408)
+passed on this commit, and the Windows app page, manifest and ZIP match.
+
+Of the 62 field snapshots, 60 were Directions and two were unclassified.
+None came from a recognized Rx Entry view. A second PSR export supplied 360
+earlier actions. A separately uploaded MHT repeated that action metadata.
+Local OCR of 144 screenshots around Directions found neither the ordinary
+preview title nor the structured preview label. Brief or unsampled dialogs can
+still be missed. Evaluate a focused Rx Entry traversal fixture and a dummy
+order with Preview Sig deliberately held open. This build changes the SIG
+formatter only. Raw captures and OCR results remain private.
