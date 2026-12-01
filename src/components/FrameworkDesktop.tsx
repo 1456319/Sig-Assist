@@ -59,9 +59,10 @@ export function AdministrationTimes({ times }: { times: string[] }) {
   </aside>;
 }
 
-function RxEntryTransfer({ pon, blocked, canLive }: { pon: string; blocked?: string; canLive: boolean }) {
+function RxEntryTransfer({ pon, blocked, canLive, suggestedValues }: { pon: string; blocked?: string; canLive: boolean; suggestedValues?: Partial<Record<RxEntryField, string>> }) {
   const [entry, setEntry] = useState<FrameworkDetection>();
   const [values, setValues] = useState<Partial<Record<RxEntryField, string>>>({});
+  const hasSuggested = !!suggestedValues && Object.values(suggestedValues).some(value => value?.trim());
   const [approved, setApproved] = useState(false);
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState('');
@@ -104,7 +105,14 @@ function RxEntryTransfer({ pon, blocked, canLive }: { pon: string; blocked?: str
   }
   return <details className="space-y-2">
     <summary className="cursor-pointer text-sm">Fill Rx Entry fields</summary>
-    <button type="button" className={reviewButtonClass} disabled={!canLive || busy} onClick={() => void read()}>Read Rx Entry fields</button>
+    <div className="flex flex-wrap gap-2">
+      <button type="button" className={reviewButtonClass} disabled={!canLive || busy} onClick={() => void read()}>Read Rx Entry fields</button>
+      {ready && hasSuggested && <button type="button" className={reviewButtonClass} disabled={busy} onClick={() => {
+        setValues(previous => ({ ...previous, ...Object.fromEntries(rxEntryFields.flatMap(([field]) => entry?.fields?.[field] && suggestedValues?.[field]?.trim() ? [[field, suggestedValues[field]!.trim()]] : [])) }));
+        setApproved(false);
+        setStatus('Loaded incoming E-Rx values for review. Verify each field against Framework before filling.');
+      }}>Load incoming E-Rx values</button>}
+    </div>
     {entry && rxEntryFields.map(([field, label]) => {
       const target = entry.fields?.[field];
       return target ? <label className="block text-sm" key={field}>{label}
@@ -122,9 +130,10 @@ function RxEntryTransfer({ pon, blocked, canLive }: { pon: string; blocked?: str
   </details>;
 }
 
-export function FrameworkTransfer({ detected, pon, sig, blocked, parts = [], times, onDetected, onVerifiedSig }: {
+export function FrameworkTransfer({ detected, pon, sig, blocked, parts = [], times, suggestedEntryValues, onDetected, onVerifiedSig }: {
   detected?: FrameworkDetection; pon: string; sig: string; blocked: string | undefined;
   parts?: { id: string; label: string; sig: string; blocked?: string }[]; times: string[];
+  suggestedEntryValues?: Partial<Record<RxEntryField, string>>;
   onDetected: (result?: FrameworkDetection) => void;
   onVerifiedSig?: (sig: string, partId?: string) => void;
 }) {
@@ -202,7 +211,7 @@ export function FrameworkTransfer({ detected, pon, sig, blocked, parts = [], tim
         <p className="text-xs text-muted-foreground">Choose an editable times text field. Grid schedules may require entry in Framework.</p>
       </div>
     </details>
-    <RxEntryTransfer key={context} pon={pon} blocked={blockReason} canLive={canLive} />
+    <RxEntryTransfer key={context} pon={pon} blocked={blockReason} canLive={canLive} suggestedValues={suggestedEntryValues} />
     {!canLive && <p className="text-sm">Launch Start-Iguana-Connector.bat to send to Framework.</p>}
     <p className="text-xs text-muted-foreground">The technician decides which order receives the approved text. Transfer verifies the destination text; preview and save in Framework.</p>
     {!!status && <p className="text-sm" role="status">{status}</p>}

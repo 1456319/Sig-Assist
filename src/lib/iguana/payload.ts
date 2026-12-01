@@ -100,6 +100,9 @@ export function parseScriptLog(log: IguanaLog, emit: DiagnosticSink): ScriptEven
         const date = dates.find(d => value(d, 'OtherMedicationDateQualifier') === qualifier);
         return date && (value(date, 'OtherMedicationDate/DateTime') ?? value(date, 'OtherMedicationDate/Date'));
       };
+      const prescriber = at(transaction, 'Prescriber/NonVeterinarian') ?? at(transaction, 'Prescriber');
+      const prescriberName = prescriber ? [value(prescriber, 'Name/FirstName'), value(prescriber, 'Name/LastName')].filter(Boolean).join(' ') || undefined : undefined;
+      const patientLocation = at(transaction, 'Patient/HumanPatient/PatientLocation');
       const metadata = {
         messageId, messageIds: messageId ? [messageId] : [], sender, recipient: value(header, 'To'), sentTime,
         scriptVersion: root.getAttribute('TransactionVersion') ?? undefined, patientRefType,
@@ -110,7 +113,23 @@ export function parseScriptLog(log: IguanaLog, emit: DiagnosticSink): ScriptEven
         route: medication && value(medication, 'Sig/Instruction/DoseAdministration/RouteOfAdministration/Text'),
         frequency: medication ? [value(medication, `${frequencyPath}/FrequencyNumericValue`), value(medication, `${frequencyPath}/FrequencyUnits/Text`)].filter(Boolean).join(' per ') || undefined : undefined,
         administrationTimes: medication ? children(medication, 'FacilitySpecificHoursOfAdministrationTiming').map(t => value(t, 'HoursOfAdministrationValue')).filter((v): v is string => Boolean(v)) : [],
+        quantity: medication && value(medication, 'Quantity/Value'),
+        quantityUom: medication && (value(medication, 'Quantity/QuantityUnitOfMeasure/Text') ?? value(medication, 'Quantity/QuantityUnitOfMeasure/Code') ?? value(medication, 'Quantity/CodeListQualifier')),
+        daysSupply: medication && value(medication, 'DaysSupply'),
+        writtenDate: medication && (value(medication, 'WrittenDate/Date') ?? value(medication, 'WrittenDate/DateTime')),
         startDate: dateFor('StartDate'), effectiveDate: dateFor('EffectiveDate'),
+        stopDate: dateFor('StopDate') ?? dateFor('ExpirationDate'),
+        refills: medication && value(medication, 'NumberOfRefills'),
+        daw: medication && value(medication, 'Substitutions'),
+        notes: medication && value(medication, 'Note'),
+        rxFillIndicator: medication && value(medication, 'RxFillIndicator'),
+        prohibitRenewalRequest: medication && value(medication, 'ProhibitRenewalRequest'),
+        prescriberNpi: prescriber && value(prescriber, 'Identification/NPI'),
+        prescriberDea: prescriber && value(prescriber, 'Identification/DEANumber'),
+        prescriberName,
+        facilityUnit: (patientLocation && value(patientLocation, 'FacilityUnit')) ?? value(transaction, 'Facility/FacilityUnit'),
+        facilityRoom: patientLocation && value(patientLocation, 'FacilityRoom'),
+        facilityBed: patientLocation && value(patientLocation, 'FacilityBed'),
         structuredIndication: medication && value(medication, 'Sig/Instruction/IndicationForUse/Indication/Text'),
         instructionFacts: facts, channel: log.channel, logId: log.logId, position: log.position,
       };

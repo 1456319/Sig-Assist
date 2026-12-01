@@ -1,3 +1,4 @@
+import { formatIguanaDateForFramework } from '../lib/iguana/types';
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { toast } from 'sonner';
 import { translateFreeTextSig } from '../lib/sigEngine';
@@ -258,7 +259,11 @@ export function OrderQueueView() {
             <dl className="grid sm:grid-cols-2 gap-2 text-sm mt-2">
               <div><dt className="text-muted-foreground">NDC / strength</dt><dd>{selected.iguana.ndc || 'Not supplied'} / {selected.iguana.strength || 'Not supplied'}</dd></div>
               <div><dt className="text-muted-foreground">Dose / route / frequency</dt><dd>{[selected.iguana.dose, selected.iguana.doseUnit, selected.iguana.route, selected.iguana.frequency].filter(Boolean).join(' · ') || 'Not supplied'}</dd></div>
-              <div><dt className="text-muted-foreground">Start / effective date</dt><dd>{selected.iguana.startDate || 'Not supplied'} / {selected.iguana.effectiveDate || 'Not supplied'}</dd></div>
+              <div><dt className="text-muted-foreground">Quantity / Days supply</dt><dd>{selected.iguana.quantity ? [selected.iguana.quantity, selected.iguana.quantityUom].filter(Boolean).join(' ') : 'Not supplied'} / {selected.iguana.daysSupply ? `${selected.iguana.daysSupply}d` : 'Not supplied'}</dd></div>
+              <div><dt className="text-muted-foreground">Start / effective / stop date</dt><dd>{selected.iguana.startDate || 'Not supplied'} / {selected.iguana.effectiveDate || 'Not supplied'} / {selected.iguana.stopDate || 'Not supplied'}</dd></div>
+              {(selected.iguana.refills || selected.iguana.daw || selected.iguana.writtenDate) && <div><dt className="text-muted-foreground">Written / refills / DAW</dt><dd>{selected.iguana.writtenDate || 'Not supplied'} · Refills: {selected.iguana.refills ?? 'Not supplied'} · DAW: {selected.iguana.daw ?? 'Not supplied'}</dd></div>}
+              {(selected.iguana.prescriberName || selected.iguana.prescriberNpi || selected.iguana.facilityUnit || selected.iguana.facilityRoom || selected.iguana.facilityBed) && <div><dt className="text-muted-foreground">Prescriber / unit</dt><dd>{[selected.iguana.prescriberName, selected.iguana.prescriberNpi ? `NPI ${selected.iguana.prescriberNpi}` : undefined, [selected.iguana.facilityUnit, selected.iguana.facilityRoom, selected.iguana.facilityBed].filter(Boolean).join('-') || undefined].filter(Boolean).join(' · ')}</dd></div>}
+              {selected.iguana.notes && <div className="sm:col-span-2"><dt className="text-muted-foreground">Prescriber note</dt><dd className="whitespace-pre-wrap">{selected.iguana.notes}</dd></div>}
               <div><dt className="text-muted-foreground">Resident reference field</dt><dd>{selected.iguana.patientRefType}</dd></div>
               <div><dt className="text-muted-foreground">SCRIPT MessageID / source</dt><dd className="break-all">{selected.iguana.messageId} · {selected.iguana.channel || selected.iguana.sender}</dd></div>
             </dl>
@@ -345,11 +350,16 @@ export function OrderQueueView() {
               onCopied={stamp => {
                 if (selected.approved !== stamp || reviewStamp(sourceStamp(selected), selected.draft, exclusions, policyRevision) !== stamp) return;
                 void queueSigSample(orderDatasetInput(selected, 'reviewed_copy', { suggestion: clinicalResult?.primarySig || parsed?.sig, generatedSig: baselineSig, finalSig: finalSig(selected.draft), exclusions, warnings: datasetWarnings }));
-                updateSelected(order => order.approved === stamp && reviewStamp(sourceStamp(order), order.draft, exclusions, policyRevision) === stamp ? { ...order, copied: stamp } : order);
+                updateSelected(order => order.approved === stamp && reviewStamp(sourceStamp(selected), order.draft, exclusions, policyRevision) === stamp ? { ...order, copied: stamp } : order);
               }} />
           )}
           <FrameworkTransfer key={`${sourceStamp(selected)}:${desktop?.token}`} detected={desktop}
             pon={selected.pon} sig={finalSig(selected.draft)} times={selected.iguana?.administrationTimes ?? []}
+            suggestedEntryValues={selected.iguana ? {
+              ...(selected.iguana.quantity ? { quantity: selected.iguana.quantity } : {}),
+              ...(selected.iguana.daysSupply ? { daysSupply: selected.iguana.daysSupply } : {}),
+              ...(formatIguanaDateForFramework(selected.iguana.startDate ?? selected.iguana.effectiveDate) ? { startDate: formatIguanaDateForFramework(selected.iguana.startDate ?? selected.iguana.effectiveDate) } : {}),
+            } : undefined}
             parts={(clinicalResult?.subOrders.length ?? 0) > 1 ? clinicalResult!.subOrders.map(sub => {
               const draft = selected.subOrderDrafts?.[sub.id] ?? sub.suggestedSig;
               return { id: sub.id, label: sub.label, sig: finalSig(draft), blocked: copyBlockReason(sub.suggestedSig, draft, exclusions, selected.subOrderApprovals?.[sub.id], selected.cancelled || !!selected.intakeHold || reviseId === selected.id, policyRevision, selectedScaleBudget) };
