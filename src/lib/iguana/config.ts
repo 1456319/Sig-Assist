@@ -1,4 +1,8 @@
+import siteProfile from '../../../config/iguana-site.json';
 import type { ConnectorConfig } from './types';
+
+export const DEFAULT_IGUANA_SERVER_URL = siteProfile.serverUrl || '';
+export const DEFAULT_IGUANA_CHANNEL = siteProfile.channel || 'MessageBroker';
 
 /** Calendar arithmetic keeps midnight correct across month/year and DST changes. */
 export function yesterdayMidnight(now = new Date()): string {
@@ -15,8 +19,14 @@ export function daysAgoMidnight(days: number, now = new Date()): string {
 
 export function initialConnectorConfig(now = new Date()): ConnectorConfig {
   return {
-    serverUrl: '', username: '', password: '',
-    authMode: 'login-page', channel: 'MessageBroker', after: yesterdayMidnight(now),
-    before: '', filter: '', limit: 1000,
+    serverUrl: DEFAULT_IGUANA_SERVER_URL,
+    username: '',
+    password: '',
+    authMode: 'login-page',
+    channel: DEFAULT_IGUANA_CHANNEL,
+    after: yesterdayMidnight(now),
+    before: '',
+    filter: '',
+    limit: 1000,
   };
 }
