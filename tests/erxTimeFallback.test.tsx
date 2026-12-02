@@ -128,6 +128,48 @@ describe('Framework WorkQueueView Received-time fallback', () => {
     expect(await screen.findByLabelText('Final SIG · editable, uppercase')).toBeTruthy();
   });
 
+  it('still triggers Received-time fallback when an older connector omits erxContext and returns diagnostics only', async () => {
+    const payload = newRx({ pon: 'SYN-OLD-CONNECTOR-1' });
+    const fetcher = vi.fn().mockImplementation(async (url: string) => new Response(JSON.stringify(
+      url.endsWith('/detect')
+        ? {
+            ok: true,
+            pon: null,
+            pons: [],
+            openErxWindows: 1,
+            instances: 1,
+            warnings: [
+              'The PON could not be read from an open E-Rx detail grid. Export desktop diagnostics if the order is missing.',
+              'The entry window was found, but Framework is not exposing its E-Rx cells after automatic recovery. Close and reopen the E-Rx detail screen in that same entry window, then detect again. If it persists, download the PON detection report.',
+            ],
+            diagnostics: {
+              windows: [{
+                openErx: true,
+                title: 'FrameworkLTC - Example Facility (DEMO-SITE)',
+                controls: [
+                  { automationId: 'PART_Editor', name: 'MessageReceivedTextbox', value: '12/01/2026 17:13:31', inOpenErx: true, hidden: false, offscreen: false, inTriage: false },
+                  { automationId: 'PART_Editor', name: 'MessageTypeTextbox', value: 'New Prescription Request', inOpenErx: true, hidden: false, offscreen: false, inTriage: false },
+                ],
+              }],
+            },
+          }
+        : { ok: true, status: 200, body: attributeExport([{ payload }]) },
+    ), { headers: { 'content-type': 'application/json' } }));
+    vi.stubGlobal('fetch', fetcher);
+
+    render(<Harness />);
+    fireEvent.click(screen.getByRole('button', { name: 'Detect open E-Rx' }));
+
+    await screen.findByText(/Fallback time search \(±15 min around 12\/01\/2026 17:13:31 · facility DEMO-SITE\): 1 logs · 1 added · 1 matching/);
+    expect(screen.queryByText(/Close and reopen the E-Rx detail screen/)).toBeNull();
+    const queryBody = JSON.parse(fetcher.mock.calls[1][1].body);
+    expect(queryBody).toMatchObject({
+      after: '2026/12/01 16:58:31',
+      before: '2026/12/01 17:28:31',
+      filter: '',
+    });
+  });
+
   it('offers one-click ±2 hour widening when the initial ±15 minute fallback window returns zero logs', async () => {
     const bodies = ['<export/>', attributeExport([{ payload: newRx({ pon: 'SYN-WIDENED-1' }) }])];
     const fetcher = vi.fn().mockImplementation(async (url: string) => new Response(JSON.stringify(
