@@ -29,7 +29,14 @@ export function IguanaConnectorPanel({ onSelect, searchQuery, onSearchChange, on
   const select = useRef(onSelect); select.current = onSelect;
   const [diagnostics] = useState(() => new ConnectorDiagnostics());
   const [, redraw] = useState(0);
-  const [config, setConfig] = useState(() => initialConnectorConfig());
+  const [config, setConfig] = useState(() => {
+    const defaults = initialConnectorConfig();
+    return {
+      ...defaults,
+      serverUrl: document.querySelector<HTMLMetaElement>('meta[name="sig-assist-iguana-server"]')?.content ?? defaults.serverUrl,
+      channel: document.querySelector<HTMLMetaElement>('meta[name="sig-assist-iguana-channel"]')?.content ?? defaults.channel,
+    };
+  });
   const [polling, setPolling] = useState(false);
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState('Enter a PON and find the E‑Rx, or load recent orders. Choose the correct order below.');

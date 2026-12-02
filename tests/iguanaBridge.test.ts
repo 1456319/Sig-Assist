@@ -31,6 +31,20 @@ async function start(options: Record<string, unknown> = {}) {
 }
 
 describe('local read-only bridge', () => {
+  it('prefills the browser from its active workstation profile without sending credentials to the page', async () => {
+    const siteProfile = {
+      serverUrl: 'http://fixture.invalid:6543',
+      channel: 'Synthetic $& "channel"',
+      fallbackCredentials: { username: 'fixture-user', password: 'fixture-pass' },
+    };
+    const htmlPath = await pageFile(portableHtml.replace('<body>', '<head></head><body>'));
+    const bridge = await listen(createBridge({ htmlPath, siteProfile }));
+    const html = await (await fetch(bridge)).text();
+    expect(html).toContain('<meta name="sig-assist-iguana-server" content="http://fixture.invalid:6543">');
+    expect(html).toContain('<meta name="sig-assist-iguana-channel" content="Synthetic $&amp; &quot;channel&quot;">');
+    expect(html).not.toMatch(/fixture-user|fixture-pass/);
+  });
+
   it('skips a reserved local port and allows the OS to select an available fallback', async () => {
     const forced = vi.spyOn(NetServer.prototype, 'listen').mockImplementationOnce(function(this: NetServer) {
       queueMicrotask(() => this.emit('error', Object.assign(new Error('Reserved local port'), { code: 'EACCES' }))); return this;

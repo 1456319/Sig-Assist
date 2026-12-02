@@ -73,9 +73,10 @@ try {
     requestCount++;
     const entries = saturated ? 1 : 2;
     response.setHeader('Content-Type', 'application/xml');
-    response.end(attributeExport(Array.from({ length: entries }, () => ({ payload: newRx(), time: '2026-10-02 01:00:00.000' }))));
+    const payload = newRx({ directions: 'Give 1 tablet by mouth twice daily', primaryDiagnosis: 'Coronary artery disease' });
+    response.end(attributeExport(Array.from({ length: entries }, () => ({ payload, channel: 'SyntheticCable', time: '2026-10-02 01:00:00.000' }))));
   }));
-  const siteProfile = { serverUrl: 'http://synthetic-iguana.invalid:6543', channel: 'MessageBroker', fallbackCredentials: { username: 'demo', password: 'test-secret' } };
+  const siteProfile = { serverUrl: 'http://synthetic-iguana.invalid:6543', channel: 'SyntheticCable', fallbackCredentials: { username: 'demo', password: 'test-secret' } };
   const app = createBridge({ siteProfile, fetchImpl: (url, options) => {
     assert.equal(url.origin, siteProfile.serverUrl);
     return fetch(new URL(url.pathname + url.search, upstream), options);
@@ -90,7 +91,8 @@ try {
   await livePage.getByText('Search complete: 2 logs · 1 added · 1 matching. Choose a matching E‑Rx below.', { exact: true }).waitFor();
   await livePage.locator('section[aria-label="Orders"]').getByRole('button').click();
   await livePage.getByText('Live connection settings', { exact: true }).click();
-  assert.equal(await livePage.getByLabel('Iguana base URL', { exact: true }).inputValue(), '');
+  assert.equal(await livePage.getByLabel('Iguana base URL', { exact: true }).inputValue(), siteProfile.serverUrl);
+  assert.equal(await livePage.getByLabel('Channel', { exact: true }).inputValue(), siteProfile.channel);
   assert.equal(await livePage.getByLabel('Username', { exact: true }).inputValue(), '');
   assert.equal(await livePage.getByLabel('Password', { exact: true }).inputValue(), '');
   assert.equal(await livePage.getByLabel('Authentication mode', { exact: true }).inputValue(), 'login-page');
@@ -118,7 +120,7 @@ try {
   await livePage.getByText('Search complete: 2 logs · 0 added · 1 matching. Choose a matching E‑Rx below.', { exact: true }).waitFor();
   assert.equal(await livePage.getByLabel('Final SIG · editable, uppercase').count(), 0);
   await livePage.locator('section[aria-label="Orders"]').getByRole('button').click();
-  assert.equal(await livePage.getByLabel('Final SIG · editable, uppercase').inputValue(), '1T PO BID FOR EXAMPLE SYMPTOMS');
+  assert.equal(await livePage.getByLabel('Final SIG · editable, uppercase').inputValue(), '1T PO BID FCAD');
   await livePage.getByText('Live connection settings', { exact: true }).click();
   saturated = true;
   await livePage.getByLabel('Log limit · 1–5000', { exact: true }).fill('1');

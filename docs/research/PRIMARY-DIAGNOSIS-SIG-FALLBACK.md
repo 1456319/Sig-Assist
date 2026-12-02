@@ -27,4 +27,9 @@ fields. Workstation follow-up should compare an incoming Iguana description
 with the Framework detail row on a dummy order. If the description is only
 visible in Framework, this build leaves the SIG as received.
 
+v0.1.40 also restores the workstation profile as the source of the prefilled
+Iguana URL and channel. The portable bridge serves those two display defaults
+to the browser. It keeps authentication in the bridge. The live browser smoke
+test uses a distinct loopback-backed site profile and checks the fallback draft.
+
 [SCRIPT implementation recommendations](https://ncpdp.org/NCPDP/media/pdf/SCRIPT-Implementation-Recommendations.pdf#page=23)
