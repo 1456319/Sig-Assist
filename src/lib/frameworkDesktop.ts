@@ -5,6 +5,13 @@ export const rxEntryFields = [
 ] as const;
 export type RxEntryField = typeof rxEntryFields[number][0];
 
+export interface ErxContext {
+  messageReceived?: string;
+  messageType?: string;
+  currentFolder?: string;
+  facilityCode?: string;
+}
+
 export interface FrameworkDetection {
   ok: boolean;
   error?: string;
@@ -15,6 +22,7 @@ export interface FrameworkDetection {
   instances?: number;
   openErxWindows?: number;
   viewportStatus?: string;
+  erxContext?: ErxContext;
   entryWindow?: { title: string; pid: number };
   scanMode?: string;
   windowSelectionRequired?: boolean;
