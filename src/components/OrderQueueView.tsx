@@ -54,6 +54,7 @@ export function OrderQueueView() {
   const selectedDirections = selected?.directions;
   const selectedDrug = selected?.drug;
   const selectedDefaultSig = selected?.defaultSig;
+  const selectedDiagnosis = selected?.iguana?.primaryDiagnosisDescription;
   const parsed = useMemo(() => selectedDirections === undefined ? undefined : translateFreeTextSig(selectedDirections, { drug: selectedDrug ?? '', defaultSig: selectedDefaultSig }), [selectedDirections, selectedDrug, selectedDefaultSig]);
   function getOrderTraceId(order: QueueOrder): string {
     return `ORD_${order.id}_R${order.revision}`;
@@ -68,15 +69,16 @@ export function OrderQueueView() {
       drugName: selected.drug,
       rawProse: selected.directions,
       defaultSigTemplate: selected.defaultSig,
+      primaryDiagnosisDescription: selectedDiagnosis,
       sourceFormat: 'manual_text',
       traceId
     }, { exclusions });
-  }, [selected, exclusions]);
+  }, [selected, selectedDiagnosis, exclusions]);
   const selectedScaleBudget = selected ? orderScaleBudget(selected, clinicalResult) : undefined;
   const baselineSig = useMemo(() => selectedDirections === undefined ? undefined : getCachedClinicalSig({
     id: selected?.id || 'dataset-baseline', pon: selected?.pon || '', drugName: selectedDrug || '', rawProse: selectedDirections,
-    defaultSigTemplate: selectedDefaultSig, sourceFormat: 'manual_text',
-  }).primarySig, [selectedDirections, selectedDrug, selectedDefaultSig, selected?.id, selected?.pon]);
+    defaultSigTemplate: selectedDefaultSig, primaryDiagnosisDescription: selectedDiagnosis, sourceFormat: 'manual_text',
+  }).primarySig, [selectedDirections, selectedDrug, selectedDefaultSig, selectedDiagnosis, selected?.id, selected?.pon]);
   // Titles/categories are stable; finding IDs may contain source identities or
   // timestamps and therefore do not belong in the refinement export.
   const datasetWarnings = clinicalResult?.abnormalities.map(finding => `${finding.tier}: ${finding.title}`);
@@ -113,6 +115,7 @@ export function OrderQueueView() {
         drugName: form.drug,
         rawProse: form.directions,
         defaultSigTemplate: form.defaultSig,
+        primaryDiagnosisDescription: form.iguana?.primaryDiagnosisDescription,
         sourceFormat: 'manual_text',
         traceId
       }, { exclusions });
@@ -157,6 +160,7 @@ export function OrderQueueView() {
           drugName: order.drug,
           rawProse: order.directions,
           defaultSigTemplate: order.defaultSig,
+          primaryDiagnosisDescription: order.iguana?.primaryDiagnosisDescription,
           sourceFormat: 'manual_text',
           traceId: getOrderTraceId(order),
         }, { exclusions });

@@ -1,7 +1,7 @@
 import { InboundOrder, ClinicalSigResult, SubOrderResult, AbnormalityFinding, TechnicianPreferences } from './types';
 import { calculateDoseAndVolume } from './doseCalculator';
 import { resolveFrequencyAndSchedule } from './frequencyEngine';
-import { resolveIndicationToken } from './indicationEngine';
+import { hasSigIndication, resolveIndicationToken, resolvePrimaryDiagnosisIndication } from './indicationEngine';
 import { evaluatePaxitPackaging } from './paxitEngine';
 import { traceLogger } from '../diagnostics/traceLogger';
 import { splitSupplementalDirections, uppercaseDirections } from './instructionClauses';
@@ -527,6 +527,23 @@ function translateClinicalSigInternal(inbound: InboundOrder, preferences?: Parti
 export function translateClinicalSig(inbound: InboundOrder, preferences?: Partial<TechnicianPreferences>): ClinicalSigResult {
   const result = translateClinicalSigInternal(inbound, preferences);
   const scale = looksLikeSlidingScale(inbound.rawProse, inbound.drugName);
+  const description = inbound.primaryDiagnosisDescription;
+  const diagnosis = description && !hasSigIndication(inbound.rawProse) && !hasSigIndication(result.primarySig)
+    ? resolvePrimaryDiagnosisIndication(description)
+    : undefined;
+  const diagnosisFinding: AbnormalityFinding[] = diagnosis ? [{
+    id: 'primary_diagnosis_added',
+    tier: 'applied_correction',
+    title: 'Primary Diagnosis Added to SIG',
+    message: 'The incoming NewRx supplied this description separately from the directions. Compare it with the E-Rx before approving.',
+    correction: diagnosis,
+    trigger: description ?? undefined,
+  }] : [];
+  const withDiagnosis = (sig: string) => {
+    if (!diagnosis || !sig.trim()) return sig;
+    const boundary = /[.;]\s+|\b(?:CALL|NOTIFY|RECHECK)\b/.test(sig) ? '. ' : ' ';
+    return `${sig.trim().replace(/[.;]$/, '')}${boundary}${diagnosis}`;
+  };
   const finalize = (sig: string) => {
     const policy = applyOutputCodePolicy(sig.replace(/\bPRN\.(?=\s+IF\b)/g, 'PRN'), preferences?.exclusions);
     const findings: AbnormalityFinding[] = [];
@@ -538,10 +555,12 @@ export function translateClinicalSig(inbound: InboundOrder, preferences?: Partia
       message: 'No permitted expansion is available. The suggestion was withheld; use the original directions to enter a complete corrected SIG.', trigger: policy.unresolved.join(', ') });
     return { ...policy, findings };
   };
-  const primary = finalize(result.primarySig);
+  const primary = finalize(diagnosis && result.subOrders.length > 1
+    ? result.subOrders.map(sub => withDiagnosis(sub.suggestedSig)).join(' **SPLIT** ')
+    : withDiagnosis(result.primarySig));
   const subOrders = result.subOrders.map(sub => {
-    const final = finalize(sub.suggestedSig);
-    return { ...sub, suggestedSig: final.sig, abnormalities: [...sub.abnormalities, ...final.findings] };
+    const final = finalize(withDiagnosis(sub.suggestedSig));
+    return { ...sub, suggestedSig: final.sig, abnormalities: [...sub.abnormalities, ...diagnosisFinding, ...final.findings] };
   });
   if (scale) {
     // Only entered parts count. The unified read-only preview duplicates them.
@@ -549,9 +568,9 @@ export function translateClinicalSig(inbound: InboundOrder, preferences?: Partia
     const findings = scaleBudgetFindings(budget);
     return { ...result, primarySig: budget.parts.join(subOrders.length > 1 ? ' **SPLIT** ' : ''),
       subOrders: subOrders.map((sub, index) => ({ ...sub, suggestedSig: budget.parts[index] ?? budget.parts[0], abnormalities: [...sub.abnormalities, ...findings] })),
-      abnormalities: [...result.abnormalities, ...primary.findings, ...findings] };
+      abnormalities: [...result.abnormalities, ...diagnosisFinding, ...primary.findings, ...findings] };
   }
-  return { ...result, primarySig: primary.sig, subOrders, abnormalities: [...result.abnormalities, ...primary.findings] };
+  return { ...result, primarySig: primary.sig, subOrders, abnormalities: [...result.abnormalities, ...diagnosisFinding, ...primary.findings] };
 }
 
 const clinicalSigCache = new Map<string, ClinicalSigResult>();

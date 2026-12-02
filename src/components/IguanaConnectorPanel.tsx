@@ -60,6 +60,7 @@ export function IguanaConnectorPanel({ onSelect, searchQuery, onSearchChange, on
     const before = latestOrders.current;
     const result = ingestScriptEvents(before, events, source => translateClinicalSig({
       id: orderKey(source), pon: source.pon, drugName: source.drug, rawProse: source.directions,
+      primaryDiagnosisDescription: source.iguana?.primaryDiagnosisDescription,
       sourceFormat: 'ncpdp_xml', traceId: `IGUANA_${source.iguana?.messageId}`,
     }, { exclusions }).primarySig, diagnostics.emit);
     const decodeFailures = (diagnostics.counts['decode.failed'] ?? 0) - failedBefore;

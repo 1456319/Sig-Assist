@@ -169,6 +169,7 @@ export function ReviewSession({ children }: { children: ReactNode }) {
             drugName: o.drug,
             rawProse: o.directions,
             defaultSigTemplate: o.defaultSig,
+            primaryDiagnosisDescription: o.iguana?.primaryDiagnosisDescription,
             sourceFormat: 'manual_text',
           }, { exclusions: policy.exclusions });
           if (clinical.subOrders.length > 1) {

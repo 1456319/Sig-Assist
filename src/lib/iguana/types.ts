@@ -45,6 +45,8 @@ export interface IguanaOrderMetadata {
   facilityRoom?: string;
   facilityBed?: string;
   structuredIndication?: string;
+  // Null indicates the NewRx was read and had no primary description.
+  primaryDiagnosisDescription?: string | null;
   instructionFacts: Record<string, string[]>;
   channel?: string;
   logId?: string;
@@ -95,7 +97,10 @@ export function clinicalMetadataStamp(metadata?: IguanaOrderMetadata): string {
   const extra = [metadata.quantity, metadata.quantityUom, metadata.daysSupply, metadata.stopDate, metadata.refills, metadata.daw, metadata.notes];
   const base = [metadata.ndc, metadata.strength, metadata.dose, metadata.doseUnit, metadata.route,
     metadata.frequency, metadata.administrationTimes, metadata.startDate, metadata.effectiveDate, metadata.instructionFacts];
-  return JSON.stringify(extra.some(Boolean) ? [...base, ...extra] : base);
+  const fields = extra.some(Boolean) ? [...base, ...extra] : base;
+  return JSON.stringify(metadata.primaryDiagnosisDescription
+    ? [...fields, { primaryDiagnosisDescription: metadata.primaryDiagnosisDescription }]
+    : fields);
 }
 
 /** Formats an ISO date or timestamp (YYYY-MM-DD...) to FrameworkLTC's MM/DD/YYYY mask without timezone drift. */

@@ -5,11 +5,32 @@ import { ConnectorDiagnostics } from '../src/lib/iguana/diagnostics';
 import { nextAfter } from '../src/lib/iguana/client';
 import { attributeExport, fourLogHar, newRx, escapeXml } from './iguanaFixtures';
 import { initialConnectorConfig, yesterdayMidnight } from '../src/lib/iguana/config';
+import { translateClinicalSig } from '../src/lib/clinical/clinicalEngine';
+import type { OrderSource } from '../src/lib/orderQueue';
 
 const emit = vi.fn();
 const event = (xml = newRx()) => parseScriptLog({ payload: xml }, emit)[0];
 
 describe('Iguana read-only intake', () => {
+  it('enriches an exact older import and keeps an edited draft on replay', () => {
+    const incoming = event(newRx({ directions: 'Give 1 tablet by mouth twice daily', primaryDiagnosis: 'Coronary artery disease' }));
+    const legacy = { ...incoming, metadata: { ...incoming.metadata, primaryDiagnosisDescription: undefined } };
+    const suggest = (source: OrderSource) => translateClinicalSig({
+      id: 'SYN-DIAGNOSIS', pon: source.pon, drugName: source.drug, rawProse: source.directions,
+      primaryDiagnosisDescription: source.iguana?.primaryDiagnosisDescription, sourceFormat: 'ncpdp_xml',
+    }).primarySig;
+    const prior = ingestScriptEvents([], [legacy], suggest, emit).orders;
+    const result = ingestScriptEvents(prior, [incoming], suggest, emit);
+    expect(result.summary.quarantined).toBe(0);
+    expect(result.orders[0]).toMatchObject({ draft: '1T PO BID FCAD', revision: 1 });
+    const edited = [{ ...prior[0], draft: 'TECHNICIAN DRAFT', approved: 'stale' }];
+    const replay = ingestScriptEvents(edited, [incoming], suggest, emit);
+    expect(replay.orders[0].draft).toBe('TECHNICIAN DRAFT');
+    expect(replay.orders[0].approved).toBeUndefined();
+    const conflict = event(newRx({ directions: incoming.directions, primaryDiagnosis: 'Hypertension' }));
+    expect(ingestScriptEvents(result.orders, [conflict], suggest, emit).summary.quarantined).toBe(1);
+  });
+
   it('imports four captured responses as one order; does not replay requests or execute log JS', () => {
     const har = fourLogHar();
     har.log.entries[0].response.content.text += '\nthrow new Error("must never execute");';

@@ -1,4 +1,5 @@
 import { orderKey, saveOrder, type OrderSource, type QueueOrder } from '../orderQueue';
+import { finalSig } from '../reviewPolicy';
 import { clinicalMetadataStamp, type DiagnosticSink, type ScriptEvent } from './types';
 
 export interface IntakeSummary { added: number; revised: number; duplicates: number; cancelled: number; ignored: number; quarantined: number }
@@ -88,7 +89,15 @@ export function ingestScriptEvents(
     }
     const sameSource = existing && existing.drug === source.drug && existing.directions === source.directions && clinicalMetadataStamp(existing.iguana) === clinicalMetadataStamp(source.iguana);
     const seenId = existing?.iguana?.messageIds.includes(event.messageId);
-    if (seenId && !sameSource) {
+    const previousMetadata = existing?.iguana;
+    // Older builds omitted this field. Enrich only the exact saved message when
+    // every previously captured clinical field still agrees.
+    const enrichDiagnosis = existing && !existing.cancelled && !existing.intakeHold
+        && previousMetadata?.messageId === event.messageId && previousMetadata.primaryDiagnosisDescription === undefined
+        && event.metadata.primaryDiagnosisDescription !== undefined
+        && existing.drug === source.drug && existing.directions === source.directions
+        && clinicalMetadataStamp(previousMetadata) === clinicalMetadataStamp({ ...event.metadata, primaryDiagnosisDescription: undefined });
+    if (seenId && !sameSource && !enrichDiagnosis) {
       const historical = existing!.previousSources.some(source => source.iguana?.sender === event.sender && source.iguana.messageIds.includes(event.messageId)
         && source.drug === event.drug && source.directions === event.directions && clinicalMetadataStamp(source.iguana) === clinicalMetadataStamp(event.metadata));
       if (historical) { summary.duplicates++; emit('debug', 'intake.historical.duplicate', 'Historical source replay matched its saved revision; current source retained', details); continue; }
@@ -98,7 +107,7 @@ export function ingestScriptEvents(
     if (existing?.cancelled) {
       summary.ignored++; emit('warn', 'intake.cancelled.replay', 'Replay does not reopen a cancelled order', details); continue;
     }
-    if (existing && !sameSource) {
+    if (existing && !sameSource && !enrichDiagnosis) {
       const incomingTime = Date.parse(event.sentTime ?? ''); const previousTime = Date.parse(existing.iguana?.sentTime ?? '');
       if (!Number.isFinite(incomingTime) || !Number.isFinite(previousTime) || incomingTime <= previousTime) {
         if (!Number.isFinite(incomingTime) || !Number.isFinite(previousTime) || incomingTime === previousTime) hold(event, 'Source revision has ambiguous timestamps. Investigate source, then use Revise source to resolve.');
@@ -107,6 +116,22 @@ export function ingestScriptEvents(
     }
     try {
       const metadata = { ...event.metadata, messageIds: [...new Set([...(existing?.iguana?.messageIds ?? []), event.messageId])] };
+      if (enrichDiagnosis) {
+        const enriched = { ...existing, iguana: { ...previousMetadata, primaryDiagnosisDescription: metadata.primaryDiagnosisDescription } };
+        const untouched = !sameSource && !existing.approved && !existing.copied && !Object.keys(existing.subOrderDrafts ?? {}).length
+          && existing.draft === finalSig(suggest(existing));
+        const draft = untouched ? finalSig(suggest(enriched)) : existing.draft;
+        orders = orders.map(order => order.id === id ? {
+          ...enriched, draft,
+          approved: sameSource ? order.approved : undefined,
+          copied: sameSource ? order.copied : undefined,
+          subOrderApprovals: sameSource ? order.subOrderApprovals : undefined,
+          subOrderCopied: sameSource ? order.subOrderCopied : undefined,
+        } : order);
+        summary.duplicates++;
+        emit('debug', 'intake.diagnosis.enriched', 'Read primary diagnosis description from an exact saved message', details);
+        continue;
+      }
       if (sameSource) {
         // A newer identical prescription advances provenance without invalidating review.
         const newer = Date.parse(event.sentTime ?? '') > Date.parse(existing!.iguana?.sentTime ?? '');

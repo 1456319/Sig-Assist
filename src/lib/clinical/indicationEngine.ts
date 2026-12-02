@@ -1,5 +1,6 @@
 import { SIG_CODE_REFERENCE } from './sigCodeReference';
 import { REJECTED_OUTPUT_CODES } from './outputCodePolicy';
+import { normalizeNumericDirections } from './numericDirections';
 
 const referenceIndications: Record<string, string> = {};
 for (const [code, expansion] of Object.entries(SIG_CODE_REFERENCE)) {
@@ -23,6 +24,35 @@ export const INDICATION_MAP: Record<string, string> = {
   'MILD/MODERATE PAIN': 'FMMP', CONSITPATION: 'FCON', HT: 'FHTN',
 
 };
+
+const indicationCodes = new Set([
+  ...Object.values(INDICATION_MAP),
+  ...Object.entries(SIG_CODE_REFERENCE).filter(([, expansion]) => expansion.startsWith('FOR ')).map(([code]) => code),
+].filter(code => !/^FOR \d/.test(SIG_CODE_REFERENCE[code] ?? '')));
+const indicationNames = new Set(Object.keys(INDICATION_MAP));
+
+/** Check the whole order, including supplementary directions and coded SIGs. */
+export function hasSigIndication(directions: string): boolean {
+  const prose = normalizeNumericDirections(directions)
+    .replace(/\bFOR\s+(?:THE NEXT|A TOTAL OF)\s+(?=\d)/g, 'FOR ');
+  if (extractIndicationToken(prose)
+      || /\b(?:TO\s+(?:TREAT|PREVENT|RELIEVE|MANAGE|CONTROL)|DUE\s+TO|R\/T|DX\s*:|DIAGNOSIS\s*:)\s*\S/.test(prose)
+      || /\bFOR\s+[A-TV-Z]\d{2}\.[A-Z0-9]{1,4}\b/.test(prose)) return true;
+  return (prose.match(/\b[A-Z][A-Z0-9]*(?:\/[A-Z0-9]+)*\b/g) ?? []).some(code => indicationCodes.has(code) || code.split('/').some(part => indicationCodes.has(part)))
+    || prose.split(/[.;]/).some(clause => {
+      const reason = clause.match(/\b(?:PRN|AS NEEDED|QD|BID|TID|QID|QHS|DAILY)\s+(.+)$/)?.[1] ?? clause;
+      return indicationNames.has(reason.trim().replace(/^\(|\)$/g, ''));
+    });
+}
+
+export function resolvePrimaryDiagnosisIndication(description: string): string | undefined {
+  const cleaned = description.toUpperCase().replace(/\s+/g, ' ').trim().replace(/[.;,]+$/, '');
+  if (!cleaned || /^(?:UNSPECIFIED|UNKNOWN|NONE|N\/?A|NOT (?:SUPPLIED|PROVIDED|AVAILABLE|SPECIFIED)|[-—]+)$/.test(cleaned)
+      || /^(?:[A-Z]\d{2}(?:\.?[A-Z0-9]{1,4})?|\d+)$/.test(cleaned)) return undefined;
+  // The site's FCAD shorthand for the supplied native-coronary diagnosis.
+  if (removeDiagnosisCodes(cleaned) === 'ATHEROSCLEROTIC HEART DISEASE OF NATIVE CORONARY ARTERY WITHOUT ANGINA PECTORIS') return 'FCAD';
+  return resolveIndicationToken(cleaned);
+}
 
 // X 2 DAYS in the FBM codes describes the triggering condition, not the
 // treatment duration. Protect that phrase before parsing course durations.

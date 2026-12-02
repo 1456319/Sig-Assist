@@ -21,6 +21,27 @@ beforeEach(() => { localStorage.clear(); });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
 describe('connector through queue UI', () => {
+  it.each([
+    ['Give 1 tablet by mouth twice daily', '1T PO BID FCAD', true],
+    ['Give 1 tablet by mouth twice daily for pain', '1T PO BID FPAIN', false],
+  ])('uses the matched NewRx diagnosis only for directions without an indication: %s', async (directions, expected, added) => {
+    const pon = 'SYN-DIAGNOSIS';
+    const payload = newRx({ pon, directions, primaryDiagnosis: 'Atherosclerotic heart disease of native coronary artery without angina pectoris' });
+    const fetcher = vi.fn().mockImplementation(async (url: string) => new Response(JSON.stringify(
+      url.endsWith('/detect') ? { ok: true, pon } : { ok: true, status: 200, body: attributeExport([{ payload }]) }
+    ), { headers: { 'content-type': 'application/json' } }));
+    vi.stubGlobal('fetch', fetcher);
+    render(<Harness />);
+    fireEvent.click(screen.getByRole('button', { name: 'Detect open E-Rx' }));
+    await screen.findByText('Search complete: 1 logs · 1 added · 1 matching. Choose a matching E‑Rx below.');
+    fireEvent.click(within(screen.getByRole('region', { name: 'Orders' })).getByRole('button'));
+    const draft = await screen.findByLabelText('Final SIG · editable, uppercase') as HTMLTextAreaElement;
+    expect(draft.value).toBe(expected);
+    expect(screen.getAllByText(directions).length).toBeGreaterThan(0);
+    expect(!!screen.queryByText(/\[Primary Diagnosis Added to SIG\]/)).toBe(added);
+    expect(fetcher).toHaveBeenCalledTimes(2);
+  });
+
   it('preserves a compound PON through detection, lookup, review and approved transfer', async () => {
     const pon = '123456789:0000123456';
     const detected = { ok: true, pon, token: 'opaque-test-token', expiresAt: Date.now() + 300000, fields: { sig: { label: 'SIG', currentValue: 'OLD' } } };

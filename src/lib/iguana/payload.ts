@@ -131,6 +131,9 @@ export function parseScriptLog(log: IguanaLog, emit: DiagnosticSink): ScriptEven
         facilityRoom: patientLocation && value(patientLocation, 'FacilityRoom'),
         facilityBed: patientLocation && value(patientLocation, 'FacilityBed'),
         structuredIndication: medication && value(medication, 'Sig/Instruction/IndicationForUse/Indication/Text'),
+        primaryDiagnosisDescription: kind.toLowerCase() === 'newrx'
+          ? (medication && value(medication, 'Diagnosis/Primary/Description')) ?? null
+          : undefined,
         instructionFacts: facts, channel: log.channel, logId: log.logId, position: log.position,
       };
       const event: ScriptEvent = {
