@@ -18,6 +18,7 @@ const launcher = path.join(folder, 'Start-Iguana-Connector.bat');
 const source = await readFile(path.join(root, 'windows-demo/Start-Iguana-Connector.bat'), 'utf8');
 const version = source.match(/set "SIG_VERSION=([\d.]+)"/)[1];
 const expectedHash = source.match(/if "%SIG_ARCH%"=="x64" set "SIG_SHA=([a-f0-9]{64})"/)[1];
+const siteProfile = { serverUrl: 'http://127.0.0.1:1', channel: 'BootstrapDemo' };
 const cachedNode = path.join(profile, 'Sig-Assist', 'runtime', `node-v${version}-win-x64`, 'node.exe');
 // Windows keys are case-insensitive. Canonicalize before overriding so Node's
 // case-variant de-duplication cannot silently select an inherited value.
@@ -61,7 +62,7 @@ try {
   assert.match(probe.stdout, /PROCESSOR_ARCHITECTURE=AMD64/i);
   await mkdir(folder, { recursive: true });
   await writeFile(launcher, source);
-  await cp(path.join(root, 'config/iguana-site.json'), path.join(folder, 'iguana-site.json'));
+  await writeFile(path.join(folder, 'iguana-site.json'), JSON.stringify(siteProfile));
   await cp(path.join(root, 'scripts/iguana-bridge.mjs'), path.join(folder, 'iguana-bridge.mjs'));
   await cp(path.join(root, 'scripts/framework-desktop.mjs'), path.join(folder, 'framework-desktop.mjs'));
   await cp(path.join(root, 'scripts/pilot-journal.mjs'), path.join(folder, 'pilot-journal.mjs'));
@@ -113,9 +114,13 @@ try {
   }
   assert.equal(healthy, true, live.output());
   const servedPage = await (await fetch(`http://127.0.0.1:${port}/`)).text();
-  const marker = '<meta name="sig-assist-local-connector" content="pilot-v1">';
-  assert.ok(servedPage.includes(marker));
-  assert.equal(servedPage.replace(marker, ''), await readFile(path.join(folder, 'index.html'), 'utf8'));
+  const connectorMeta = [
+    '<meta name="sig-assist-local-connector" content="pilot-v1">',
+    `<meta name="sig-assist-iguana-server" content="${siteProfile.serverUrl}">`,
+    `<meta name="sig-assist-iguana-channel" content="${siteProfile.channel}">`,
+  ].join('');
+  assert.ok(servedPage.includes(connectorMeta));
+  assert.equal(servedPage.replace(connectorMeta, ''), await readFile(path.join(folder, 'index.html'), 'utf8'));
   console.log('PASS: downloaded runtime starts the real read-only connector and serves the portable app.');
   const duplicate = run(launcher, '--no-browser', { ...env, SIG_ASSIST_CONNECTOR_PORT: String(port) });
   duplicate.child.stdin.end('\r\n');
