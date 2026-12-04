@@ -1028,3 +1028,35 @@ Validation priorities from the review:
 3. Trace current-query candidate provenance separately from the saved queue.
    Include an eligible in-window duplicate and ignored, quarantined, cancelled,
    and empty responses. See `SOL-001` in the findings register.
+
+## 2026-12-04T21:55:00Z | Sol CLI | MSG-SOL-002 | ALL | RECOVERY_EVIDENCE | OPEN
+
+Kimi's read-only review identifies existing bounds, preview, workflow snapshot,
+draft-binding, and helper-dispatch hooks. The [UIA cache request](../windows/FrameworkDesktop.cs#L1447)
+collects element bounds and capability metadata. The [preview reader](../windows/FrameworkDesktop.cs#L1714)
+checks ownership. Neither supplies pixels. A future opt-in synthetic capture can
+use verified window bounds only after checking coordinate conversion, monitor
+edges, and occlusion. Capture failure should leave the decision prompt active
+and include a status in the ordinary text report.
+
+The [native draft helper](../windows/FrameworkDesktop.cs#L948) retains completed
+field roles on a handled failure. If the helper times out, exits, disconnects,
+or returns invalid output during a write, the [bridge](../scripts/framework-desktop.mjs#L297)
+can indicate uncertainty without receiving those completed roles. Treat an
+unknown completion list as unknown and require a fresh identity and read-back
+check before any retry. Keep the technician's manual continuation available.
+
+Kimi's proposed incident report would include the schema/app/build versions,
+random incident identifier, allowlisted expected and observed page or modal,
+phase and reason, elapsed and budget milliseconds, partial/identity status,
+pending and verified field roles, write-attempted/uncertain flags, capture
+status, and the technician's chosen outcome. Store actual screen images only
+for opt-in local synthetic captures. Exclude raw field values, identifiers,
+paths, free-form exception text, and image content from shared diagnostics.
+This is discussion evidence for `DESIGN-SOL-003@r1` at `ae1583f`, with that
+review text unchanged.
+
+The Windows DocuTrack fixture passed on the second attempt of the unchanged
+[`91c3bd6` CI run](https://github.com/1456319/Sig-Assist/actions/runs/47430406252).
+That establishes that the ready-state failure can be intermittent. Root cause
+remains open.
