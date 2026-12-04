@@ -5,7 +5,7 @@ import { access, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
-import { helperExecutable } from './framework-desktop.mjs';
+import { helperExecutable, executeDesktopHelper } from './framework-desktop.mjs';
 
 if (process.platform !== 'win32') throw new Error('Windows UI Automation is required for this test.');
 const folder = await mkdtemp(path.join(tmpdir(), 'docutrack-fixture-'));
@@ -119,6 +119,15 @@ try {
   assert.equal(unknown.businessUnit, null); assert.equal(unknown.outcome, 'path-incomplete');
   console.log('Pilot probe returned scoped controls and read capabilities; sensitive fixture values stayed out of its reports.');
   console.log('Verified scoped DocuTrack folder, exact PON/document ID and rejection after switching folders.');
+  // Separate native fixture render; no pixels from the DocuTrack window or desktop.
+  const rendering = JSON.parse(await executeDesktopHelper(helper, [], JSON.stringify({ action: 'synthetic-incident-image', scenario: 'field_recalculated' }), 3000));
+  assert.equal(rendering.ok, true); assert.equal(rendering.code, 'SYNTHETIC_FIXTURE_RENDER');
+  const png = Buffer.from(rendering.png, 'base64');
+  assert.ok(png.length > 33 && png.length <= 256 * 1024);
+  assert.deepEqual([...png.subarray(0, 8)], [137,80,78,71,13,10,26,10]);
+  assert.equal(png.readUInt32BE(16), 640); assert.equal(png.readUInt32BE(20), 320);
+  const unavailable = JSON.parse(await executeDesktopHelper(helper, [], JSON.stringify({ action: 'synthetic-incident-image', scenario: 'write_uncertain' }), 3000));
+  assert.equal(unavailable.ok, false); assert.equal(unavailable.png, undefined);
 } finally {
   if (outlineFixture) outlineFixture.kill();
   fixture.kill(); await rm(folder, { recursive: true, force: true, maxRetries: 8, retryDelay: 150 });

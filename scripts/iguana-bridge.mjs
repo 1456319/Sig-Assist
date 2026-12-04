@@ -6,7 +6,7 @@ import { inflateRawSync } from 'node:zlib';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawn } from 'node:child_process';
-import { createDesktopSession, desktopBuildId, advancementHelperId } from './framework-desktop.mjs';
+import { createDesktopSession, desktopBuildId, advancementHelperId, captureSyntheticIncidentImage } from './framework-desktop.mjs';
 import { createPilotJournal } from './pilot-journal.mjs';
 import { createWorkflowObserver } from './framework-observer.mjs';
 
@@ -260,11 +260,17 @@ export function sanitizeFullAutoGap(raw) {
     writeAttempted: raw.writeAttempted, writeUncertain: raw.writeUncertain };
 }
 
-export function createBridge({ htmlPath = defaultHtmlPath(), fetchImpl = fetch, timeoutMs = 20000, discoveryTimeoutMs = 3000, siteProfile = loadSiteProfile(), startup = {}, desktop = createDesktopSession(), journal = createPilotJournal({ baseDirs: pilotLogDirectories() }), observationIntervalMs = 5000, observerOptions = {}, readDesktopBuildId = desktopBuildId, readAdvancementHelperId = advancementHelperId } = {}) {
+export function createBridge({ htmlPath = defaultHtmlPath(), fetchImpl = fetch, timeoutMs = 20000, discoveryTimeoutMs = 3000, siteProfile = loadSiteProfile(), startup = {}, desktop = createDesktopSession(), journal = createPilotJournal({ baseDirs: pilotLogDirectories() }), observationIntervalMs = 5000, observerOptions = {}, readDesktopBuildId = desktopBuildId, readAdvancementHelperId = advancementHelperId, captureFixtureImage = captureSyntheticIncidentImage, imageNow = Date.now } = {}) {
   const connectorInstanceId = randomUUID();
   // Session-local, bounded, allowlisted synthetic gap records. Browser archive
   // persists sanitized records separately; no clinical journal/payload reuse.
   const fullAutoGapReports = new Map();
+  const fullAutoImages = new Map();
+  let fullAutoCaptureBusy = false;
+  const imageTtlMs = 10 * 60 * 1000;
+  const dropImage = id => { const item = fullAutoImages.get(id); if (item) clearTimeout(item.timer); fullAutoImages.delete(id); };
+  const pruneImages = () => { for (const [id, item] of fullAutoImages) if (item.expiresAt <= imageNow()) dropImage(id); };
+  const imageIdPattern = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i;
   async function advancementIdentity() {
     const { profile } = await portablePage(htmlPath);
     return { protocolVersion: 1, connectorInstanceId, bridgeBuildId, desktopBuildId: await readDesktopBuildId(), advancementHelperId: await readAdvancementHelperId(), appVersion: profile.ok ? profile.appVersion ?? null : null, buildId: profile.ok ? profile.buildId ?? null : null };
@@ -349,6 +355,42 @@ export function createBridge({ htmlPath = defaultHtmlPath(), fetchImpl = fetch, 
       }
       return;
     }
+    if (request.method === 'GET' && request.url?.startsWith('/connector/fullauto/fixture-image/')) {
+      const id = request.url.slice('/connector/fullauto/fixture-image/'.length);
+      if (!imageIdPattern.test(id) || request.headers['sec-fetch-site'] === 'cross-site' || (request.headers.origin && request.headers.origin !== `http://${request.headers.host}`)) { send(404, { ok: false }); return; }
+      pruneImages();
+      const item = fullAutoImages.get(id);
+      if (!item) { send(404, { ok: false }); return; }
+      response.writeHead(200, { 'Content-Type': 'image/png', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Cross-Origin-Resource-Policy': 'same-origin' });
+      response.end(item.image); return;
+    }
+    if (request.method === 'POST' && request.url === '/connector/fullauto/fixture-image') {
+      if (request.headers['content-type'] !== 'application/json' || (request.headers.origin && request.headers.origin !== `http://${request.headers.host}`) || request.headers['sec-fetch-site'] === 'cross-site') { send(403, { ok: false }); return; }
+      try {
+        const body = JSON.parse(await limitedText(request, 2048));
+        if (body?.synthetic !== true || body?.optIn !== true || typeof body.incidentId !== 'string' || !imageIdPattern.test(body.incidentId) ||
+            !['field_recalculated', 'route_policy_unknown'].includes(body.scenario)) { send(400, { ok: false, code: 'CAPTURE_UNAVAILABLE' }); return; }
+        pruneImages();
+        if (fullAutoImages.has(body.incidentId) || fullAutoCaptureBusy) { send(200, { ok: false, code: 'CAPTURE_UNAVAILABLE' }); return; }
+        fullAutoCaptureBusy = true;
+        let timer;
+        try {
+          const image = await Promise.race([Promise.resolve().then(() => captureFixtureImage(body.scenario)), new Promise(resolve => { timer = setTimeout(() => resolve(null), 800); })]);
+          if (response.destroyed || !Buffer.isBuffer(image) || image.length < 33 || image.length > 256 * 1024 ||
+              !image.subarray(0, 8).equals(Buffer.from([137,80,78,71,13,10,26,10])) || image.toString('ascii',12,16) !== 'IHDR' ||
+              image.readUInt32BE(16) !== 640 || image.readUInt32BE(20) !== 320) {
+            if (!response.destroyed) send(200, { ok: false, code: 'CAPTURE_UNAVAILABLE' }); return;
+          }
+          while (fullAutoImages.size >= 16) dropImage(fullAutoImages.keys().next().value);
+          const expiresAt = imageNow() + imageTtlMs;
+          const expiry = setTimeout(() => dropImage(body.incidentId), imageTtlMs); expiry.unref();
+          fullAutoImages.set(body.incidentId, { image, expiresAt, timer: expiry });
+          send(200, { ok: true, code: 'SYNTHETIC_FIXTURE_RENDER', expiresAt });
+        } catch { if (!response.destroyed) send(200, { ok: false, code: 'CAPTURE_UNAVAILABLE' }); }
+        finally { clearTimeout(timer); fullAutoCaptureBusy = false; }
+      } catch { send(400, { ok: false, code: 'CAPTURE_UNAVAILABLE' }); }
+      return;
+    }
     if (request.method === 'POST' && ['/connector/fullauto/gap', '/connector/fullauto/gaps'].includes(request.url)) {
       if (request.headers['content-type'] !== 'application/json' || (request.headers.origin && request.headers.origin !== `http://${request.headers.host}`) || request.headers['sec-fetch-site'] === 'cross-site') {
         send(403, { ok: false }); return;
@@ -358,6 +400,9 @@ export function createBridge({ htmlPath = defaultHtmlPath(), fetchImpl = fetch, 
         if (request.url.endsWith('/gaps')) { send(200, { ok: true, reports: [...fullAutoGapReports.values()] }); return; }
         const report = sanitizeFullAutoGap(body);
         if (!report) { send(400, { ok: false }); return; }
+        pruneImages();
+        // Never claim capture success without the connector's local artifact.
+        if (report.captureStatus === 'captured_local' && !fullAutoImages.has(report.incidentId)) report.captureStatus = 'unavailable';
         fullAutoGapReports.set(report.incidentId, report);
         while (fullAutoGapReports.size > 100) fullAutoGapReports.delete(fullAutoGapReports.keys().next().value);
         send(200, { ok: true, report });
@@ -455,7 +500,7 @@ export function createBridge({ htmlPath = defaultHtmlPath(), fetchImpl = fetch, 
     });
     return probe;
   };
-  server.on('close', () => { probeController?.abort(); clearInterval(observationTimer); void observer.finish().then(() => journal.stop('CONNECTOR_CLOSED')).catch(() => {}); });
+  server.on('close', () => { for (const id of fullAutoImages.keys()) dropImage(id); probeController?.abort(); clearInterval(observationTimer); void observer.finish().then(() => journal.stop('CONNECTOR_CLOSED')).catch(() => {}); });
   return server;
 }
 

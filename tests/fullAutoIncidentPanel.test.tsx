@@ -34,4 +34,20 @@ describe('FullAuto synthetic incident panel', () => {
     await screen.findByText(/Connector record unavailable/);
     expect(readGapArchive()[0]).toMatchObject({ writeUncertain: true, technicianOutcome: 'abandon' });
   });
+  it('offers opt-in fixture rendering but holds when capture is unavailable', async () => {
+    const fetcher = vi.fn(async (url: string) => new Response(JSON.stringify(
+      url.endsWith('/fixture-image') ? { ok: false, code: 'CAPTURE_UNAVAILABLE' } : { ok: true })));
+    vi.stubGlobal('fetch', fetcher);
+    render(<FullAutoIncidentPanel />);
+    fireEvent.click(screen.getByText('FullAuto Stage 2 · synthetic incident lab'));
+    fireEvent.change(screen.getByLabelText('Synthetic scenario'), { target: { value: 'field_recalculated' } });
+    fireEvent.click(screen.getByLabelText(/Opt in to local synthetic fixture image/));
+    fireEvent.click(screen.getByRole('button', { name: 'Run synthetic incident' }));
+    await screen.findByText(/Capture: unavailable/);
+    expect(fetcher.mock.calls[0][0]).toBe('/connector/fullauto/fixture-image');
+    expect(screen.queryByText('View local synthetic fixture rendering')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Continue manually' }));
+    await screen.findByText(/Manual workflow remains separate/);
+    expect(readGapArchive()[0]).toMatchObject({ captureStatus: 'unavailable', technicianOutcome: 'inspect_manually' });
+  });
 });

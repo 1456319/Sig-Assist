@@ -1981,6 +1981,40 @@ public static class FrameworkDesktop {
         }
         return 0;
     }
+    // Only render controls created in this helper. Never copy desktop pixels,
+    // select an external HWND, activate a window, or read clinical UI content.
+    // This is a synthetic fixture image, NOT a capture of a real incident.
+    static object SyntheticIncidentImage(string scenario) {
+        if (scenario != "field_recalculated" && scenario != "route_policy_unknown")
+            return new { ok = false, code = "CAPTURE_UNAVAILABLE" };
+        try {
+            using (var fixture = new System.Windows.Forms.Panel())
+            using (var bitmap = new System.Drawing.Bitmap(640, 320))
+            using (var stream = new System.IO.MemoryStream()) {
+                fixture.Size = new System.Drawing.Size(640, 320);
+                fixture.BackColor = System.Drawing.Color.White;
+                var banner = new System.Windows.Forms.Label {
+                    Text = "SYNTHETIC FIXTURE - NOT A LIVE SCREEN",
+                    AutoSize = false, Bounds = new System.Drawing.Rectangle(20, 20, 600, 50),
+                    ForeColor = System.Drawing.Color.DarkBlue
+                };
+                var heading = new System.Windows.Forms.Label {
+                    Text = scenario == "field_recalculated" ? "Field changed - advancement held" : "Cutoff policy unknown - advancement held",
+                    AutoSize = false, Bounds = new System.Drawing.Rectangle(20, 90, 600, 45)
+                };
+                var note = new System.Windows.Forms.Label {
+                    Text = "Fixture-only rendering. No patient or prescription data.\r\nNo write will be retried. Technician review required.",
+                    AutoSize = false, Bounds = new System.Drawing.Rectangle(20, 150, 600, 100)
+                };
+                fixture.Controls.Add(banner); fixture.Controls.Add(heading); fixture.Controls.Add(note);
+                fixture.CreateControl();
+                fixture.DrawToBitmap(bitmap, new System.Drawing.Rectangle(0, 0, 640, 320));
+                bitmap.Save(stream, System.Drawing.Imaging.ImageFormat.Png);
+                if (stream.Length > 256 * 1024) return new { ok = false, code = "CAPTURE_UNAVAILABLE" };
+                return new { ok = true, code = "SYNTHETIC_FIXTURE_RENDER", png = Convert.ToBase64String(stream.ToArray()) };
+            }
+        } catch { return new { ok = false, code = "CAPTURE_UNAVAILABLE" }; }
+    }
     [STAThread]
     public static int Main(string[] args) {
         Console.InputEncoding = Encoding.UTF8; Console.OutputEncoding = new UTF8Encoding(false);
@@ -1990,6 +2024,7 @@ public static class FrameworkDesktop {
             string testProcess = args.Length == 2 && args[0] == "--test-process" ? args[1] : null;
             var input = Map(Json.DeserializeObject(Console.In.ReadToEnd()));
             var action = Text(input["action"]);
+            if (action == "synthetic-incident-image") { Console.WriteLine(Serialize(SyntheticIncidentImage(input.ContainsKey("scenario") ? Text(input["scenario"]) : ""))); return 0; }
             if (action == "docutrack") { Console.WriteLine(Serialize(DocuTrackQueue(testProcess))); return 0; }
             if (action == "target") { Console.WriteLine(Serialize(ChooseTarget(Text(input["field"]), testProcess))); return 0; }
             bool positionReview = input.ContainsKey("positionReview") && Object.Equals(input["positionReview"], true);

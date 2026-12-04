@@ -79,10 +79,28 @@ export async function helperExecutable() {
       `/reference:${path.join(framework, 'WPF', 'UIAutomationClient.dll')}`,
       `/reference:${path.join(framework, 'WPF', 'UIAutomationTypes.dll')}`,
       `/reference:${path.join(framework, 'WPF', 'WindowsBase.dll')}`,
-      '/reference:System.Web.Extensions.dll', '/reference:Accessibility.dll', filename], '');
+      '/reference:System.Web.Extensions.dll', '/reference:Accessibility.dll', '/reference:System.Drawing.dll', '/reference:System.Windows.Forms.dll', filename], '');
     return exe;
   })();
   try { return await compiling; } catch (error) { compiling = undefined; throw error; }
+}
+// Capture an isolated fixture rendering only. Do not build or launch an
+// unknown external window; an absent compiled helper is a nonfatal hold.
+export async function captureSyntheticIncidentImage(scenario) {
+  if (process.platform !== 'win32' || !['field_recalculated', 'route_policy_unknown'].includes(scenario)) return null;
+  try {
+    const { source } = await sourceFile();
+    const fresh = createHash('sha256').update(await readFile(fileURLToPath(import.meta.url))).update(source).digest('hex');
+    if (fresh !== await desktopBuildId()) return null;
+    const root = process.env.LOCALAPPDATA || process.env.TEMP;
+    if (!root) return null;
+    const hash = createHash('sha256').update(source).digest('hex').slice(0, 20);
+    const exe = path.join(root, 'Sig-Assist', 'desktop', hash, 'SigAssist.FrameworkDesktop.exe');
+    await access(exe);
+    const result = JSON.parse(await executeDesktopHelper(exe, [], JSON.stringify({ action: 'synthetic-incident-image', scenario }), 650));
+    if (result?.ok !== true || result.code !== 'SYNTHETIC_FIXTURE_RENDER' || typeof result.png !== 'string' || result.png.length > 350000) return null;
+    return Buffer.from(result.png, 'base64');
+  } catch { return null; }
 }
 export async function runDesktopHelper(input, { getExecutable = helperExecutable, execute = executeDesktopHelper } = {}) {
   const started = performance.now();

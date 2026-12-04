@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react';
 import { runSyntheticAdvancement, type SyntheticFixture, type SyntheticSnapshot, type UnexpectedStateReport } from '../lib/fullAutoSynthetic';
-import { gapExplanations, readGapArchive, saveGapArchive, sanitizeGapReport, postGapReport, type GapExplanation, type GapReport } from '../lib/fullAutoGap';
+import { gapExplanations, readGapArchive, saveGapArchive, sanitizeGapReport, postGapReport, captureLocalFixtureImage, type GapExplanation, type GapReport } from '../lib/fullAutoGap';
 import { reviewButtonClass } from './SigReviewPanel';
 
 const scenarios = [
@@ -16,6 +16,7 @@ function makeFixture(scenario: Scenario): SyntheticFixture {
     fields: { quantity: scenario === 'field_recalculated' ? 'fixture-changed' : 'fixture-before' },
   };
   return { kind: 'synthetic-fixture', read: async () => ({ ...snapshot, fields: { ...snapshot.fields } }),
+    captureLocal: (incidentId, signal) => captureLocalFixtureImage(incidentId, scenario, signal),
     write: async (role, value) => {
       snapshot.fields[role] = value;
       if (scenario === 'write_uncertain') throw new Error('Synthetic failure');
@@ -92,6 +93,7 @@ export function FullAutoIncidentPanel() {
       {pending && <div role="alert" className="rounded border border-amber-500 p-3 space-y-2">
         <h4 className="font-semibold">Explain what happened</h4>
         <p>Reason: {pending.reason}. {pending.writeUncertain ? 'Write outcome unknown. Do not retry.' : 'No further writes will occur.'} Capture: {pending.captureStatus}.</p>
+        {pending.captureStatus === 'captured_local' && <p className="text-xs"><a className="underline" href={'/connector/fullauto/fixture-image/' + pending.incidentId} target="_blank" rel="noreferrer">View local synthetic fixture rendering</a> · expires after 10 minutes or connector shutdown. Not an actual incident screenshot.</p>}
         <label className="block text-sm">Gap explanation <select aria-label="Gap explanation" value={explanation} disabled={busy} onChange={e => setExplanation(e.target.value as GapExplanation)}>
           {gapExplanations.map(([id, title]) => <option key={id} value={id}>{title}</option>)}
         </select></label>

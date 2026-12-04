@@ -61,3 +61,13 @@ export async function postGapReport(report: GapReport): Promise<boolean> {
     return response.ok && (await response.json()).ok === true;
   } catch { return false; }
 }
+
+export async function captureLocalFixtureImage(incidentId: string, scenario: string, signal: AbortSignal): Promise<boolean> {
+  try {
+    const response = await fetch('/connector/fullauto/fixture-image', { method: 'POST',
+      headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ incidentId, scenario, synthetic: true, optIn: true }), signal });
+    if (!response.ok || signal.aborted) return false;
+    const result = await response.json();
+    return !signal.aborted && result?.ok === true && result.code === 'SYNTHETIC_FIXTURE_RENDER';
+  } catch { return false; }
+}

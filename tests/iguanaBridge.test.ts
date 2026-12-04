@@ -191,6 +191,54 @@ describe('local read-only bridge', () => {
     expect((await (await fetch(bridge + '/connector/health')).json()).connection.state).toBe('unavailable');
   });
 
+  it('keeps only allowlisted synthetic gap fields and expires local fixture images', async () => {
+    let now = 1000;
+    // Minimal PNG header for the bridge's format and bounds validation. Native
+    // Windows smoke separately verifies the complete PNG produced by the helper.
+    const png = Buffer.alloc(33);
+    Buffer.from([137,80,78,71,13,10,26,10]).copy(png);
+    png.write('IHDR', 12); png.writeUInt32BE(640, 16); png.writeUInt32BE(320, 20);
+    const capture = vi.fn(async () => png);
+    const desktop = vi.fn(async () => ({ ok: true }));
+    const bridge = await listen(createBridge({ desktop, captureFixtureImage: capture, imageNow: () => now }));
+    const incidentId = '11111111-1111-4111-8111-111111111111';
+    const post = async (endpoint: string, body: object) => fetch(bridge + endpoint, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+    });
+    const imageBody = { incidentId, synthetic: true, optIn: true, scenario: 'field_recalculated', arbitrary: 'PRIVATE-CANARY' };
+    expect((await post('/connector/fullauto/fixture-image', { ...imageBody, optIn: false })).status).toBe(400);
+    expect((await post('/connector/fullauto/fixture-image', { ...imageBody, scenario: 'write_uncertain' })).status).toBe(400);
+    expect(capture).not.toHaveBeenCalled();
+    expect(await (await post('/connector/fullauto/fixture-image', imageBody)).json()).toMatchObject({ ok: true, code: 'SYNTHETIC_FIXTURE_RENDER' });
+    expect(capture).toHaveBeenCalledWith('field_recalculated');
+    const image = await fetch(bridge + '/connector/fullauto/fixture-image/' + incidentId);
+    expect(image.status).toBe(200); expect(image.headers.get('cache-control')).toBe('no-store');
+    expect((await image.arrayBuffer()).byteLength).toBe(33);
+    const report = { schemaVersion: 1, synthetic: true, incidentId, appVersion: '0.1.37', buildId: 'a'.repeat(64),
+      phase: 'observe', reason: 'FIELD_CHANGED', observedPage: 'rx_entry', lastVerifiedPage: 'unknown', identityStatus: 'verified',
+      captureStatus: 'captured_local', technicianOutcome: 'abandon', explanation: 'field_recalculated', rereadStatus: 'not_requested',
+      writeAttempted: false, writeUncertain: false, elapsedMs: 12, budgetMs: 5000, verifiedRoles: [], pendingRoles: ['quantity'],
+      note: 'PRIVATE-CANARY', rawValues: ['PRIVATE-CANARY'] };
+    expect((await post('/connector/fullauto/gap', { ...report, explanation: 'PRIVATE-CANARY' })).status).toBe(400);
+    expect(await (await post('/connector/fullauto/gap', report)).json()).toMatchObject({ ok: true, report: { captureStatus: 'captured_local' } });
+    const gaps = await (await post('/connector/fullauto/gaps', {})).json();
+    expect(gaps.reports).toHaveLength(1);
+    expect(JSON.stringify(gaps)).not.toContain('PRIVATE-CANARY');
+    now += 600001;
+    expect((await fetch(bridge + '/connector/fullauto/fixture-image/' + incidentId)).status).toBe(404);
+    expect(desktop).not.toHaveBeenCalled();
+  });
+  it('does not expose an image when fixture capture fails or returns invalid bounds', async () => {
+    const capture = vi.fn().mockRejectedValueOnce(new Error('PRIVATE-CANARY')).mockResolvedValueOnce(Buffer.from('invalid'));
+    const bridge = await listen(createBridge({ captureFixtureImage: capture }));
+    const body = { incidentId: '22222222-2222-4222-8222-222222222222', synthetic: true, optIn: true, scenario: 'route_policy_unknown' };
+    for (let i = 0; i < 2; i++) {
+      const result = await (await fetch(bridge + '/connector/fullauto/fixture-image', { method: 'POST',
+        headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })).json();
+      expect(result).toEqual({ ok: false, code: 'CAPTURE_UNAVAILABLE' });
+    }
+    expect((await fetch(bridge + '/connector/fullauto/fixture-image/' + body.incidentId)).status).toBe(404);
+  });
   it('holds stale page, swapped helper and different connector sessions without dispatching desktop operations', async () => {
     const htmlPath = await pageFile(portableHtml.replace('<body>', '<head><meta name="sig-assist-version" content="fixture-v"><meta name="sig-assist-build" content="fixture-build"></head><body>'));
     let helper = 'fixture-helper', artifact: string | null = 'fixture-artifact';
