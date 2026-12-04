@@ -1,6 +1,13 @@
 param([string]$FixtureFolder)
 $ErrorActionPreference = 'Stop'
+# Synthetic-only phase markers; never include UI content or exception text.
+function Write-Phase([string]$Name) {
+    try { [IO.File]::WriteAllText((Join-Path $FixtureFolder ('phase-' + $Name)), '1') }
+    catch { [Console]::Error.WriteLine('Synthetic fixture phase marker unavailable: ' + $Name) }
+}
+Write-Phase 'script-start'
 Add-Type -AssemblyName PresentationFramework, System.Data
+Write-Phase 'assembly-loaded'
 [xml]$layout = @'
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" Title="Synthetic DocuTrack folder reader" Width="800" Height="650">
   <TabControl><TabItem Header="Folders"><StackPanel>
@@ -16,6 +23,7 @@ Add-Type -AssemblyName PresentationFramework, System.Data
 </Window>
 '@
 $window = [Windows.Markup.XamlReader]::Load((New-Object Xml.XmlNodeReader $layout))
+Write-Phase 'xaml-loaded'
 $table = New-Object System.Data.DataTable
 foreach ($name in @('Document Type','Text 3','Document #')) { [void]$table.Columns.Add($name) }
 [void]$table.Rows.Add('E-DC Order','SYN:0001','00012345')
@@ -30,7 +38,16 @@ $timer.Add_Tick({
     }
 })
 $window.Add_ContentRendered({
-    [IO.File]::WriteAllText((Join-Path $FixtureFolder 'ready'), 'ready')
+    Write-Phase 'content-rendered'
+    try {
+        [IO.File]::WriteAllText((Join-Path $FixtureFolder 'ready'), 'ready')
+        Write-Phase 'ready-written'
+    } catch {
+        Write-Phase 'marker-write-failed'
+        [Console]::Error.WriteLine('Synthetic fixture ready marker failed')
+        return
+    }
     $timer.Start()
 })
+Write-Phase 'show-dialog'
 [void]$window.ShowDialog()
