@@ -67,4 +67,25 @@ describe('FullAuto synthetic incident panel', () => {
     await screen.findByText(/Connector recorded the gap/);
     expect(fetcher.mock.calls.every(([url]) => url === '/connector/fullauto/gap')).toBe(true);
   });
+  it('shows the passive route hold, preserves the state trace and does not dispatch any write', async () => {
+    const frame = { expectedView: 'directions', observedView: 'directions', snapshotCode: 'OK', identity: 'verified',
+      preview: 'none', roles: ['draft_sig'], unavailable: [], reason: 'OK' };
+    const trace = { schemaVersion: 1, synthetic: true, route: 'morning', clock: 'before', policy: 'unknown', fault: 'none',
+      policyOutcome: 'unknown', frames: [frame], state: 'held', reason: 'CUTOFF_POLICY_UNKNOWN', elapsedMs: 2, writeAttempted: false, writeUncertain: false };
+    const fetcher = vi.fn(async (url: string, init?: RequestInit) => new Response(JSON.stringify(
+      url.endsWith('/dry-run') ? { ok: true, result: { ...trace, canary: 'PRIVATE-CANARY' } } : { ok: true, report: JSON.parse(String(init?.body)) })));
+    vi.stubGlobal('fetch', fetcher);
+    render(<FullAutoIncidentPanel />);
+    fireEvent.click(screen.getByText('FullAuto Stage 2 · synthetic incident lab'));
+    fireEvent.click(screen.getByRole('button', { name: 'Run passive fixture dry-run' }));
+    await screen.findByText('Explain what happened');
+    expect(screen.getByRole('region', { name: 'Dry-run state log' })).toBeTruthy();
+    expect(readGapArchive()[0]?.dryRunTrace).toEqual(trace);
+    fireEvent.change(screen.getByLabelText('Gap explanation'), { target: { value: 'route_policy_unknown' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Re-read fixture (no retry)' }));
+    await screen.findByText(/Connector recorded the gap/);
+    expect(readGapArchive()[0]).toMatchObject({ dryRunTrace: trace, technicianOutcome: 'request_fresh_read', rereadStatus: 'observed', writeAttempted: false });
+    expect(fetcher.mock.calls.map(([url]) => url)).toEqual(['/connector/fullauto/dry-run', '/connector/fullauto/dry-run', '/connector/fullauto/gap']);
+    expect(JSON.stringify(readGapArchive())).not.toContain('PRIVATE-CANARY');
+  });
 });

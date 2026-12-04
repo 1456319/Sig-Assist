@@ -313,7 +313,18 @@ export function sanitizeFullAutoGap(raw) {
   const roles = ['quantity', 'daysSupply', 'startDate', 'deliveryDate'];
   const list = value => Array.isArray(value) && value.length <= roles.length && value.every(role => roles.includes(role));
   if (!list(raw.verifiedRoles) || !list(raw.pendingRoles) || raw.verifiedRoles.some(role => raw.pendingRoles.includes(role))) return null;
-  return { schemaVersion: 1, synthetic: true, incidentId: raw.incidentId, appVersion: raw.appVersion, buildId: raw.buildId,
+  let dryRunTrace;
+  if (raw.dryRunTrace !== undefined) {
+    const candidate = raw.dryRunTrace;
+    const expected = runFullAutoFixtureDryRun(candidate);
+    if (!expected || candidate.synthetic !== true || candidate.schemaVersion !== 1 || candidate.state !== 'held' || candidate.reason !== raw.reason || raw.writeAttempted !== false ||
+        candidate.writeAttempted !== false || candidate.writeUncertain !== false || expected.reason !== candidate.reason || expected.policyOutcome !== candidate.policyOutcome ||
+        JSON.stringify(candidate.frames) !== JSON.stringify(expected.frames) || !Number.isFinite(candidate.elapsedMs) || candidate.elapsedMs < 0) return null;
+    // Preserve observed trace timing; fixed fixture replay only validates the
+    // deterministic fields. Never reconstruct evidence for an actual incident.
+    dryRunTrace = { ...expected, elapsedMs: Math.min(60000, Math.round(candidate.elapsedMs)) };
+  }
+  return { schemaVersion: 1, synthetic: true, ...(dryRunTrace ? { dryRunTrace } : {}), incidentId: raw.incidentId, appVersion: raw.appVersion, buildId: raw.buildId,
     expectedPage: 'rx_entry', captureKind: raw.captureStatus === 'captured_local' ? 'synthetic_fixture_render' : 'none', ...Object.fromEntries(Object.keys(choices).map(key => [key, raw[key]])),
     elapsedMs: Math.min(60000, Math.round(raw.elapsedMs)), budgetMs: Math.round(raw.budgetMs),
     verifiedRoles: [...new Set(raw.verifiedRoles)], pendingRoles: [...new Set(raw.pendingRoles)],

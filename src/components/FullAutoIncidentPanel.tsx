@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react';
 import { runSyntheticAdvancement, type SyntheticFixture, type SyntheticSnapshot, type UnexpectedStateReport } from '../lib/fullAutoSynthetic';
 import { gapExplanations, readGapArchive, saveGapArchive, sanitizeGapReport, postGapReport, captureLocalFixtureImage, type GapExplanation, type GapReport } from '../lib/fullAutoGap';
+import { dryRunRoutes, dryRunClocks, dryRunPolicies, dryRunFaults, runFixtureDryRun, dryRunHold, type DryRunInput, type DryRunTrace } from '../lib/fullAutoDryRun';
 import { reviewButtonClass } from './SigReviewPanel';
 
 const scenarios = [
@@ -24,6 +25,9 @@ function makeFixture(scenario: Scenario): SyntheticFixture {
 }
 
 export function FullAutoIncidentPanel() {
+  const [dryInput, setDryInput] = useState<DryRunInput>({ route: 'morning', clock: 'before', policy: 'unknown', fault: 'none' });
+  const [dryTrace, setDryTrace] = useState<DryRunTrace>();
+  const [dryPending, setDryPending] = useState(false);
   const [scenario, setScenario] = useState<Scenario>('unmapped_screen');
   const [captureOptIn, setCaptureOptIn] = useState(false);
   const [pending, setPending] = useState<UnexpectedStateReport>();
@@ -46,7 +50,7 @@ export function FullAutoIncidentPanel() {
 
   async function simulate() {
     if (active.current || pending) return;
-    active.current = true; setBusy(true); setStatus('');
+    active.current = true; setBusy(true); setStatus(''); setDryPending(false); setDryTrace(undefined);
     try {
       const fixture = makeFixture(scenario); fixtureRef.current = fixture;
       const result = await runSyntheticAdvancement(fixture, { identity: 'fixture-only', baseline: { quantity: 'fixture-before' },
@@ -62,6 +66,26 @@ export function FullAutoIncidentPanel() {
     finally { active.current = false; setBusy(false); }
   }
 
+  async function dryRun() {
+    if (active.current || pending) return;
+    active.current = true; setBusy(true); setStatus(''); setDryTrace(undefined);
+    try {
+      const trace = await runFixtureDryRun(dryInput);
+      setDryTrace(trace);
+      if (trace?.state === 'ready_for_review') {
+        setStatus('Scripted screens observed: ready for synthetic review only. No navigation or writes dispatched.');
+        return;
+      }
+      const report = dryRunHold(trace);
+      setDryPending(true); setPending(report); setExplanation('other_or_unsure');
+      const held = sanitizeGapReport({ ...report, synthetic: true, dryRunTrace: trace, explanation: 'other_or_unsure',
+        technicianOutcome: 'dismissed', rereadStatus: 'not_requested' });
+      const saved = !!held && archiveReport(held);
+      setStatus('Dry-run held. Explain what happened.' + (saved ? ' Initial held report saved.' : ' Export before leaving.'));
+    } catch { setStatus('Dry-run unavailable; no production operation attempted.'); }
+    finally { active.current = false; setBusy(false); }
+  }
+
   async function resolve(outcome: UnexpectedStateReport['technicianOutcome']) {
     if (active.current || !pending) return;
     active.current = true; setBusy(true);
@@ -69,17 +93,22 @@ export function FullAutoIncidentPanel() {
       let rereadStatus: GapReport['rereadStatus'] = 'not_requested';
       if (outcome === 'request_fresh_read') {
         try {
-          if (!fixtureRef.current) throw new Error();
-          await fixtureRef.current.read(AbortSignal.timeout(1000));
+          if (dryPending) {
+            // Replays the fixed passive fixture only; not a new native action.
+            if (!await runFixtureDryRun(dryInput)) throw new Error();
+          } else {
+            if (!fixtureRef.current) throw new Error();
+            await fixtureRef.current.read(AbortSignal.timeout(1000));
+          }
           rereadStatus = 'observed';
         } catch { rereadStatus = 'unavailable'; }
       }
-      const report = sanitizeGapReport({ ...pending, synthetic: true, explanation, technicianOutcome: outcome, rereadStatus });
+      const report = sanitizeGapReport({ ...pending, synthetic: true, dryRunTrace: dryPending ? dryTrace : undefined, explanation, technicianOutcome: outcome, rereadStatus });
       if (!report) { setStatus('Report did not meet the synthetic export contract. Incident remains open.'); return; }
       const local = archiveReport(report);
       const bridge = await postGapReport(report);
       if (bridge && bridge.incidentId === report.incidentId) archiveReport(bridge);
-      setPending(undefined); fixtureRef.current = undefined;
+      setPending(undefined); setDryPending(false); fixtureRef.current = undefined;
       setStatus((local ? 'Gap saved in this browser.' : 'Browser storage unavailable; export the in-memory archive before leaving.') +
         (bridge ? ' Connector recorded the gap.' : ' Connector record unavailable.') +
         (outcome === 'request_fresh_read' ? ' Read-only fixture observation completed or unavailable; no write retried.' :
@@ -89,7 +118,7 @@ export function FullAutoIncidentPanel() {
 
   function exportGaps() {
     const records = archive.map(sanitizeGapReport).filter(Boolean);
-    const url = URL.createObjectURL(new Blob([JSON.stringify({ schemaVersion: 1, synthetic: true, reports: records }, null, 2)], { type: 'application/json' }));
+    const url = URL.createObjectURL(new Blob([JSON.stringify({ schemaVersion: 1, synthetic: true, reports: records, latestDryRun: dryTrace }, null, 2)], { type: 'application/json' }));
     const a = document.createElement('a'); a.href = url; a.download = 'sig-assist-synthetic-gap-notes.json'; a.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
@@ -98,6 +127,21 @@ export function FullAutoIncidentPanel() {
     <summary className="cursor-pointer font-semibold">FullAuto Stage 2 · synthetic incident lab</summary>
     <section aria-label="Synthetic FullAuto incident lab" className="space-y-3">
       <p className="text-sm">Synthetic fixtures only. This panel never reads or writes a real prescription, advances Framework, or saves/submits an order.</p>
+      <fieldset className="space-y-2 rounded border p-2" disabled={busy || !!pending}>
+        <legend className="font-semibold text-sm">Passive workflow-snapshot dry-run</legend>
+        <p className="text-xs">Scripted observations only. Cutoff choices are fictional test rules, not pharmacy policy. No live workflow scan, route selection or UI action occurs.</p>
+        <label className="block text-sm">Fixture route <select aria-label="Fixture route" value={dryInput.route} onChange={e => setDryInput(v => ({ ...v, route: e.target.value as DryRunInput['route'] }))}>{dryRunRoutes.map(v => <option key={v} value={v}>{v.replaceAll('_', ' ')}</option>)}</select></label>
+        <label className="block text-sm">Fixture clock <select aria-label="Fixture clock" value={dryInput.clock} onChange={e => setDryInput(v => ({ ...v, clock: e.target.value as DryRunInput['clock'] }))}>{dryRunClocks.map(v => <option key={v}>{v}</option>)}</select></label>
+        <label className="block text-sm">Fixture cutoff rule <select aria-label="Fixture cutoff rule" value={dryInput.policy} onChange={e => setDryInput(v => ({ ...v, policy: e.target.value as DryRunInput['policy'] }))}>{dryRunPolicies.map(v => <option key={v}>{v}</option>)}</select></label>
+        <label className="block text-sm">Fixture fault <select aria-label="Fixture fault" value={dryInput.fault} onChange={e => setDryInput(v => ({ ...v, fault: e.target.value as DryRunInput['fault'] }))}>{dryRunFaults.map(v => <option key={v}>{v}</option>)}</select></label>
+        <button type="button" className={reviewButtonClass} onClick={() => void dryRun()}>Run passive fixture dry-run</button>
+      </fieldset>
+      {dryTrace && <section aria-label="Dry-run state log" className="text-xs space-y-1">
+        <h4 className="font-semibold">Dry-run state log</h4>
+        <p>{dryTrace.route} · cutoff {dryTrace.policyOutcome} · {dryTrace.state} · {dryTrace.elapsedMs} ms</p>
+        <ol>{dryTrace.frames.map((frame, i) => <li key={i}>Expected {frame.expectedView}; observed {frame.observedView}; {frame.snapshotCode}; identity {frame.identity}; modal {frame.preview}; roles {frame.roles.join(', ') || 'none'}; unavailable {frame.unavailable.join(', ') || 'none'}; {frame.reason}</li>)}</ol>
+        <p>No writes attempted.</p>
+      </section>}
       <label className="block text-sm">Synthetic scenario <select aria-label="Synthetic scenario" value={scenario} disabled={busy || !!pending} onChange={e => setScenario(e.target.value as Scenario)}>
         {scenarios.map(([id, title]) => <option key={id} value={id}>{title}</option>)}
       </select></label>
@@ -118,7 +162,7 @@ export function FullAutoIncidentPanel() {
         </div>
       </div>}
       <p role="status" className="text-sm">{status}</p>
-      <button type="button" className={reviewButtonClass} disabled={!archive.length || busy} onClick={exportGaps}>Export synthetic gap notes ({archive.length})</button>
+      <button type="button" className={reviewButtonClass} disabled={(!archive.length && !dryTrace) || busy} onClick={exportGaps}>Export synthetic gap notes ({archive.length})</button>
     </section>
   </details>;
 }

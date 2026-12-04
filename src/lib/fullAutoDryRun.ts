@@ -1,0 +1,81 @@
+import type { UnexpectedStateReport } from './fullAutoSynthetic';
+
+export const dryRunRoutes = ['morning', 'evening', 'sweeper', 'next_day_morning', 'next_day_sweeper'] as const;
+export const dryRunClocks = ['before', 'at', 'after'] as const;
+export const dryRunPolicies = ['unknown', 'inclusive', 'exclusive'] as const;
+export const dryRunFaults = ['none', 'unknown_screen', 'modal', 'order_changed', 'missing_field', 'read_limit'] as const;
+export interface DryRunInput {
+  route: typeof dryRunRoutes[number]; clock: typeof dryRunClocks[number];
+  policy: typeof dryRunPolicies[number]; fault: typeof dryRunFaults[number];
+}
+const views = ['directions', 'product_selection', 'rx_entry'] as const;
+const reasons = ['OK', 'READ_FAILED', 'IDENTITY_CHANGED', 'FOCUS_OR_MODAL', 'UNSUPPORTED_PAGE', 'FIELD_CHANGED', 'CUTOFF_POLICY_UNKNOWN'] as const;
+const codes = ['OK', 'SELECTION_REQUIRED', 'BUSY', 'PASSIVE_PAUSED', 'READ_TIMEOUT', 'WINDOW_UNAVAILABLE', 'FRAMEWORK_NOT_RESPONDING', 'CURRENT_ORDER_UNAVAILABLE', 'CURRENT_ORDER_AMBIGUOUS', 'PON_AMBIGUOUS', 'ORDER_CHANGED', 'READ_LIMIT', 'WORKFLOW_SNAPSHOT_FAILED'] as const;
+const roles = ['draft_sig', 'drug', 'quantity', 'days_supply', 'start_date', 'delivery_date', 'batch', 'delivery_id'] as const;
+type Frame = {
+  expectedView: typeof views[number]; observedView: typeof views[number] | 'unknown';
+  snapshotCode: typeof codes[number]; identity: 'verified' | 'changed' | 'unknown';
+  preview: 'none' | 'present_or_unavailable' | 'unknown';
+  roles: typeof roles[number][]; unavailable: typeof roles[number][]; reason: typeof reasons[number];
+};
+export interface DryRunTrace extends DryRunInput {
+  schemaVersion: 1; synthetic: true; policyOutcome: 'not_evaluated' | 'unknown' | 'eligible' | 'cutoff_review';
+  frames: Frame[]; state: 'held' | 'ready_for_review'; reason: typeof reasons[number]; elapsedMs: number;
+  writeAttempted: false; writeUncertain: false;
+}
+function oneOf<T extends string>(value: unknown, choices: readonly T[]): value is T {
+  return typeof value === 'string' && choices.includes(value as T);
+}
+const roleList = (v: unknown): v is typeof roles[number][] => Array.isArray(v) && v.length <= roles.length && v.every(x => oneOf(x, roles));
+
+/** Reconstruct only allowlisted metadata; never export supplied raw snapshots. */
+export function sanitizeDryRunTrace(value: unknown): DryRunTrace | undefined {
+  if (!value || typeof value !== 'object') return undefined;
+  const r = value as Record<string, unknown>;
+  if (r.schemaVersion !== 1 || r.synthetic !== true || r.writeAttempted !== false || r.writeUncertain !== false ||
+      !oneOf(r.route, dryRunRoutes) || !oneOf(r.clock, dryRunClocks) || !oneOf(r.policy, dryRunPolicies) || !oneOf(r.fault, dryRunFaults) ||
+      !oneOf(r.policyOutcome, ['not_evaluated', 'unknown', 'eligible', 'cutoff_review'] as const) ||
+      !oneOf(r.state, ['held', 'ready_for_review'] as const) || !oneOf(r.reason, reasons) ||
+      typeof r.elapsedMs !== 'number' || !Number.isFinite(r.elapsedMs) || r.elapsedMs < 0 ||
+      !Array.isArray(r.frames) || r.frames.length < 1 || r.frames.length > 3) return undefined;
+  const frames: Frame[] = [];
+  for (let i = 0; i < r.frames.length; i++) {
+    const f = r.frames[i];
+    if (!f || f.expectedView !== views[i] || !oneOf(f.observedView, [...views, 'unknown'] as const) ||
+        !oneOf(f.snapshotCode, codes) || !oneOf(f.identity, ['verified', 'changed', 'unknown'] as const) ||
+        !oneOf(f.preview, ['none', 'present_or_unavailable', 'unknown'] as const) || !roleList(f.roles) || !roleList(f.unavailable) ||
+        !oneOf(f.reason, reasons) || (i < r.frames.length - 1 && f.reason !== 'OK')) return undefined;
+    frames.push({ expectedView: views[i], observedView: f.observedView, snapshotCode: f.snapshotCode,
+      identity: f.identity, preview: f.preview, roles: [...new Set(f.roles)], unavailable: [...new Set(f.unavailable)], reason: f.reason });
+  }
+  const final = frames[frames.length - 1];
+  if (r.state === 'ready_for_review' && (r.reason !== 'OK' || r.policyOutcome !== 'eligible' || frames.length !== 3 || frames.some(f => f.reason !== 'OK'))) return undefined;
+  if (r.state === 'held' && (r.reason === 'OK' || (r.reason === 'CUTOFF_POLICY_UNKNOWN'
+    ? frames.length !== 1 || final.reason !== 'OK' || !['unknown', 'cutoff_review'].includes(r.policyOutcome)
+    : final.reason !== r.reason))) return undefined;
+  return { schemaVersion: 1, synthetic: true, route: r.route, clock: r.clock, policy: r.policy, fault: r.fault,
+    policyOutcome: r.policyOutcome, frames, state: r.state, reason: r.reason, elapsedMs: Math.min(60000, Math.round(r.elapsedMs)),
+    writeAttempted: false, writeUncertain: false };
+}
+
+export async function runFixtureDryRun(input: DryRunInput): Promise<DryRunTrace | undefined> {
+  try {
+    const response = await fetch('/connector/fullauto/dry-run', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ...input, synthetic: true }), signal: AbortSignal.timeout(3000) });
+    if (!response.ok) return undefined;
+    const result = await response.json();
+    const trace = result?.ok === true ? sanitizeDryRunTrace(result.result) : undefined;
+    return trace && Object.entries(input).every(([key, value]) => trace[key as keyof DryRunInput] === value) ? trace : undefined;
+  } catch { return undefined; }
+}
+
+export function dryRunHold(trace: DryRunTrace | undefined): UnexpectedStateReport {
+  const frame = trace?.frames[trace.frames.length - 1];
+  return { schemaVersion: 1, incidentId: crypto.randomUUID(), appVersion: __SIG_ASSIST_VERSION__, buildId: __SIG_ASSIST_BUILD__,
+    phase: 'observe', reason: trace && trace.reason !== 'OK' ? trace.reason : 'READ_FAILED', expectedPage: 'rx_entry',
+    observedPage: frame?.preview === 'present_or_unavailable' ? 'modal' : frame?.observedView === 'rx_entry' ? 'rx_entry' : 'unknown',
+    lastVerifiedPage: trace?.frames.some(f => f.observedView === 'rx_entry' && f.reason === 'OK') ? 'rx_entry' : 'unknown',
+    elapsedMs: trace?.elapsedMs ?? 0, budgetMs: 3000, identityStatus: frame?.identity ?? 'unknown',
+    verifiedRoles: [], pendingRoles: [], writeAttempted: false, writeUncertain: false,
+    captureStatus: 'not_requested', technicianOutcome: 'dismissed', journalStatus: 'not_requested' };
+}

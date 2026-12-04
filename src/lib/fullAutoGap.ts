@@ -1,4 +1,5 @@
 import type { UnexpectedStateReport } from './fullAutoSynthetic';
+import { sanitizeDryRunTrace, type DryRunTrace } from './fullAutoDryRun';
 
 export const gapExplanations = [
   ['unmapped_screen', 'An unmapped screen appeared'],
@@ -11,7 +12,7 @@ export const gapExplanations = [
 ] as const;
 export type GapExplanation = typeof gapExplanations[number][0];
 export type GapReport = Omit<UnexpectedStateReport, 'journalStatus'> & {
-  synthetic: true; captureKind: 'synthetic_fixture_render' | 'none'; explanation: GapExplanation; rereadStatus: 'not_requested' | 'observed' | 'unavailable';
+  synthetic: true; dryRunTrace?: DryRunTrace; captureKind: 'synthetic_fixture_render' | 'none'; explanation: GapExplanation; rereadStatus: 'not_requested' | 'observed' | 'unavailable';
 };
 
 const enums = {
@@ -37,7 +38,9 @@ export function sanitizeGapReport(input: unknown): GapReport | undefined {
       typeof r.budgetMs !== 'number' || !Number.isFinite(r.budgetMs) || r.budgetMs < 1 || r.budgetMs > 30000) return undefined;
   const list = (v: unknown): v is string[] => Array.isArray(v) && v.length <= roles.length && v.every(role => roles.includes(role));
   if (!list(r.verifiedRoles) || !list(r.pendingRoles) || r.verifiedRoles.some(role => (r.pendingRoles as string[]).includes(role))) return undefined;
-  return { schemaVersion: 1, synthetic: true, incidentId: r.incidentId, appVersion: r.appVersion, buildId: r.buildId,
+  const dryRunTrace = r.dryRunTrace === undefined ? undefined : sanitizeDryRunTrace(r.dryRunTrace);
+  if (r.dryRunTrace !== undefined && (!dryRunTrace || dryRunTrace.state !== 'held' || dryRunTrace.reason !== r.reason || r.writeAttempted !== false)) return undefined;
+  return { schemaVersion: 1, synthetic: true, ...(dryRunTrace ? { dryRunTrace } : {}), incidentId: r.incidentId, appVersion: r.appVersion, buildId: r.buildId,
     expectedPage: 'rx_entry', captureKind: r.captureStatus === 'captured_local' ? 'synthetic_fixture_render' : 'none', ...Object.fromEntries(Object.keys(enums).map(key => [key, r[key]])),
     elapsedMs: Math.min(60000, Math.round(r.elapsedMs)), budgetMs: Math.round(r.budgetMs),
     verifiedRoles: [...new Set(r.verifiedRoles)], pendingRoles: [...new Set(r.pendingRoles)],
