@@ -44,6 +44,7 @@ export function OrderQueueView() {
   const [selectedId, setSelectedId] = useState<string>();
   const [reviseId, setReviseId] = useState<string>();
   const [query, setQuery] = useState('');
+  const [candidateIds, setCandidateIds] = useState<string[]>();
   const [desktop, setDesktop] = useState<FrameworkDetection>();
   const [edcs, setEdcs] = useState<EdcSnapshot>();
   const [edcEvidence, setEdcEvidence] = useState<Record<string, EdcDispositionEvidence>>({});
@@ -102,7 +103,7 @@ export function OrderQueueView() {
     }
   }, [selected]);
 
-  const filtered = orders.filter(order => matchesOrderQuery(order, query));
+  const filtered = orders.filter(order => candidateIds === undefined ? matchesOrderQuery(order, query) : candidateIds.includes(order.id) && !order.cancelled && !order.cancelRxReceived && !order.intakeHold);
 
   function submit(event: FormEvent) {
     event.preventDefault();
@@ -218,10 +219,10 @@ export function OrderQueueView() {
       </div>
       <button className={reviewButtonClass} disabled={!orders.length} onClick={() => {
         if (!window.confirm('Clear all orders and review history from this tab and its saved queue?')) return;
-        setOrders([]); setSelectedId(undefined); setReviseId(undefined); setForm(emptySource);
+        setOrders([]); setCandidateIds(undefined); setSelectedId(undefined); setReviseId(undefined); setForm(emptySource);
       }}>Clear orders</button>
     </div>
-    <IguanaConnectorPanel searchQuery={query} renderQueueTools={(find, verify) => <>
+    <IguanaConnectorPanel searchQuery={query} onCandidatesChange={setCandidateIds} renderQueueTools={(find, verify) => <>
       <DocuTrackQueue snapshot={edcs} onCapture={setEdcs} onFind={pon => { setDesktop(undefined); find(pon); }} onVerify={verify} evidence={edcEvidence} onEvidenceChange={setEdcEvidence} />
       {lookupEdc && edcs && <EdcWarning match={lookupEdc} snapshot={edcs} evidence={edcEvidence} />}
     </>}

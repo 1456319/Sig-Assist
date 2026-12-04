@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useState } from 'react';
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { buildReceivedTimeWindow, parseFrameworkTimestamp } from '../src/lib/iguana/timeWindow';
 import { createDesktopSession } from '../scripts/framework-desktop.mjs';
 import { ReviewContext } from '../src/hooks/use-review-session';
@@ -189,7 +189,7 @@ describe('Framework WorkQueueView Received-time fallback', () => {
     render(<Harness />);
     fireEvent.click(screen.getByRole('button', { name: 'Detect open E-Rx' }));
 
-    await screen.findByText(/No Iguana logs were returned within ±15 minutes/);
+    await screen.findByText(/No eligible E-Rx candidates were returned within ±15 minutes/);
     fireEvent.click(screen.getByRole('button', { name: 'Widen time search (±2 hours)' }));
     await screen.findByText(/Fallback time search \(±2 hr around 12\/02\/2026 04:20:01\): 1 logs · 1 added · 1 matching/);
     const widenedBody = JSON.parse(fetcher.mock.calls[2][1].body);
@@ -198,5 +198,39 @@ describe('Framework WorkQueueView Received-time fallback', () => {
       before: '2026/12/02 06:20:01',
       filter: '',
     });
+  });
+  it('excludes a saved unrelated order from an empty current lookup and restores saved browsing', async () => {
+    const saved = newRx({ pon: 'SYN-SAVED-ONLY' });
+    let queries = 0;
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => new Response(JSON.stringify(
+      url.endsWith('/detect')
+        ? { ok: true, pon: null, pons: [], openErxWindows: 1, instances: 1, erxContext: { messageReceived: '12/02/2026 04:20:01', facilityCode: 'DEMO-SITE' } }
+        : { ok: true, status: 200, body: ++queries === 1 ? attributeExport([{ payload: saved }]) : '<export/>' },
+    ), { headers: { 'content-type': 'application/json' } })));
+    render(<Harness />);
+    fireEvent.click(screen.getByRole('button', { name: 'Load recent E-Rx' }));
+    await screen.findByText('SYN-SAVED-ONLY');
+    fireEvent.click(screen.getByRole('button', { name: 'Detect open E-Rx' }));
+    await screen.findByText(/0 logs · 0 added · 0 matching/);
+    expect(within(screen.getByRole('region', { name: 'Orders' })).queryByText('SYN-SAVED-ONLY')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Show all saved' }));
+    expect(within(screen.getByRole('region', { name: 'Orders' })).getByText('SYN-SAVED-ONLY')).toBeTruthy();
+  });
+
+  it('ignores a late response after Stop intake even if fetch ignores abort', async () => {
+    let resolveQuery!: (value: Response) => void;
+    const pending = new Promise<Response>(resolve => { resolveQuery = resolve; });
+    const fetcher = vi.fn(async (url: string) => url.endsWith('/detect')
+      ? new Response(JSON.stringify({ ok: true, pon: null, pons: [], openErxWindows: 1, instances: 1, erxContext: { messageReceived: '12/02/2026 04:20:01', facilityCode: 'DEMO-SITE' } }), { headers: { 'content-type': 'application/json' } })
+      : pending);
+    vi.stubGlobal('fetch', fetcher);
+    render(<Harness />);
+    fireEvent.click(screen.getByRole('button', { name: 'Detect open E-Rx' }));
+    await waitFor(() => expect(fetcher.mock.calls.some(([url]) => url.endsWith('/query'))).toBe(true));
+    fireEvent.click(screen.getByRole('button', { name: 'Stop intake' }));
+    await act(async () => { resolveQuery(new Response(JSON.stringify({ ok: true, status: 200, body: attributeExport([{ payload: newRx({ pon: 'SYN-LATE' }) }]) }), { headers: { 'content-type': 'application/json' } })); });
+    await waitFor(() => expect((screen.getByRole('button', { name: 'Detect open E-Rx' }) as HTMLButtonElement).disabled).toBe(false));
+    expect(screen.queryByText('SYN-LATE')).toBeNull();
+    expect(screen.getByText('Stopped')).toBeTruthy();
   });
 });

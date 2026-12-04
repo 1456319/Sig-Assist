@@ -6,10 +6,16 @@ export interface IntakeSummary { added: number; revised: number; duplicates: num
 
 export function ingestScriptEvents(
   original: QueueOrder[], events: ScriptEvent[], suggest: (source: OrderSource) => string, emit: DiagnosticSink,
-): { orders: QueueOrder[]; summary: IntakeSummary } {
+): { orders: QueueOrder[]; summary: IntakeSummary; candidateIds: string[] } {
   let orders = original;
   const summary: IntakeSummary = { added: 0, revised: 0, duplicates: 0, cancelled: 0, ignored: 0, quarantined: 0 };
   const batchIds = new Map<string, string>();
+  // Record only accepted current-response NewRx messages, not saved queue members.
+  const accepted = new Map<string, Set<string>>();
+  function accept(id: string, messageId: string) {
+    const ids = accepted.get(id) ?? new Set<string>();
+    ids.add(messageId); accepted.set(id, ids);
+  }
   const eventStamp = (event: ScriptEvent) => JSON.stringify([event.kind.toLowerCase(), event.relatesToMessageId, event.facility, event.patientRef, event.pon, event.drug, event.directions, clinicalMetadataStamp(event.metadata)]);
   const conflicts = new Set<string>();
   for (const event of events) {
@@ -128,6 +134,7 @@ export function ingestScriptEvents(
           subOrderApprovals: sameSource ? order.subOrderApprovals : undefined,
           subOrderCopied: sameSource ? order.subOrderCopied : undefined,
         } : order);
+        accept(id, event.messageId);
         summary.duplicates++;
         emit('debug', 'intake.diagnosis.enriched', 'Read primary diagnosis description from an exact saved message', details);
         continue;
@@ -136,11 +143,13 @@ export function ingestScriptEvents(
         // A newer identical prescription advances provenance without invalidating review.
         const newer = Date.parse(event.sentTime ?? '') > Date.parse(existing!.iguana?.sentTime ?? '');
         if (!seenId || newer) orders = orders.map(order => order.id === id ? { ...order, iguana: newer ? metadata : { ...order.iguana!, messageIds: metadata.messageIds } } : order);
+        accept(id, event.messageId);
         summary.duplicates++;
         emit('debug', 'intake.duplicate', 'Order source already imported; technician review preserved', details);
         continue;
       }
       orders = saveOrder(orders, { ...source, iguana: metadata }, suggest(source), existing?.id);
+      accept(id, event.messageId);
       if (existing) summary.revised++; else summary.added++;
       emit('info', existing ? 'intake.revised' : 'intake.added', existing ? 'Source changed; draft regenerated and approval cleared' : 'Order added for technician review', { ...details, orderId: id, rawDirections: source.directions, metadata });
     } catch (error) {
@@ -148,5 +157,7 @@ export function ingestScriptEvents(
     }
   }
   emit('info', 'intake.summary', 'Batch intake complete', { ...summary, queueSize: orders.length });
-  return { orders, summary };
+  const candidateIds = orders.filter(order => !order.cancelled && !order.cancelRxReceived && !order.intakeHold &&
+    !!order.iguana && accepted.get(order.id)?.has(order.iguana.messageId)).map(order => order.id);
+  return { orders, summary, candidateIds };
 }
