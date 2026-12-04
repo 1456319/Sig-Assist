@@ -8,7 +8,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 // Runtime script deliberately uses no package dependencies.
 // @ts-expect-error JavaScript bridge is tested in its native Node runtime.
-import { createBridge, makeQuery, startBridge, defaultHtmlPath, credentialsFromLoginPage } from '../scripts/iguana-bridge.mjs';
+import { createBridge, makeQuery, startBridge, defaultHtmlPath, credentialsFromLoginPage, runFullAutoFixtureDryRun, evaluateFixtureRoute } from '../scripts/iguana-bridge.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
@@ -31,6 +31,39 @@ async function start(options: Record<string, unknown> = {}) {
 }
 
 describe('local read-only bridge', () => {
+  it('evaluates five explicit synthetic route policies before, at and after their test cutoff', () => {
+    for (const route of ['morning', 'evening', 'sweeper', 'next_day_morning', 'next_day_sweeper']) {
+      for (const clock of ['before', 'at', 'after']) {
+        for (const policy of ['unknown', 'inclusive', 'exclusive']) {
+          const expected = policy === 'unknown' ? 'unknown' : clock === 'before' || clock === 'at' && policy === 'inclusive' ? 'eligible' : 'cutoff_review';
+          expect(evaluateFixtureRoute(route, clock, policy)).toBe(expected);
+          const result = runFullAutoFixtureDryRun({ route, clock, policy, fault: 'none' });
+          expect(result).toMatchObject({ policyOutcome: expected, state: expected === 'eligible' ? 'ready_for_review' : 'held', writeAttempted: false });
+          expect(result.frames).toHaveLength(expected === 'eligible' ? 3 : 1);
+        }
+      }
+    }
+  });
+  it.each([['unknown_screen', 'UNSUPPORTED_PAGE'], ['modal', 'FOCUS_OR_MODAL'], ['order_changed', 'IDENTITY_CHANGED'], ['missing_field', 'FIELD_CHANGED'], ['read_limit', 'READ_FAILED']])(
+    'halts at the first unexpected passive fixture state (%s)', (fault, reason) => {
+      const result = runFullAutoFixtureDryRun({ route: 'morning', clock: 'before', policy: 'inclusive', fault });
+      expect(result).toMatchObject({ state: 'held', reason, writeAttempted: false, writeUncertain: false });
+      expect(result.frames.at(-1).reason).toBe(reason);
+      expect(result.frames.length).toBe(fault === 'missing_field' ? 3 : 2);
+      expect(JSON.stringify(result)).not.toMatch(/fixture-value|SYNTHETIC-DRYRUN|SYNTHETIC-CHANGED/);
+    });
+  it('serves only fixed synthetic dry-run inputs without ever dispatching a desktop operation', async () => {
+    const desktop = vi.fn(async () => { throw Error('must not dispatch'); });
+    const bridge = await listen(createBridge({ desktop }));
+    const run = async (body: object) => fetch(bridge + '/connector/fullauto/dry-run', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    const request = { route: 'next_day_sweeper', clock: 'at', policy: 'exclusive', fault: 'none' };
+    expect((await run(request)).status).toBe(400);
+    expect((await run({ ...request, synthetic: true, route: 'invalid' })).status).toBe(400);
+    const result = await (await run({ ...request, synthetic: true, pon: 'PRIVATE-CANARY', snapshot: { raw: 'PRIVATE-CANARY' } })).json();
+    expect(result).toMatchObject({ ok: true, result: { state: 'held', policyOutcome: 'cutoff_review', reason: 'CUTOFF_POLICY_UNKNOWN' } });
+    expect(JSON.stringify(result)).not.toContain('PRIVATE-CANARY');
+    expect(desktop).not.toHaveBeenCalled();
+  });
   it('prefills the browser from its active workstation profile without sending credentials to the page', async () => {
     const siteProfile = {
       serverUrl: 'http://fixture.invalid:6543',

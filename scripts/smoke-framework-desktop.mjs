@@ -6,6 +6,7 @@ import path from 'node:path';
 import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
 import { helperExecutable } from './framework-desktop.mjs';
+import { inspectSyntheticWorkflow } from './iguana-bridge.mjs';
 const exec = promisify(execFile);
 if (process.platform !== 'win32') throw new Error('This smoke test needs Windows UI Automation.');
 const folder = await mkdtemp(path.join(tmpdir(), 'sig-desktop-'));
@@ -74,6 +75,13 @@ try {
   assert.equal(workflowObserved.fields.admin_times, '0900, 2100');
   assert.doesNotMatch(JSON.stringify(workflowObserved), /PAT-1|FAC-1|PASSWORD PRIVATE VALUE|HIDDEN PRIVATE VALUE/);
   assert.equal(workflowObserved.preview.code, 'NONE');
+  // Run the actual controlled Windows fixture's passive snapshot through the
+  // same metadata gate as the dry-run. No simulated step dispatches UIA writes.
+  const passiveGate = inspectSyntheticWorkflow(workflowObserved, 'SYNTHETIC-1', 'directions');
+  assert.equal(passiveGate.identity, 'verified');
+  assert.equal(passiveGate.preview, 'none');
+  assert.doesNotMatch(JSON.stringify(passiveGate), /SYNTHETIC-1|PRIVATE VALUE|OLD SIG/);
+  assert.equal(inspectSyntheticWorkflow(workflowObserved, 'SYNTHETIC-WRONG', 'directions').reason, 'IDENTITY_CHANGED');
   await command({ preview: 'unowned' });
   assert.equal((await workflow()).preview.code, 'NONE', 'Same-process title alone does not establish window ownership.');
   await command({ preview: 'wrongTitle' });
@@ -112,6 +120,7 @@ try {
   assert.equal(modalPreview.ok, true, JSON.stringify(modalPreview));
   assert.equal(modalPreview.preview.text, 'SYNTHETIC EXPANDED PREVIEW');
   assert.equal(modalPreview.preview.association, 'unpaired');
+  assert.equal(inspectSyntheticWorkflow(modalPreview, modalPreview.pon, 'directions').reason, 'FOCUS_OR_MODAL');
   await command({ preview: 'closed', pon: 'SYNTHETIC-1' });
   assert.equal((await workflow()).preview.code, 'NONE');
   await command({ preview: 'owned' });

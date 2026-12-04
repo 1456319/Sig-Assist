@@ -6,7 +6,7 @@ import { inflateRawSync } from 'node:zlib';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawn } from 'node:child_process';
-import { createDesktopSession, desktopBuildId, advancementHelperId, captureSyntheticIncidentImage } from './framework-desktop.mjs';
+import { createDesktopSession, desktopBuildId, advancementHelperId, captureSyntheticIncidentImage, normalizeWorkflowSnapshot } from './framework-desktop.mjs';
 import { createPilotJournal } from './pilot-journal.mjs';
 import { createWorkflowObserver } from './framework-observer.mjs';
 
@@ -231,6 +231,66 @@ async function executeQuery(config, { fetchImpl, signal, siteProfile, discoveryT
   return { ...result, authSource, error: result.ok ? undefined : unavailableMessage };
 }
 
+// Fixed fixture-only route rules. The clock is an ordinal test input, not a
+// workstation time, and these rules MUST NOT be used for site decisions.
+const fixtureRoutes = ['morning', 'evening', 'sweeper', 'next_day_morning', 'next_day_sweeper'];
+const fixtureClock = ['before', 'at', 'after'];
+const fixturePolicies = ['unknown', 'inclusive', 'exclusive'];
+const fixtureFaults = ['none', 'unknown_screen', 'modal', 'order_changed', 'missing_field', 'read_limit'];
+const fixtureViews = ['directions', 'product_selection', 'rx_entry'];
+const fixtureRoles = ['draft_sig', 'drug', 'quantity', 'days_supply', 'start_date', 'delivery_date', 'batch', 'delivery_id'];
+const fixtureRequired = { directions: ['draft_sig'], product_selection: ['drug'], rx_entry: ['quantity', 'days_supply', 'start_date', 'delivery_date', 'batch', 'delivery_id'] };
+export function inspectSyntheticWorkflow(raw, expectedPon, expectedView) {
+  // Shared passive workflow-snapshot normalization. Only metadata is returned;
+  // the caller must supply a trusted synthetic fixture, never a live snapshot.
+  const snapshot = normalizeWorkflowSnapshot(raw);
+  const identity = snapshot.ok && snapshot.pon === expectedPon && !!expectedPon ? 'verified'
+    : snapshot.ok && snapshot.pon ? 'changed' : 'unknown';
+  const view = snapshot.ok && fixtureViews.includes(snapshot.view) ? snapshot.view : 'unknown';
+  const preview = snapshot.preview?.code === 'NONE' ? 'none' : snapshot.preview ? 'present_or_unavailable' : 'unknown';
+  const roles = fixtureRoles.filter(role => typeof snapshot.fields?.[role] === 'string' && snapshot.fields[role].trim().length > 0);
+  const unavailable = fixtureRoles.filter(role => snapshot.unavailable?.includes(role) || snapshot.unavailableReasons?.[role]);
+  const reason = !snapshot.ok ? 'READ_FAILED' : identity !== 'verified' ? 'IDENTITY_CHANGED'
+    : preview !== 'none' ? 'FOCUS_OR_MODAL' : view !== expectedView ? 'UNSUPPORTED_PAGE'
+    : (fixtureRequired[expectedView] ?? []).some(role => !roles.includes(role) || unavailable.includes(role)) ? 'FIELD_CHANGED' : 'OK';
+  return { expectedView, observedView: view, snapshotCode: snapshot.code, identity, preview, roles, unavailable, reason };
+}
+export function evaluateFixtureRoute(route, clock, policy) {
+  if (!fixtureRoutes.includes(route) || !fixtureClock.includes(clock) || !fixturePolicies.includes(policy)) return 'unknown';
+  if (policy === 'unknown') return 'unknown';
+  if (clock === 'before' || clock === 'at' && policy === 'inclusive') return 'eligible';
+  return 'cutoff_review';
+}
+export function runFullAutoFixtureDryRun(input) {
+  const { route, clock, policy, fault } = input ?? {};
+  if (!fixtureRoutes.includes(route) || !fixtureClock.includes(clock) || !fixturePolicies.includes(policy) || !fixtureFaults.includes(fault)) return null;
+  const started = performance.now();
+  const trace = { schemaVersion: 1, synthetic: true, route, clock, policy, fault, policyOutcome: 'not_evaluated', frames: [] };
+  const finish = reason => ({ ...trace, state: reason === 'OK' ? 'ready_for_review' : 'held', reason,
+    elapsedMs: Math.round(performance.now() - started), writeAttempted: false, writeUncertain: false });
+  const expectedPon = 'SYNTHETIC-DRYRUN';
+  for (const expectedView of fixtureViews) {
+    let raw = { ok: true, code: 'OK', view: expectedView, pon: expectedPon, partial: false,
+      fields: Object.fromEntries(fixtureRequired[expectedView].map(role => [role, 'fixture-value'])), unavailable: [], preview: { code: 'NONE' } };
+    if (expectedView === 'product_selection') {
+      if (fault === 'unknown_screen') raw.view = 'unknown';
+      if (fault === 'modal') raw.preview = { code: 'AMBIGUOUS_DIALOGS' };
+      if (fault === 'order_changed') raw.pon = 'SYNTHETIC-CHANGED';
+      if (fault === 'read_limit') raw = { ok: false, code: 'READ_LIMIT', partial: true };
+    }
+    if (expectedView === 'rx_entry' && fault === 'missing_field') { delete raw.fields.batch; raw.unavailable = ['batch']; }
+    const frame = inspectSyntheticWorkflow(raw, expectedPon, expectedView);
+    trace.frames.push(frame);
+    if (frame.reason !== 'OK') return finish(frame.reason);
+    if (expectedView === 'directions') {
+      trace.policyOutcome = evaluateFixtureRoute(route, clock, policy);
+      if (trace.policyOutcome !== 'eligible') return finish('CUTOFF_POLICY_UNKNOWN');
+    }
+    // The next frame is an independent scripted observation, not a UI action.
+  }
+  return finish('OK');
+}
+
 // Only fixed codes and build fingerprints may leave the synthetic incident panel.
 export function sanitizeFullAutoGap(raw) {
   const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i;
@@ -389,6 +449,18 @@ export function createBridge({ htmlPath = defaultHtmlPath(), fetchImpl = fetch, 
         } catch { if (!response.destroyed) send(200, { ok: false, code: 'CAPTURE_UNAVAILABLE' }); }
         finally { clearTimeout(timer); fullAutoCaptureBusy = false; }
       } catch { send(400, { ok: false, code: 'CAPTURE_UNAVAILABLE' }); }
+      return;
+    }
+    if (request.method === 'POST' && request.url === '/connector/fullauto/dry-run') {
+      if (request.headers['content-type'] !== 'application/json' || (request.headers.origin && request.headers.origin !== `http://${request.headers.host}`) || request.headers['sec-fetch-site'] === 'cross-site') { send(403, { ok: false }); return; }
+      try {
+        const body = JSON.parse(await limitedText(request, 2048));
+        // The endpoint never calls desktop(), never accepts supplied UIA
+        // selectors or snapshots, and cannot target a workstation window.
+        const result = body?.synthetic === true ? runFullAutoFixtureDryRun(body) : null;
+        if (!result) { send(400, { ok: false }); return; }
+        send(200, { ok: true, result });
+      } catch { send(400, { ok: false }); }
       return;
     }
     if (request.method === 'POST' && ['/connector/fullauto/gap', '/connector/fullauto/gaps'].includes(request.url)) {
