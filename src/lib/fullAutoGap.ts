@@ -31,7 +31,7 @@ export function sanitizeGapReport(input: unknown): GapReport | undefined {
   if (r.schemaVersion !== 1 || r.synthetic !== true || typeof r.incidentId !== 'string' ||
       !/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(r.incidentId) ||
       typeof r.appVersion !== 'string' || !/^\d+\.\d+\.\d+$/.test(r.appVersion) ||
-      typeof r.buildId !== 'string' || !/^[a-f0-9]{64}$/i.test(r.buildId) ||
+      typeof r.buildId !== 'string' || !(r.buildId === 'unknown' || /^[a-f0-9]{64}$/i.test(r.buildId)) ||
       Object.entries(enums).some(([key, values]) => typeof r[key] !== 'string' || !values.includes(r[key] as never)) ||
       typeof r.writeAttempted !== 'boolean' || typeof r.writeUncertain !== 'boolean' ||
       typeof r.elapsedMs !== 'number' || !Number.isFinite(r.elapsedMs) || r.elapsedMs < 0 ||
@@ -46,24 +46,115 @@ export function sanitizeGapReport(input: unknown): GapReport | undefined {
     verifiedRoles: [...new Set(r.verifiedRoles)], pendingRoles: [...new Set(r.pendingRoles)],
     writeAttempted: r.writeAttempted, writeUncertain: r.writeUncertain } as GapReport;
 }
-const storageKey = 'sig-assist.fullauto.synthetic-gaps.v1';
+// Distinct incident/phase keys avoid read-modify-write loss across tabs.
+export const gapArchiveKey = 'sig-assist.fullauto.synthetic-gaps.v1';
+const recordPrefix = gapArchiveKey + '.record.';
+const stalePrefix = gapArchiveKey + '.expired.';
+export const isGapStorageKey = (key: string | null) => key === null || key === gapArchiveKey || key.startsWith(recordPrefix) || key.startsWith(stalePrefix);
+export function diagnosticBuildId(value: unknown): string {
+  return typeof value === 'string' && /^[a-f0-9]{64}$/i.test(value) ? value : 'unknown';
+}
+export function mergeGapReports(...groups: GapReport[][]): GapReport[] {
+  const merged = new Map<string, GapReport>();
+  for (const group of groups) for (const raw of group) {
+    const item = sanitizeGapReport(raw);
+    if (!item) continue;
+    const previous = merged.get(item.incidentId);
+    // A late dismissed report cannot undo a technician's decision. A known
+    // lost image cannot be resurrected by an older tab or connector response.
+    let next = previous && previous.technicianOutcome !== 'dismissed' && item.technicianOutcome === 'dismissed' ? previous : item;
+    if (previous && (previous.captureStatus === 'unavailable' && item.captureStatus === 'captured_local' ||
+        previous.captureStatus === 'captured_local' && item.captureStatus === 'unavailable')) {
+      next = { ...next, captureStatus: 'unavailable', captureKind: 'none' };
+    }
+    merged.set(item.incidentId, next);
+  }
+  return Array.from(merged.values()).slice(-100);
+}
+type StoredGap = { at: number; report: GapReport };
+function readStored(): { records: StoredGap[]; keys: string[] } {
+  const records: StoredGap[] = [], keys: string[] = [];
+  for (let i = 0; i < localStorage.length; i++) {
+    const key = localStorage.key(i);
+    if (!key?.startsWith(recordPrefix)) continue;
+    try {
+      const raw = JSON.parse(localStorage.getItem(key) ?? 'null');
+      const report = sanitizeGapReport(raw?.report);
+      if (report && Number.isFinite(raw.at) && key === recordKey(report)) {
+        records.push({ at: raw.at, report }); keys.push(key);
+      }
+    } catch { /* malformed record is never exported */ }
+  }
+  records.sort((a, b) => a.at - b.at || a.report.incidentId.localeCompare(b.report.incidentId));
+  return { records, keys };
+}
+function recordKey(report: GapReport) {
+  return recordPrefix + report.incidentId + (report.technicianOutcome === 'dismissed' ? '.held' : '.resolved');
+}
 export function readGapArchive(): GapReport[] {
   try {
-    const data: unknown = JSON.parse(localStorage.getItem(storageKey) ?? '[]');
-    return Array.isArray(data) ? data.slice(-100).map(sanitizeGapReport).filter((r): r is GapReport => !!r) : [];
+    const legacy: unknown = JSON.parse(localStorage.getItem(gapArchiveKey) ?? '[]');
+    const old = Array.isArray(legacy) ? legacy.slice(-100).map(sanitizeGapReport).filter((r): r is GapReport => !!r) : [];
+    const { records } = readStored();
+    return mergeGapReports(old, records.map(item => item.report)).map(report =>
+      localStorage.getItem(stalePrefix + report.incidentId) === '1' && report.captureStatus === 'captured_local'
+        ? { ...report, captureStatus: 'unavailable', captureKind: 'none' } : report);
   } catch { return []; }
 }
-export function saveGapArchive(reports: GapReport[]): boolean {
-  try { localStorage.setItem(storageKey, JSON.stringify(reports.slice(-100).map(sanitizeGapReport).filter(Boolean))); return true; }
-  catch { return false; }
-}
-export async function postGapReport(report: GapReport): Promise<GapReport | undefined> {
+export function saveGapRecord(raw: GapReport): boolean {
+  const report = sanitizeGapReport(raw);
+  if (!report) return false;
   try {
-    const response = await fetch('/connector/fullauto/gap', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(report), signal: AbortSignal.timeout(3000) });
+    const key = recordKey(report);
+    const previous = JSON.parse(localStorage.getItem(key) ?? 'null');
+    const old = sanitizeGapReport(previous?.report);
+    const next = mergeGapReports(old ? [old] : [], [report])[0];
+    localStorage.setItem(key, JSON.stringify({ at: Number.isFinite(previous?.at) ? previous.at : Date.now(), report: next }));
+    if (next.captureStatus === 'unavailable' && old?.captureStatus === 'captured_local') localStorage.setItem(stalePrefix + next.incidentId, '1');
+    // Keep a bounded archive. Prune only complete, older incident IDs from
+    // the observed snapshot; never rewrite an array containing another tab's records.
+    const { records, keys } = readStored();
+    const ids = Array.from(new Set(records.map(item => item.report.incidentId)));
+    const oldIds = new Set(ids.slice(0, Math.max(0, ids.length - 100)));
+    for (const id of oldIds) {
+      for (const suffix of ['.held', '.resolved']) {
+        const oldKey = recordPrefix + id + suffix;
+        if (keys.includes(oldKey)) localStorage.removeItem(oldKey);
+      }
+      localStorage.removeItem(stalePrefix + id);
+    }
+    return true;
+  } catch { return false; }
+}
+export function saveGapArchive(reports: GapReport[]): boolean {
+  return reports.slice(-100).map(saveGapRecord).every(Boolean);
+}
+export function invalidateGapCapture(report: GapReport): GapReport {
+  const next: GapReport = { ...report, captureStatus: 'unavailable', captureKind: 'none' };
+  try { localStorage.setItem(stalePrefix + report.incidentId, '1'); } catch { /* in-memory fallback */ }
+  saveGapRecord(next);
+  return next;
+}
+export async function postGapReport(report: GapReport, initial = false): Promise<GapReport | undefined> {
+  try {
+    const response = await fetch(initial ? '/connector/fullauto/gaps' : '/connector/fullauto/gap', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(initial ? { report } : report), keepalive: initial, signal: AbortSignal.timeout(3000) });
     if (!response.ok) return undefined;
     const result = await response.json();
     return result?.ok === true ? sanitizeGapReport(result.report) : undefined;
+  } catch { return undefined; }
+}
+export async function fetchGapState(): Promise<{ reports: GapReport[]; imageIds: string[] } | undefined> {
+  try {
+    const response = await fetch('/connector/fullauto/gaps', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: '{}', signal: AbortSignal.timeout(3000) });
+    if (!response.ok) return undefined;
+    const result = await response.json();
+    if (result?.ok !== true || !Array.isArray(result.reports) || !Array.isArray(result.imageIds)) return undefined;
+    return { reports: result.reports.slice(-100).map(sanitizeGapReport).filter((r: GapReport | undefined): r is GapReport => !!r),
+      imageIds: result.imageIds.slice(0, 16).filter((id: unknown): id is string => typeof id === 'string' &&
+        /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(id)) };
   } catch { return undefined; }
 }
 

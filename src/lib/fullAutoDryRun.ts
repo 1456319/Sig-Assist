@@ -46,7 +46,7 @@ export function sanitizeDryRunTrace(value: unknown): DryRunTrace | undefined {
         !oneOf(f.preview, ['none', 'present_or_unavailable', 'unknown'] as const) || !roleList(f.roles) || !roleList(f.unavailable) ||
         !oneOf(f.reason, reasons) || (i < r.frames.length - 1 && f.reason !== 'OK')) return undefined;
     frames.push({ expectedView: views[i], observedView: f.observedView, snapshotCode: f.snapshotCode,
-      identity: f.identity, preview: f.preview, roles: [...new Set(f.roles)], unavailable: [...new Set(f.unavailable)], reason: f.reason });
+      identity: f.identity, preview: f.preview, roles: Array.from(new Set<Frame['roles'][number]>(f.roles)), unavailable: Array.from(new Set<Frame['unavailable'][number]>(f.unavailable)), reason: f.reason });
   }
   const final = frames[frames.length - 1];
   if (r.state === 'ready_for_review' && (r.reason !== 'OK' || r.policyOutcome !== 'eligible' || frames.length !== 3 || frames.some(f => f.reason !== 'OK'))) return undefined;

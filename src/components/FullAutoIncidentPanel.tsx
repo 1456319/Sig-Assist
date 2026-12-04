@@ -1,6 +1,6 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { runSyntheticAdvancement, type SyntheticFixture, type SyntheticSnapshot, type UnexpectedStateReport } from '../lib/fullAutoSynthetic';
-import { gapExplanations, readGapArchive, saveGapArchive, sanitizeGapReport, postGapReport, captureLocalFixtureImage, type GapExplanation, type GapReport } from '../lib/fullAutoGap';
+import { gapExplanations, readGapArchive, saveGapRecord, mergeGapReports, isGapStorageKey, fetchGapState, invalidateGapCapture, diagnosticBuildId, sanitizeGapReport, postGapReport, captureLocalFixtureImage, type GapExplanation, type GapReport } from '../lib/fullAutoGap';
 import { dryRunRoutes, dryRunClocks, dryRunPolicies, dryRunFaults, runFixtureDryRun, dryRunHold, type DryRunInput, type DryRunTrace } from '../lib/fullAutoDryRun';
 import { reviewButtonClass } from './SigReviewPanel';
 
@@ -33,20 +33,64 @@ export function FullAutoIncidentPanel() {
   const [pending, setPending] = useState<UnexpectedStateReport>();
   const [explanation, setExplanation] = useState<GapExplanation>('other_or_unsure');
   const [archive, setArchive] = useState<GapReport[]>(readGapArchive);
+  const archiveRef = useRef(archive);
+  const refreshBusy = useRef(false);
   const [status, setStatus] = useState('');
   const [busy, setBusy] = useState(false);
   const fixtureRef = useRef<SyntheticFixture>();
   const active = useRef(false);
 
-  function archiveReport(report: GapReport): boolean {
-    // Merge latest storage with this tab's in-memory fallback before replacing
-    // this incident. A simultaneous browser-tab write is still not atomic.
-    const combined = new Map([...archive, ...readGapArchive()].map(item => [item.incidentId, item]));
-    combined.set(report.incidentId, report);
-    const next = [...combined.values()].slice(-100);
+  function updateArchive(...groups: GapReport[][]) {
+    const next = mergeGapReports(archiveRef.current, ...groups, readGapArchive());
+    archiveRef.current = next;
     setArchive(next);
-    return saveGapArchive(next);
   }
+
+  function archiveReport(report: GapReport): boolean {
+    const saved = saveGapRecord(report);
+    updateArchive([report]);
+    return saved;
+  }
+
+  function persistInitial(report: GapReport): boolean {
+    const saved = archiveReport(report);
+    // Start the best-effort keepalive POST before waiting for a decision.
+    // Never block the prompt on connector availability or overwrite a resolution.
+    void postGapReport(report, true).then(canonical => {
+      if (canonical?.incidentId === report.incidentId) archiveReport(canonical);
+    });
+    return saved;
+  }
+
+  async function refreshArchive() {
+    if (refreshBusy.current) return;
+    refreshBusy.current = true;
+    const capturedBefore = new Set(mergeGapReports(archiveRef.current, readGapArchive())
+      .filter(report => report.captureStatus === 'captured_local').map(report => report.incidentId));
+    try {
+      const state = await fetchGapState();
+      if (!state) return; // Offline is not evidence that the connector lost an image.
+      for (const report of state.reports) saveGapRecord(report);
+      const missing = new Set(Array.from(capturedBefore).filter(id => !state.imageIds.includes(id)));
+      const updated = mergeGapReports(archiveRef.current, state.reports, readGapArchive()).map(report =>
+        missing.has(report.incidentId) && report.captureStatus === 'captured_local' ? invalidateGapCapture(report) : report);
+      // Only reconcile captures that existed when this query began; a new
+      // incident created while the request was in flight must not be downgraded.
+      updateArchive(updated);
+      setPending(previous => previous && missing.has(previous.incidentId) && previous.captureStatus === 'captured_local'
+        ? { ...previous, captureStatus: 'unavailable' } : previous);
+    } finally { refreshBusy.current = false; }
+  }
+
+  useEffect(() => {
+    const onStorage = (event: StorageEvent) => { if (isGapStorageKey(event.key)) updateArchive(); };
+    const onFocus = () => { void refreshArchive(); };
+    window.addEventListener('storage', onStorage);
+    window.addEventListener('focus', onFocus);
+    const timer = window.setInterval(onFocus, 30000);
+    void refreshArchive();
+    return () => { window.removeEventListener('storage', onStorage); window.removeEventListener('focus', onFocus); window.clearInterval(timer); };
+  }, []);
 
   async function simulate() {
     if (active.current || pending) return;
@@ -57,9 +101,9 @@ export function FullAutoIncidentPanel() {
         reviewed: { quantity: 'fixture-after' }, explicitlyReviewed: true }, { captureOptIn });
       if (result.state === 'ready_for_review') { setStatus('Synthetic fixture ready for review. No real order was changed.'); return; }
       setExplanation('other_or_unsure'); setPending(result.report);
-      const held = sanitizeGapReport({ ...result.report, synthetic: true, explanation: 'other_or_unsure',
+      const held = sanitizeGapReport({ ...result.report, buildId: diagnosticBuildId(result.report.buildId), synthetic: true, explanation: 'other_or_unsure',
         technicianOutcome: 'dismissed', rereadStatus: 'not_requested' });
-      const saved = !!held && archiveReport(held);
+      const saved = !!held && persistInitial(held);
       setStatus('Held. Explain what happened before closing this synthetic incident.' +
         (saved ? ' Initial held report saved.' : ' Local storage unavailable; export before leaving.'));
     } catch { setStatus('Synthetic incident could not be prepared. No production action was attempted.'); }
@@ -78,9 +122,9 @@ export function FullAutoIncidentPanel() {
       }
       const report = dryRunHold(trace);
       setDryPending(true); setPending(report); setExplanation('other_or_unsure');
-      const held = sanitizeGapReport({ ...report, synthetic: true, dryRunTrace: trace, explanation: 'other_or_unsure',
+      const held = sanitizeGapReport({ ...report, buildId: diagnosticBuildId(report.buildId), synthetic: true, dryRunTrace: trace, explanation: 'other_or_unsure',
         technicianOutcome: 'dismissed', rereadStatus: 'not_requested' });
-      const saved = !!held && archiveReport(held);
+      const saved = !!held && persistInitial(held);
       setStatus('Dry-run held. Explain what happened.' + (saved ? ' Initial held report saved.' : ' Export before leaving.'));
     } catch { setStatus('Dry-run unavailable; no production operation attempted.'); }
     finally { active.current = false; setBusy(false); }
@@ -103,7 +147,7 @@ export function FullAutoIncidentPanel() {
           rereadStatus = 'observed';
         } catch { rereadStatus = 'unavailable'; }
       }
-      const report = sanitizeGapReport({ ...pending, synthetic: true, dryRunTrace: dryPending ? dryTrace : undefined, explanation, technicianOutcome: outcome, rereadStatus });
+      const report = sanitizeGapReport({ ...pending, buildId: diagnosticBuildId(pending.buildId), synthetic: true, dryRunTrace: dryPending ? dryTrace : undefined, explanation, technicianOutcome: outcome, rereadStatus });
       if (!report) { setStatus('Report did not meet the synthetic export contract. Incident remains open.'); return; }
       const local = archiveReport(report);
       const bridge = await postGapReport(report);
@@ -117,7 +161,7 @@ export function FullAutoIncidentPanel() {
   }
 
   function exportGaps() {
-    const records = archive.map(sanitizeGapReport).filter(Boolean);
+    const records = mergeGapReports(archiveRef.current, readGapArchive());
     const url = URL.createObjectURL(new Blob([JSON.stringify({ schemaVersion: 1, synthetic: true, reports: records, latestDryRun: dryTrace }, null, 2)], { type: 'application/json' }));
     const a = document.createElement('a'); a.href = url; a.download = 'sig-assist-synthetic-gap-notes.json'; a.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
@@ -130,7 +174,7 @@ export function FullAutoIncidentPanel() {
       <fieldset className="space-y-2 rounded border p-2" disabled={busy || !!pending}>
         <legend className="font-semibold text-sm">Passive workflow-snapshot dry-run</legend>
         <p className="text-xs">Scripted observations only. Cutoff choices are fictional test rules, not pharmacy policy. No live workflow scan, route selection or UI action occurs.</p>
-        <label className="block text-sm">Fixture route <select aria-label="Fixture route" value={dryInput.route} onChange={e => setDryInput(v => ({ ...v, route: e.target.value as DryRunInput['route'] }))}>{dryRunRoutes.map(v => <option key={v} value={v}>{v.replaceAll('_', ' ')}</option>)}</select></label>
+        <label className="block text-sm">Fixture route <select aria-label="Fixture route" value={dryInput.route} onChange={e => setDryInput(v => ({ ...v, route: e.target.value as DryRunInput['route'] }))}>{dryRunRoutes.map(v => <option key={v} value={v}>{v.replace(/_/g, ' ')}</option>)}</select></label>
         <label className="block text-sm">Fixture clock <select aria-label="Fixture clock" value={dryInput.clock} onChange={e => setDryInput(v => ({ ...v, clock: e.target.value as DryRunInput['clock'] }))}>{dryRunClocks.map(v => <option key={v}>{v}</option>)}</select></label>
         <label className="block text-sm">Fixture cutoff rule <select aria-label="Fixture cutoff rule" value={dryInput.policy} onChange={e => setDryInput(v => ({ ...v, policy: e.target.value as DryRunInput['policy'] }))}>{dryRunPolicies.map(v => <option key={v}>{v}</option>)}</select></label>
         <label className="block text-sm">Fixture fault <select aria-label="Fixture fault" value={dryInput.fault} onChange={e => setDryInput(v => ({ ...v, fault: e.target.value as DryRunInput['fault'] }))}>{dryRunFaults.map(v => <option key={v}>{v}</option>)}</select></label>
@@ -162,6 +206,7 @@ export function FullAutoIncidentPanel() {
         </div>
       </div>}
       <p role="status" className="text-sm">{status}</p>
+      <button type="button" className={reviewButtonClass} onClick={() => void refreshArchive()}>Refresh synthetic gap archive</button>
       <button type="button" className={reviewButtonClass} disabled={(!archive.length && !dryTrace) || busy} onClick={exportGaps}>Export synthetic gap notes ({archive.length})</button>
     </section>
   </details>;

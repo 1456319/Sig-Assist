@@ -121,7 +121,7 @@ export async function runSyntheticAdvancement(fixture: SyntheticFixture, plan: P
     // Text evidence remains useful even if local capture or journal fails.
     // A timed-out write may still be in flight; never capture or retry it.
     if (fixture.kind === 'synthetic-fixture' && options.captureOptIn && captureEligible && !writeUncertain && fixture.captureLocal) {
-      try { report.captureStatus = await bounded(signal => fixture.captureLocal!(report.incidentId, signal), 1000) ? 'captured_local' : 'unavailable'; }
+      try { report.captureStatus = await bounded(signal => fixture.captureLocal!(report.incidentId, signal), 4000) ? 'captured_local' : 'unavailable'; }
       catch { report.captureStatus = 'failed'; }
     }
     if (fixture.kind === 'synthetic-fixture' && fixture.explain) {

@@ -19,6 +19,16 @@ const loadedDesktopBuildId = (async () => {
 export async function desktopBuildId() { return loadedDesktopBuildId; }
 // Read-only advancement fingerprint: do not compile or launch a helper during
 // health/preflight. A missing or replaced artifact must not grant write access.
+let pinnedHelperId;
+export function createHelperArtifactPin() {
+  let pinned;
+  return digest => {
+    if (typeof digest !== 'string' || !/^[a-f0-9]{64}$/i.test(digest)) return null;
+    if (pinned === undefined) pinned = digest;
+    return digest === pinned ? pinned : null;
+  };
+}
+const pinArtifact = createHelperArtifactPin();
 export async function advancementHelperId() {
   if (process.platform !== 'win32') return null;
   try {
@@ -29,7 +39,10 @@ export async function advancementHelperId() {
     if (!root) return null;
     const hash = createHash('sha256').update(source).digest('hex').slice(0, 20);
     const exe = path.join(root, 'Sig-Assist', 'desktop', hash, 'SigAssist.FrameworkDesktop.exe');
-    return createHash('sha256').update(await readFile(exe)).digest('hex');
+    const digest = createHash('sha256').update(await readFile(exe)).digest('hex');
+    const verified = pinArtifact(digest);
+    if (verified) pinnedHelperId = verified;
+    return verified;
   } catch { return null; }
 }
 const failureReasons = new Set(['HELPER_TIMEOUT', 'INVALID_OUTPUT', 'HELPER_PROCESS_EXIT', 'HELPER_STARTUP_FAILED', 'UNKNOWN_FAILURE']);
@@ -84,6 +97,16 @@ export async function helperExecutable() {
   })();
   try { return await compiling; } catch (error) { compiling = undefined; throw error; }
 }
+// The source-bound cache artifact is pinned on first observation in this
+// process. Recheck immediately before and after fixture-only dispatch; this
+// is change detection, not code signing or an atomic OS launch guarantee.
+export async function runPinnedFixtureCapture({ expected, readDigest, execute }) {
+  try {
+    if (typeof expected !== 'string' || !/^[a-f0-9]{64}$/i.test(expected) || await readDigest() !== expected) return null;
+    const result = await execute();
+    return await readDigest() === expected ? result : null;
+  } catch { return null; }
+}
 // Capture an isolated fixture rendering only. Do not build or launch an
 // unknown external window; an absent compiled helper is a nonfatal hold.
 export async function captureSyntheticIncidentImage(scenario) {
@@ -97,7 +120,10 @@ export async function captureSyntheticIncidentImage(scenario) {
     const hash = createHash('sha256').update(source).digest('hex').slice(0, 20);
     const exe = path.join(root, 'Sig-Assist', 'desktop', hash, 'SigAssist.FrameworkDesktop.exe');
     await access(exe);
-    const result = JSON.parse(await executeDesktopHelper(exe, [], JSON.stringify({ action: 'synthetic-incident-image', scenario }), 650));
+    const expected = await advancementHelperId();
+    if (!expected || expected !== pinnedHelperId) return null;
+    const result = await runPinnedFixtureCapture({ expected, readDigest: async () => createHash('sha256').update(await readFile(exe)).digest('hex'),
+      execute: async () => JSON.parse(await executeDesktopHelper(exe, [], JSON.stringify({ action: 'synthetic-incident-image', scenario }), 3000)) });
     if (result?.ok !== true || result.code !== 'SYNTHETIC_FIXTURE_RENDER' || typeof result.png !== 'string' || result.png.length > 350000) return null;
     return Buffer.from(result.png, 'base64');
   } catch { return null; }
