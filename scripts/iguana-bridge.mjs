@@ -231,8 +231,40 @@ async function executeQuery(config, { fetchImpl, signal, siteProfile, discoveryT
   return { ...result, authSource, error: result.ok ? undefined : unavailableMessage };
 }
 
+// Only fixed codes and build fingerprints may leave the synthetic incident panel.
+export function sanitizeFullAutoGap(raw) {
+  const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i;
+  const choices = {
+    phase: ['observe', 'preflight', 'write', 'readback', 'final'],
+    reason: ['INVALID_PLAN', 'IDENTITY_CHANGED', 'UNSUPPORTED_PAGE', 'FOCUS_OR_MODAL', 'FIELD_CHANGED', 'READ_FAILED', 'WRITE_UNCERTAIN', 'READBACK_FAILED', 'BUDGET_EXPIRED', 'CUTOFF_POLICY_UNKNOWN'],
+    observedPage: ['rx_entry', 'modal', 'unknown'], lastVerifiedPage: ['rx_entry', 'modal', 'unknown'],
+    identityStatus: ['verified', 'changed', 'unknown'],
+    captureStatus: ['not_requested', 'unavailable', 'failed', 'captured_local'],
+    technicianOutcome: ['inspect_manually', 'abandon', 'request_fresh_read', 'dismissed'],
+    explanation: ['unmapped_screen', 'unexpected_modal', 'route_policy_unknown', 'focus_changed', 'field_recalculated', 'write_uncertain', 'other_or_unsure'],
+    rereadStatus: ['not_requested', 'observed', 'unavailable'],
+  };
+  if (!raw || raw.schemaVersion !== 1 || raw.synthetic !== true || typeof raw.incidentId !== 'string' || !uuid.test(raw.incidentId) ||
+      typeof raw.appVersion !== 'string' || !/^\d+\.\d+\.\d+$/.test(raw.appVersion) ||
+      typeof raw.buildId !== 'string' || !/^[a-f0-9]{64}$/i.test(raw.buildId) ||
+      Object.entries(choices).some(([key, values]) => !values.includes(raw[key])) ||
+      typeof raw.writeAttempted !== 'boolean' || typeof raw.writeUncertain !== 'boolean' ||
+      !Number.isFinite(raw.elapsedMs) || raw.elapsedMs < 0 || !Number.isFinite(raw.budgetMs) || raw.budgetMs < 1 || raw.budgetMs > 30000) return null;
+  const roles = ['quantity', 'daysSupply', 'startDate', 'deliveryDate'];
+  const list = value => Array.isArray(value) && value.length <= roles.length && value.every(role => roles.includes(role));
+  if (!list(raw.verifiedRoles) || !list(raw.pendingRoles) || raw.verifiedRoles.some(role => raw.pendingRoles.includes(role))) return null;
+  return { schemaVersion: 1, synthetic: true, incidentId: raw.incidentId, appVersion: raw.appVersion, buildId: raw.buildId,
+    expectedPage: 'rx_entry', ...Object.fromEntries(Object.keys(choices).map(key => [key, raw[key]])),
+    elapsedMs: Math.min(60000, Math.round(raw.elapsedMs)), budgetMs: Math.round(raw.budgetMs),
+    verifiedRoles: [...new Set(raw.verifiedRoles)], pendingRoles: [...new Set(raw.pendingRoles)],
+    writeAttempted: raw.writeAttempted, writeUncertain: raw.writeUncertain };
+}
+
 export function createBridge({ htmlPath = defaultHtmlPath(), fetchImpl = fetch, timeoutMs = 20000, discoveryTimeoutMs = 3000, siteProfile = loadSiteProfile(), startup = {}, desktop = createDesktopSession(), journal = createPilotJournal({ baseDirs: pilotLogDirectories() }), observationIntervalMs = 5000, observerOptions = {}, readDesktopBuildId = desktopBuildId, readAdvancementHelperId = advancementHelperId } = {}) {
   const connectorInstanceId = randomUUID();
+  // Session-local, bounded, allowlisted synthetic gap records. Browser archive
+  // persists sanitized records separately; no clinical journal/payload reuse.
+  const fullAutoGapReports = new Map();
   async function advancementIdentity() {
     const { profile } = await portablePage(htmlPath);
     return { protocolVersion: 1, connectorInstanceId, bridgeBuildId, desktopBuildId: await readDesktopBuildId(), advancementHelperId: await readAdvancementHelperId(), appVersion: profile.ok ? profile.appVersion ?? null : null, buildId: profile.ok ? profile.buildId ?? null : null };
@@ -315,6 +347,21 @@ export function createBridge({ htmlPath = defaultHtmlPath(), fetchImpl = fetch, 
         if (response.headersSent) response.destroy();
         else send(400, { ...journal.status(), ok: false, error: 'Pilot logging operation failed. Check recording status and the configured file destination.' });
       }
+      return;
+    }
+    if (request.method === 'POST' && ['/connector/fullauto/gap', '/connector/fullauto/gaps'].includes(request.url)) {
+      if (request.headers['content-type'] !== 'application/json' || (request.headers.origin && request.headers.origin !== `http://${request.headers.host}`) || request.headers['sec-fetch-site'] === 'cross-site') {
+        send(403, { ok: false }); return;
+      }
+      try {
+        const body = JSON.parse(await limitedText(request, 8192));
+        if (request.url.endsWith('/gaps')) { send(200, { ok: true, reports: [...fullAutoGapReports.values()] }); return; }
+        const report = sanitizeFullAutoGap(body);
+        if (!report) { send(400, { ok: false }); return; }
+        fullAutoGapReports.set(report.incidentId, report);
+        while (fullAutoGapReports.size > 100) fullAutoGapReports.delete(fullAutoGapReports.keys().next().value);
+        send(200, { ok: true, report });
+      } catch { send(400, { ok: false }); }
       return;
     }
     if (request.method === 'POST' && request.url === '/connector/desktop/advancement-check') {

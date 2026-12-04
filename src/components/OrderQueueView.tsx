@@ -19,6 +19,7 @@ import { DiscrepancyArchive } from './DiscrepancyArchive';
 import { IguanaConnectorPanel } from './IguanaConnectorPanel';
 import { matchesOrderQuery } from '../lib/orderSearch';
 import { AdministrationTimes, FrameworkTransfer } from './FrameworkDesktop';
+import { FullAutoIncidentPanel } from './FullAutoIncidentPanel';
 import type { FrameworkDetection } from '../lib/frameworkDesktop';
 import { orderDatasetInput, queueSigSample } from '../lib/sigDatasetCapture';
 import { SigDatasetConfirmation } from './SigDatasetPanel';
@@ -230,6 +231,7 @@ export function OrderQueueView() {
       onSearchChange={value => { setQuery(value); setSelectedId(undefined); setReviseId(undefined); setForm(emptySource); }}
       onLookupStart={() => { setSelectedId(undefined); setReviseId(undefined); setForm(emptySource); }}
       onSelect={id => { if (!query.trim()) setSelectedId(current => current ?? id); }} />
+    <FullAutoIncidentPanel />
     <div className="grid lg:grid-cols-[280px_minmax(0,1fr)] gap-5">
       <section aria-label="Orders" className="space-y-3">
         <h3 className="font-semibold">Choose the matching E‑Rx</h3>

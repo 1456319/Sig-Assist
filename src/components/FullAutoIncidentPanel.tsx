@@ -1,0 +1,109 @@
+import { useRef, useState } from 'react';
+import { runSyntheticAdvancement, type SyntheticFixture, type SyntheticSnapshot, type UnexpectedStateReport } from '../lib/fullAutoSynthetic';
+import { gapExplanations, readGapArchive, saveGapArchive, sanitizeGapReport, postGapReport, type GapExplanation, type GapReport } from '../lib/fullAutoGap';
+import { reviewButtonClass } from './SigReviewPanel';
+
+const scenarios = [
+  ['unmapped_screen', 'Unmapped screen'], ['unexpected_modal', 'Unexpected modal'],
+  ['route_policy_unknown', 'Unknown cutoff rule'], ['write_uncertain', 'Uncertain write'],
+  ['field_recalculated', 'Field recalculation'], ['focus_changed', 'Focus loss'],
+] as const;
+type Scenario = typeof scenarios[number][0];
+function makeFixture(scenario: Scenario): SyntheticFixture {
+  const snapshot: SyntheticSnapshot = {
+    identity: 'fixture-only', page: scenario === 'unmapped_screen' ? 'unknown' : scenario === 'unexpected_modal' ? 'modal' : 'rx_entry',
+    ownedVisible: true, focusVerified: scenario !== 'focus_changed', routePolicyKnown: scenario !== 'route_policy_unknown',
+    fields: { quantity: scenario === 'field_recalculated' ? 'fixture-changed' : 'fixture-before' },
+  };
+  return { kind: 'synthetic-fixture', read: async () => ({ ...snapshot, fields: { ...snapshot.fields } }),
+    write: async (role, value) => {
+      snapshot.fields[role] = value;
+      if (scenario === 'write_uncertain') throw new Error('Synthetic failure');
+    } };
+}
+
+export function FullAutoIncidentPanel() {
+  const [scenario, setScenario] = useState<Scenario>('unmapped_screen');
+  const [captureOptIn, setCaptureOptIn] = useState(false);
+  const [pending, setPending] = useState<UnexpectedStateReport>();
+  const [explanation, setExplanation] = useState<GapExplanation>('other_or_unsure');
+  const [archive, setArchive] = useState<GapReport[]>(readGapArchive);
+  const [status, setStatus] = useState('');
+  const [busy, setBusy] = useState(false);
+  const fixtureRef = useRef<SyntheticFixture>();
+  const active = useRef(false);
+
+  async function simulate() {
+    if (active.current || pending) return;
+    active.current = true; setBusy(true); setStatus('');
+    try {
+      const fixture = makeFixture(scenario); fixtureRef.current = fixture;
+      const result = await runSyntheticAdvancement(fixture, { identity: 'fixture-only', baseline: { quantity: 'fixture-before' },
+        reviewed: { quantity: 'fixture-after' }, explicitlyReviewed: true }, { captureOptIn });
+      if (result.state === 'ready_for_review') { setStatus('Synthetic fixture ready for review. No real order was changed.'); return; }
+      setExplanation(scenario); setPending(result.report);
+      setStatus('Held. Explain what happened before closing this synthetic incident.');
+    } catch { setStatus('Synthetic incident could not be prepared. No production action was attempted.'); }
+    finally { active.current = false; setBusy(false); }
+  }
+
+  async function resolve(outcome: UnexpectedStateReport['technicianOutcome']) {
+    if (active.current || !pending) return;
+    active.current = true; setBusy(true);
+    try {
+      let rereadStatus: GapReport['rereadStatus'] = 'not_requested';
+      if (outcome === 'request_fresh_read') {
+        try {
+          if (!fixtureRef.current) throw new Error();
+          await fixtureRef.current.read(AbortSignal.timeout(1000));
+          rereadStatus = 'observed';
+        } catch { rereadStatus = 'unavailable'; }
+      }
+      const report = sanitizeGapReport({ ...pending, synthetic: true, explanation, technicianOutcome: outcome, rereadStatus });
+      if (!report) { setStatus('Report did not meet the synthetic export contract. Incident remains open.'); return; }
+      const next = [...archive.filter(item => item.incidentId !== report.incidentId), report].slice(-100);
+      setArchive(next);
+      const local = saveGapArchive(next);
+      const bridge = await postGapReport(report);
+      setPending(undefined); fixtureRef.current = undefined;
+      setStatus((local ? 'Gap saved in this browser.' : 'Browser storage unavailable; export the in-memory archive before leaving.') +
+        (bridge ? ' Connector recorded the gap.' : ' Connector record unavailable.') +
+        (outcome === 'request_fresh_read' ? ' Read-only fixture observation completed or unavailable; no write retried.' :
+          outcome === 'inspect_manually' ? ' Manual workflow remains separate.' : ' Synthetic attempt stopped.'));
+    } finally { active.current = false; setBusy(false); }
+  }
+
+  function exportGaps() {
+    const records = archive.map(sanitizeGapReport).filter(Boolean);
+    const url = URL.createObjectURL(new Blob([JSON.stringify({ schemaVersion: 1, synthetic: true, reports: records }, null, 2)], { type: 'application/json' }));
+    const a = document.createElement('a'); a.href = url; a.download = 'sig-assist-synthetic-gap-notes.json'; a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  return <details className="rounded-lg border p-3 space-y-3">
+    <summary className="cursor-pointer font-semibold">FullAuto Stage 2 · synthetic incident lab</summary>
+    <section aria-label="Synthetic FullAuto incident lab" className="space-y-3">
+      <p className="text-sm">Synthetic fixtures only. This panel never reads or writes a real prescription, advances Framework, or saves/submits an order.</p>
+      <label className="block text-sm">Synthetic scenario <select aria-label="Synthetic scenario" value={scenario} disabled={busy || !!pending} onChange={e => setScenario(e.target.value as Scenario)}>
+        {scenarios.map(([id, title]) => <option key={id} value={id}>{title}</option>)}
+      </select></label>
+      <label className="flex gap-2 text-sm"><input type="checkbox" checked={captureOptIn} disabled={busy || !!pending} onChange={e => setCaptureOptIn(e.target.checked)} />Opt in to local synthetic fixture image (never real desktop pixels)</label>
+      <button type="button" className={reviewButtonClass} disabled={busy || !!pending} onClick={() => void simulate()}>Run synthetic incident</button>
+      {pending && <div role="alert" className="rounded border border-amber-500 p-3 space-y-2">
+        <h4 className="font-semibold">Explain what happened</h4>
+        <p>Reason: {pending.reason}. {pending.writeUncertain ? 'Write outcome unknown. Do not retry.' : 'No further writes will occur.'} Capture: {pending.captureStatus}.</p>
+        <label className="block text-sm">Gap explanation <select aria-label="Gap explanation" value={explanation} disabled={busy} onChange={e => setExplanation(e.target.value as GapExplanation)}>
+          {gapExplanations.map(([id, title]) => <option key={id} value={id}>{title}</option>)}
+        </select></label>
+        <p className="text-xs">Use the structured explanation only. No names, identifiers, directions, free text, or workstation details are collected.</p>
+        <div className="flex flex-wrap gap-2">
+          <button type="button" className={reviewButtonClass} disabled={busy} onClick={() => void resolve('request_fresh_read')}>Re-read fixture (no retry)</button>
+          <button type="button" className={reviewButtonClass} disabled={busy} onClick={() => void resolve('inspect_manually')}>Continue manually</button>
+          <button type="button" className={reviewButtonClass} disabled={busy} onClick={() => void resolve('abandon')}>Stop and save gap</button>
+        </div>
+      </div>}
+      <p role="status" className="text-sm">{status}</p>
+      <button type="button" className={reviewButtonClass} disabled={!archive.length || busy} onClick={exportGaps}>Export synthetic gap notes ({archive.length})</button>
+    </section>
+  </details>;
+}

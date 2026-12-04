@@ -5,12 +5,13 @@ export type SyntheticDraftRole = typeof syntheticDraftRoles[number];
 type Page = 'rx_entry' | 'modal' | 'unknown';
 type Outcome = 'inspect_manually' | 'abandon' | 'request_fresh_read' | 'dismissed';
 type Reason = 'INVALID_PLAN' | 'IDENTITY_CHANGED' | 'UNSUPPORTED_PAGE' | 'FOCUS_OR_MODAL' |
-  'FIELD_CHANGED' | 'READ_FAILED' | 'WRITE_UNCERTAIN' | 'READBACK_FAILED' | 'BUDGET_EXPIRED';
+  'FIELD_CHANGED' | 'READ_FAILED' | 'WRITE_UNCERTAIN' | 'READBACK_FAILED' | 'BUDGET_EXPIRED' | 'CUTOFF_POLICY_UNKNOWN';
 type Phase = 'observe' | 'preflight' | 'write' | 'readback' | 'final';
 type Fields = Partial<Record<SyntheticDraftRole, string>>;
 export interface SyntheticSnapshot {
   identity: string; page: Page; ownedVisible: boolean; focusVerified: boolean;
   fields: Fields;
+  routePolicyKnown?: boolean;
 }
 export interface UnexpectedStateReport {
   schemaVersion: 1; incidentId: string; appVersion: string; buildId: string;
@@ -80,6 +81,7 @@ export async function runSyntheticAdvancement(fixture: SyntheticFixture, plan: P
     if (observedPage !== 'rx_entry') throw new Held('UNSUPPORTED_PAGE');
     if (snapshot.ownedVisible !== true || snapshot.focusVerified !== true) throw new Held('FOCUS_OR_MODAL');
     captureEligible = true;
+    if (snapshot.routePolicyKnown === false) throw new Held('CUTOFF_POLICY_UNKNOWN');
     for (const role of roles) {
       if (snapshot.fields?.[role] !== observedExpected[role]) throw new Held(failure === 'READBACK_FAILED' ? failure : 'FIELD_CHANGED');
     }
@@ -132,6 +134,6 @@ export async function runSyntheticAdvancement(fixture: SyntheticFixture, plan: P
         report.journalStatus = 'written';
       } catch { report.journalStatus = 'failed'; }
     }
-    return { state: reason === 'INVALID_PLAN' || reason === 'UNSUPPORTED_PAGE' ? 'needs_review' : 'held', report };
+    return { state: reason === 'INVALID_PLAN' || reason === 'UNSUPPORTED_PAGE' || reason === 'CUTOFF_POLICY_UNKNOWN' ? 'needs_review' : 'held', report };
   }
 }
