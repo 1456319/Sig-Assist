@@ -2,9 +2,29 @@
 import { describe, expect, it, vi } from 'vitest';
 import { probeAdvancementIdentity } from '../src/lib/frameworkDesktop';
 // @ts-expect-error Native Node module is deliberately dependency-free.
-import { createDesktopSession, executeDesktopHelper, runDesktopHelper } from '../scripts/framework-desktop.mjs';
+import { createDesktopSession, executeDesktopHelper, runDesktopHelper, createHelperArtifactPin, runPinnedFixtureCapture } from '../scripts/framework-desktop.mjs';
 
 const detection = () => ({ ok: true, pon: 'SYNTHETIC-PON', pons: ['SYNTHETIC-PON'], fields: { sig: { id: 'edit-1', value: 'OLD', label: 'SIG' }, times: { id: 'edit-2', value: '0800', label: 'Administration times' } }, binding: { pid: 7, started: '123', window: 'window-1', pon: 'SYNTHETIC-PON' } });
+describe('synthetic capture artifact pin', () => {
+  it('pins the first full digest and rejects missing or swapped executable fingerprints', () => {
+    const pin = createHelperArtifactPin();
+    const a = 'a'.repeat(64), b = 'b'.repeat(64);
+    expect(pin('unavailable')).toBeNull();
+    expect(pin(a)).toBe(a);
+    expect(pin(b)).toBeNull();
+    expect(pin(a)).toBe(a);
+  });
+  it('never dispatches a mismatched helper and discards output if the digest changes during capture', async () => {
+    const a = 'a'.repeat(64), b = 'b'.repeat(64);
+    const execute = vi.fn(async () => ({ ok: true, png: 'synthetic' }));
+    expect(await runPinnedFixtureCapture({ expected: a, readDigest: async () => b, execute })).toBeNull();
+    expect(execute).not.toHaveBeenCalled();
+    const readDigest = vi.fn().mockResolvedValueOnce(a).mockResolvedValueOnce(b);
+    expect(await runPinnedFixtureCapture({ expected: a, readDigest, execute })).toBeNull();
+    expect(execute).toHaveBeenCalledTimes(1);
+    expect(await runPinnedFixtureCapture({ expected: a, readDigest: async () => a, execute })).toEqual({ ok: true, png: 'synthetic' });
+  });
+});
 describe('desktop helper failure origins', () => {
   it('classifies process timeouts, nonzero exits and startup errors before observation redaction', async () => {
     await expect(executeDesktopHelper(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], '', 25)).rejects.toMatchObject({ failureReason: 'HELPER_TIMEOUT', helperDurationMs: expect.any(Number) });

@@ -93,7 +93,8 @@ function recordKey(report: GapReport) {
 }
 export function readGapArchive(): GapReport[] {
   try {
-    const legacy: unknown = JSON.parse(localStorage.getItem(gapArchiveKey) ?? '[]');
+    let legacy: unknown;
+    try { legacy = JSON.parse(localStorage.getItem(gapArchiveKey) ?? '[]'); } catch { legacy = []; }
     const old = Array.isArray(legacy) ? legacy.slice(-100).map(sanitizeGapReport).filter((r): r is GapReport => !!r) : [];
     const { records } = readStored();
     return mergeGapReports(old, records.map(item => item.report)).map(report =>
@@ -106,7 +107,8 @@ export function saveGapRecord(raw: GapReport): boolean {
   if (!report) return false;
   try {
     const key = recordKey(report);
-    const previous = JSON.parse(localStorage.getItem(key) ?? 'null');
+    let previous;
+    try { previous = JSON.parse(localStorage.getItem(key) ?? 'null'); } catch { previous = null; }
     const old = sanitizeGapReport(previous?.report);
     const next = mergeGapReports(old ? [old] : [], [report])[0];
     localStorage.setItem(key, JSON.stringify({ at: Number.isFinite(previous?.at) ? previous.at : Date.now(), report: next }));

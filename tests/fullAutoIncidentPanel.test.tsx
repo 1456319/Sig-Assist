@@ -1,13 +1,29 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { FullAutoIncidentPanel } from '../src/components/FullAutoIncidentPanel';
-import { readGapArchive, sanitizeGapReport } from '../src/lib/fullAutoGap';
+import { readGapArchive, sanitizeGapReport, saveGapRecord, diagnosticBuildId, gapArchiveKey, type GapReport } from '../src/lib/fullAutoGap';
 
+const emptyState = { ok: true, reports: [], imageIds: [] };
+function gapResponse(url: string, init?: RequestInit) {
+  const body = JSON.parse(String(init?.body ?? '{}'));
+  return url.endsWith('/gaps') && !body.report
+    ? emptyState : { ok: true, report: body.report ?? body };
+}
+function meaningfulCalls(calls: unknown[][]) {
+  return calls.filter(([url, init]) => !(url === '/connector/fullauto/gaps' && (init as RequestInit)?.body === '{}'));
+}
+const heldFixture = (incidentId: string, captureStatus: GapReport['captureStatus'] = 'not_requested'): GapReport => ({
+  schemaVersion: 1, synthetic: true, incidentId, appVersion: __SIG_ASSIST_VERSION__, buildId: __SIG_ASSIST_BUILD__,
+  phase: 'observe', reason: 'FIELD_CHANGED', expectedPage: 'rx_entry', observedPage: 'rx_entry', lastVerifiedPage: 'unknown',
+  identityStatus: 'verified', verifiedRoles: [], pendingRoles: ['quantity'], elapsedMs: 1, budgetMs: 5000,
+  writeAttempted: false, writeUncertain: false, captureStatus, captureKind: captureStatus === 'captured_local' ? 'synthetic_fixture_render' : 'none',
+  technicianOutcome: 'dismissed', explanation: 'other_or_unsure', rereadStatus: 'not_requested',
+});
 beforeEach(() => { localStorage.clear(); });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 describe('FullAuto synthetic incident panel', () => {
   it('holds an unknown cutoff, records a structured explanation and rereads without retry', async () => {
-    const fetcher = vi.fn(async (_url: string, init?: RequestInit) => new Response(JSON.stringify({ ok: true, report: JSON.parse(String(init?.body)) })));
+    const fetcher = vi.fn(async (url: string, init?: RequestInit) => new Response(JSON.stringify(gapResponse(url, init))));
     vi.stubGlobal('fetch', fetcher);
     render(<FullAutoIncidentPanel />);
     fireEvent.click(screen.getByText('FullAuto Stage 2 · synthetic incident lab'));
@@ -22,7 +38,9 @@ describe('FullAuto synthetic incident panel', () => {
     await waitFor(() => expect(readGapArchive()[0]?.technicianOutcome).toBe('request_fresh_read'));
     expect(readGapArchive()[0]).toMatchObject({ synthetic: true, reason: 'CUTOFF_POLICY_UNKNOWN', explanation: 'route_policy_unknown',
       technicianOutcome: 'request_fresh_read', rereadStatus: 'observed', writeAttempted: false });
-    expect(fetcher.mock.calls).toHaveLength(1);
+    expect(meaningfulCalls(fetcher.mock.calls).map(([url]) => url)).toEqual(['/connector/fullauto/gaps', '/connector/fullauto/gap']);
+    expect(JSON.parse(String(meaningfulCalls(fetcher.mock.calls)[0][1] && (meaningfulCalls(fetcher.mock.calls)[0][1] as RequestInit).body)).report.technicianOutcome).toBe('dismissed');
+    expect((meaningfulCalls(fetcher.mock.calls)[0][1] as RequestInit).keepalive).toBe(true);
     expect(screen.getByRole('button', { name: 'Export synthetic gap notes (1)' })).toBeTruthy();
     expect(sanitizeGapReport({ ...readGapArchive()[0], arbitrary: 'private-canary' })).not.toHaveProperty('arbitrary');
   });
@@ -39,7 +57,7 @@ describe('FullAuto synthetic incident panel', () => {
   });
   it('offers opt-in fixture rendering but holds when capture is unavailable', async () => {
     const fetcher = vi.fn(async (url: string, init?: RequestInit) => new Response(JSON.stringify(
-      url.endsWith('/fixture-image') ? { ok: false, code: 'CAPTURE_UNAVAILABLE' } : { ok: true, report: JSON.parse(String(init?.body)) })));
+      url.endsWith('/fixture-image') ? { ok: false, code: 'CAPTURE_UNAVAILABLE' } : gapResponse(url, init))));
     vi.stubGlobal('fetch', fetcher);
     render(<FullAutoIncidentPanel />);
     fireEvent.click(screen.getByText('FullAuto Stage 2 · synthetic incident lab'));
@@ -47,14 +65,14 @@ describe('FullAuto synthetic incident panel', () => {
     fireEvent.click(screen.getByLabelText(/Opt in to local synthetic fixture image/));
     fireEvent.click(screen.getByRole('button', { name: 'Run synthetic incident' }));
     await screen.findByText(/Capture: unavailable/);
-    expect(fetcher.mock.calls[0][0]).toBe('/connector/fullauto/fixture-image');
+    expect(meaningfulCalls(fetcher.mock.calls)[0][0]).toBe('/connector/fullauto/fixture-image');
     expect(screen.queryByText('View local synthetic fixture rendering')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Continue manually' }));
     await screen.findByText(/Manual workflow remains separate/);
     expect(readGapArchive()[0]).toMatchObject({ captureStatus: 'unavailable', technicianOutcome: 'inspect_manually' });
   });
   it('never requests an image for a modal or uncertain write, even with opt-in', async () => {
-    const fetcher = vi.fn(async (_url: string, init?: RequestInit) => new Response(JSON.stringify({ ok: true, report: JSON.parse(String(init?.body)) })));
+    const fetcher = vi.fn(async (url: string, init?: RequestInit) => new Response(JSON.stringify(gapResponse(url, init))));
     vi.stubGlobal('fetch', fetcher);
     render(<FullAutoIncidentPanel />);
     fireEvent.click(screen.getByText('FullAuto Stage 2 · synthetic incident lab'));
@@ -62,10 +80,10 @@ describe('FullAuto synthetic incident panel', () => {
     fireEvent.click(screen.getByLabelText(/Opt in to local synthetic fixture image/));
     fireEvent.click(screen.getByRole('button', { name: 'Run synthetic incident' }));
     await screen.findByText(/Capture: unavailable/);
-    expect(fetcher).not.toHaveBeenCalled();
+    expect(meaningfulCalls(fetcher.mock.calls).map(([url]) => url)).toEqual(['/connector/fullauto/gaps']);
     fireEvent.click(screen.getByRole('button', { name: 'Stop and save gap' }));
     await screen.findByText(/Connector recorded the gap/);
-    expect(fetcher.mock.calls.every(([url]) => url === '/connector/fullauto/gap')).toBe(true);
+    expect(meaningfulCalls(fetcher.mock.calls).map(([url]) => url)).toEqual(['/connector/fullauto/gaps', '/connector/fullauto/gap']);
   });
   it('shows the passive route hold, preserves the state trace and does not dispatch any write', async () => {
     const frame = { expectedView: 'directions', observedView: 'directions', snapshotCode: 'OK', identity: 'verified',
@@ -73,7 +91,7 @@ describe('FullAuto synthetic incident panel', () => {
     const trace = { schemaVersion: 1, synthetic: true, route: 'morning', clock: 'before', policy: 'unknown', fault: 'none',
       policyOutcome: 'unknown', frames: [frame], state: 'held', reason: 'CUTOFF_POLICY_UNKNOWN', elapsedMs: 2, writeAttempted: false, writeUncertain: false };
     const fetcher = vi.fn(async (url: string, init?: RequestInit) => new Response(JSON.stringify(
-      url.endsWith('/dry-run') ? { ok: true, result: { ...trace, canary: 'PRIVATE-CANARY' } } : { ok: true, report: JSON.parse(String(init?.body)) })));
+      url.endsWith('/dry-run') ? { ok: true, result: { ...trace, canary: 'PRIVATE-CANARY' } } : gapResponse(url, init))));
     vi.stubGlobal('fetch', fetcher);
     render(<FullAutoIncidentPanel />);
     fireEvent.click(screen.getByText('FullAuto Stage 2 · synthetic incident lab'));
@@ -85,7 +103,52 @@ describe('FullAuto synthetic incident panel', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Re-read fixture (no retry)' }));
     await screen.findByText(/Connector recorded the gap/);
     expect(readGapArchive()[0]).toMatchObject({ dryRunTrace: trace, technicianOutcome: 'request_fresh_read', rereadStatus: 'observed', writeAttempted: false });
-    expect(fetcher.mock.calls.map(([url]) => url)).toEqual(['/connector/fullauto/dry-run', '/connector/fullauto/dry-run', '/connector/fullauto/gap']);
+    expect(meaningfulCalls(fetcher.mock.calls).map(([url]) => url)).toEqual(['/connector/fullauto/dry-run', '/connector/fullauto/gaps', '/connector/fullauto/dry-run', '/connector/fullauto/gap']);
     expect(JSON.stringify(readGapArchive())).not.toContain('PRIVATE-CANARY');
+  });
+  it('keeps independent incident records and updates the idle tab count on storage events', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify(emptyState))));
+    const one = heldFixture('11111111-1111-4111-8111-111111111111');
+    const two = heldFixture('22222222-2222-4222-8222-222222222222');
+    expect(saveGapRecord(one)).toBe(true);
+    render(<FullAutoIncidentPanel />);
+    expect(screen.getByText('Export synthetic gap notes (1)')).toBeTruthy();
+    act(() => {
+      saveGapRecord(two);
+      window.dispatchEvent(new StorageEvent('storage', { key: gapArchiveKey + '.record.' + two.incidentId + '.held' }));
+    });
+    expect(screen.getByText('Export synthetic gap notes (2)')).toBeTruthy();
+    expect(saveGapRecord({ ...one, technicianOutcome: 'abandon' })).toBe(true);
+    expect(saveGapRecord(one)).toBe(true); // delayed abandoned-hold response
+    expect(readGapArchive().find(r => r.incidentId === one.incidentId)?.technicianOutcome).toBe('abandon');
+    expect(readGapArchive()).toHaveLength(2);
+  });
+  it('downgrades stale captured images on mount without losing the resolved gap', async () => {
+    const report = { ...heldFixture('33333333-3333-4333-8333-333333333333', 'captured_local'), technicianOutcome: 'abandon' as const };
+    saveGapRecord(report);
+    const fetcher = vi.fn(async () => new Response(JSON.stringify(emptyState)));
+    vi.stubGlobal('fetch', fetcher);
+    render(<FullAutoIncidentPanel />);
+    await waitFor(() => expect(readGapArchive()[0]).toMatchObject({ captureStatus: 'unavailable', captureKind: 'none', technicianOutcome: 'abandon' }));
+    saveGapRecord(report);
+    expect(readGapArchive()[0]?.captureStatus).toBe('unavailable');
+    expect(screen.getByText('Export synthetic gap notes (1)')).toBeTruthy();
+  });
+  it('does not downgrade an image merely because the connector cannot be reached', async () => {
+    const report = heldFixture('44444444-4444-4444-8444-444444444444', 'captured_local');
+    saveGapRecord(report);
+    const fetcher = vi.fn(async () => { throw Error('offline'); });
+    vi.stubGlobal('fetch', fetcher);
+    render(<FullAutoIncidentPanel />);
+    await waitFor(() => expect(fetcher).toHaveBeenCalled());
+    expect(readGapArchive()[0]?.captureStatus).toBe('captured_local');
+  });
+  it('archives diagnostic-only unknown build identity without accepting raw legacy build text', () => {
+    const report = heldFixture('55555555-5555-4555-8555-555555555555');
+    expect(__SIG_ASSIST_BUILD__).toMatch(/^[a-f0-9]{64}$/i);
+    expect(diagnosticBuildId(__SIG_ASSIST_BUILD__)).toBe(__SIG_ASSIST_BUILD__);
+    expect(diagnosticBuildId('short-or-private')).toBe('unknown');
+    expect(sanitizeGapReport({ ...report, buildId: 'short-or-private' })).toBeUndefined();
+    expect(sanitizeGapReport({ ...report, buildId: 'unknown' })?.buildId).toBe('unknown');
   });
 });

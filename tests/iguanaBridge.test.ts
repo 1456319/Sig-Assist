@@ -262,12 +262,22 @@ describe('local read-only bridge', () => {
       writeAttempted: false, writeUncertain: false, elapsedMs: 12, budgetMs: 5000, verifiedRoles: [], pendingRoles: ['quantity'],
       note: 'PRIVATE-CANARY', rawValues: ['PRIVATE-CANARY'] };
     expect((await post('/connector/fullauto/gap', { ...report, explanation: 'PRIVATE-CANARY' })).status).toBe(400);
+    const initial = { ...report, technicianOutcome: 'dismissed', explanation: 'other_or_unsure' };
+    expect(await (await post('/connector/fullauto/gaps', { report: initial })).json()).toMatchObject({ ok: true, report: { technicianOutcome: 'dismissed' } });
+    expect((await (await post('/connector/fullauto/gaps', {})).json()).reports).toHaveLength(1);
     expect(await (await post('/connector/fullauto/gap', report)).json()).toMatchObject({ ok: true, report: { captureStatus: 'captured_local' } });
+    expect(await (await post('/connector/fullauto/gaps', { report: initial })).json()).toMatchObject({ ok: true, report: { technicianOutcome: 'abandon' } });
     const gaps = await (await post('/connector/fullauto/gaps', {})).json();
     expect(gaps.reports).toHaveLength(1);
+    expect(gaps.imageIds).toEqual([incidentId]);
     expect(JSON.stringify(gaps)).not.toContain('PRIVATE-CANARY');
     now += 600001;
+    const expired = await (await post('/connector/fullauto/gaps', {})).json();
+    expect(expired.imageIds).toEqual([]);
+    expect(expired.reports[0]).toMatchObject({ captureStatus: 'unavailable', captureKind: 'none', technicianOutcome: 'abandon' });
     expect((await fetch(bridge + '/connector/fullauto/fixture-image/' + incidentId)).status).toBe(404);
+    expect(await (await post('/connector/fullauto/gap', { ...report, buildId: 'unknown' })).json()).toMatchObject({ ok: true, report: { buildId: 'unknown', captureStatus: 'unavailable' } });
+    expect((await post('/connector/fullauto/gap', { ...report, buildId: 'short-private' })).status).toBe(400);
     expect(desktop).not.toHaveBeenCalled();
   });
   it('does not expose an image when fixture capture fails or returns invalid bounds', async () => {

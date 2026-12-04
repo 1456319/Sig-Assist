@@ -34,6 +34,8 @@ export function FullAutoIncidentPanel() {
   const [explanation, setExplanation] = useState<GapExplanation>('other_or_unsure');
   const [archive, setArchive] = useState<GapReport[]>(readGapArchive);
   const archiveRef = useRef(archive);
+  const fallbackRef = useRef<GapReport[]>([]);
+  const labRef = useRef<HTMLDetailsElement>(null);
   const refreshBusy = useRef(false);
   const [status, setStatus] = useState('');
   const [busy, setBusy] = useState(false);
@@ -41,13 +43,15 @@ export function FullAutoIncidentPanel() {
   const active = useRef(false);
 
   function updateArchive(...groups: GapReport[][]) {
-    const next = mergeGapReports(archiveRef.current, ...groups, readGapArchive());
+    const next = mergeGapReports(fallbackRef.current, ...groups, readGapArchive());
     archiveRef.current = next;
     setArchive(next);
   }
 
   function archiveReport(report: GapReport): boolean {
     const saved = saveGapRecord(report);
+    if (!saved) fallbackRef.current = mergeGapReports(fallbackRef.current, [report]);
+    else fallbackRef.current = fallbackRef.current.filter(item => item.incidentId !== report.incidentId);
     updateArchive([report]);
     return saved;
   }
@@ -70,7 +74,9 @@ export function FullAutoIncidentPanel() {
     try {
       const state = await fetchGapState();
       if (!state) return; // Offline is not evidence that the connector lost an image.
-      for (const report of state.reports) saveGapRecord(report);
+      for (const report of state.reports) {
+        if (!saveGapRecord(report)) fallbackRef.current = mergeGapReports(fallbackRef.current, [report]);
+      }
       const missing = new Set(Array.from(capturedBefore).filter(id => !state.imageIds.includes(id)));
       const updated = mergeGapReports(archiveRef.current, state.reports, readGapArchive()).map(report =>
         missing.has(report.incidentId) && report.captureStatus === 'captured_local' ? invalidateGapCapture(report) : report);
@@ -83,12 +89,17 @@ export function FullAutoIncidentPanel() {
   }
 
   useEffect(() => {
-    const onStorage = (event: StorageEvent) => { if (isGapStorageKey(event.key)) updateArchive(); };
-    const onFocus = () => { void refreshArchive(); };
+    const onStorage = (event: StorageEvent) => {
+      if (!isGapStorageKey(event.key)) return;
+      updateArchive();
+      setPending(previous => previous?.captureStatus === 'captured_local' && archiveRef.current.some(item => item.incidentId === previous.incidentId && item.captureStatus === 'unavailable')
+        ? { ...previous, captureStatus: 'unavailable' } : previous);
+    };
+    const onFocus = () => { if (labRef.current?.open || archiveRef.current.length) void refreshArchive(); };
     window.addEventListener('storage', onStorage);
     window.addEventListener('focus', onFocus);
     const timer = window.setInterval(onFocus, 30000);
-    void refreshArchive();
+    onFocus();
     return () => { window.removeEventListener('storage', onStorage); window.removeEventListener('focus', onFocus); window.clearInterval(timer); };
   }, []);
 
@@ -167,7 +178,7 @@ export function FullAutoIncidentPanel() {
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
 
-  return <details className="rounded-lg border p-3 space-y-3">
+  return <details ref={labRef} onToggle={event => { if (event.currentTarget.open) void refreshArchive(); }} className="rounded-lg border p-3 space-y-3">
     <summary className="cursor-pointer font-semibold">FullAuto Stage 2 · synthetic incident lab</summary>
     <section aria-label="Synthetic FullAuto incident lab" className="space-y-3">
       <p className="text-sm">Synthetic fixtures only. This panel never reads or writes a real prescription, advances Framework, or saves/submits an order.</p>
