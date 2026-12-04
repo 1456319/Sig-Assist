@@ -63,6 +63,15 @@ describe('local read-only bridge', () => {
     expect(result).toMatchObject({ ok: true, result: { state: 'held', policyOutcome: 'cutoff_review', reason: 'CUTOFF_POLICY_UNKNOWN' } });
     expect(JSON.stringify(result)).not.toContain('PRIVATE-CANARY');
     expect(desktop).not.toHaveBeenCalled();
+    const trace = result.result;
+    const report = { schemaVersion: 1, synthetic: true, incidentId: '33333333-3333-4333-8333-333333333333',
+      appVersion: '0.1.42', buildId: 'a'.repeat(64), phase: 'observe', reason: 'CUTOFF_POLICY_UNKNOWN',
+      observedPage: 'unknown', lastVerifiedPage: 'unknown', identityStatus: 'verified', captureStatus: 'not_requested',
+      technicianOutcome: 'abandon', explanation: 'route_policy_unknown', rereadStatus: 'not_requested',
+      writeAttempted: false, writeUncertain: false, elapsedMs: 2, budgetMs: 3000, verifiedRoles: [], pendingRoles: [], dryRunTrace: trace };
+    const postGap = (body: object) => fetch(bridge + '/connector/fullauto/gap', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    expect(await (await postGap(report)).json()).toMatchObject({ ok: true, report: { dryRunTrace: trace } });
+    expect((await postGap({ ...report, dryRunTrace: { ...trace, frames: [{ ...trace.frames[0], roles: ['PRIVATE-CANARY'] }] } })).status).toBe(400);
   });
   it('prefills the browser from its active workstation profile without sending credentials to the page', async () => {
     const siteProfile = {

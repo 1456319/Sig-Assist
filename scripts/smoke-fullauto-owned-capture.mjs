@@ -6,7 +6,7 @@ const helper = await helperExecutable();
 const requireInteractive = process.argv.includes('--require-interactive');
 const run = async mode => JSON.parse(await executeDesktopHelper(helper, ['--owned-fixture-capture', mode], '', 5000));
 const guardReasons = ['OWNERSHIP', 'NOT_VISIBLE', 'DPI', 'BOUNDS', 'OCCLUDED', 'FOCUS', 'RENDER_FAILED', 'UNSUPPORTED'];
-for (const mode of ['unowned', 'bounds', 'minimized', 'occluded', 'invalid']) {
+for (const mode of ['unowned', 'bounds', 'minimized', 'occluded', 'focus', 'invalid']) {
   const result = await run(mode);
   assert.equal(result.ok, false, 'Unsafe fixture must not return pixels: ' + mode);
   assert.equal(result.code, 'CAPTURE_UNAVAILABLE');

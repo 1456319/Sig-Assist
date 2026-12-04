@@ -2066,7 +2066,7 @@ public static class FrameworkDesktop {
             Text = "Synthetic owned capture fixture", FormBorderStyle = System.Windows.Forms.FormBorderStyle.None,
             StartPosition = System.Windows.Forms.FormStartPosition.CenterScreen,
             Size = new System.Drawing.Size(640, 320), BackColor = System.Drawing.Color.FromArgb(17, 84, 122),
-            ShowInTaskbar = false, AutoScaleMode = System.Windows.Forms.AutoScaleMode.None
+            ShowInTaskbar = true, AutoScaleMode = System.Windows.Forms.AutoScaleMode.None
         };
         var text = new System.Windows.Forms.Label { Text = label, ForeColor = System.Drawing.Color.White,
             AutoSize = false, Bounds = new System.Drawing.Rectangle(30, 30, 580, 80) };
@@ -2076,7 +2076,7 @@ public static class FrameworkDesktop {
         return form;
     }
     static object OwnedFixtureCaptureTest(string mode) {
-        if (!new[] { "root", "modal", "unowned", "bounds", "minimized", "occluded" }.Contains(mode))
+        if (!new[] { "root", "modal", "unowned", "bounds", "minimized", "occluded", "focus" }.Contains(mode))
             return FixtureCaptureUnavailable("INVALID_FIXTURE");
         try {
             // This flag is accepted exclusively by a standalone Windows smoke
@@ -2086,6 +2086,7 @@ public static class FrameworkDesktop {
                 root.Show(); System.Windows.Forms.Application.DoEvents();
                 if (mode == "modal") {
                     using (var modal = NewCaptureFixture("SYNTHETIC OWNED MODAL - NO CLINICAL DATA")) {
+                        modal.Owner = root;
                         object result = FixtureCaptureUnavailable("FOCUS");
                         modal.Shown += delegate {
                             try { System.Windows.Forms.Application.DoEvents(); result = CaptureOwnedFixtureSurface(root, modal, true); }
@@ -2102,10 +2103,17 @@ public static class FrameworkDesktop {
                 }
                 if (mode == "bounds") root.Size = new System.Drawing.Size(641, 320);
                 if (mode == "minimized") root.WindowState = System.Windows.Forms.FormWindowState.Minimized;
-                if (mode == "occluded") {
+                if (mode == "occluded" || mode == "focus") {
                     using (var blocker = NewCaptureFixture("SYNTHETIC OCCLUDER")) {
                         blocker.StartPosition = System.Windows.Forms.FormStartPosition.Manual;
                         blocker.Location = root.Location;
+                        if (mode == "focus") {
+                            // A non-overlapping owned blocker tests the foreground
+                            // gate when the fixture monitor has sufficient room.
+                            blocker.Size = new System.Drawing.Size(100, 80);
+                            var monitor = System.Windows.Forms.Screen.FromHandle(root.Handle).Bounds;
+                            blocker.Location = new System.Drawing.Point(monitor.Left, monitor.Top);
+                        }
                         blocker.Show(root); System.Windows.Forms.Application.DoEvents();
                         return CaptureOwnedFixtureSurface(root, root, false);
                     }
