@@ -108,7 +108,7 @@ describe('Framework WorkQueueView Received-time fallback', () => {
             instances: 1,
             erxContext: { messageReceived: '12/02/2026 04:20:01', messageType: 'New Prescription Request', facilityCode: 'DEMO-SITE' },
           }
-        : { ok: true, status: 200, body: attributeExport([{ payload }]) },
+        : { ok: true, status: 200, body: attributeExport([{ payload, time: '2026-12-02 04:20:01.000' }]) },
     ), { headers: { 'content-type': 'application/json' } }));
     vi.stubGlobal('fetch', fetcher);
 
@@ -153,7 +153,7 @@ describe('Framework WorkQueueView Received-time fallback', () => {
               }],
             },
           }
-        : { ok: true, status: 200, body: attributeExport([{ payload }]) },
+        : { ok: true, status: 200, body: attributeExport([{ payload, time: '2026-12-01 17:13:31.000' }]) },
     ), { headers: { 'content-type': 'application/json' } }));
     vi.stubGlobal('fetch', fetcher);
 
@@ -171,7 +171,7 @@ describe('Framework WorkQueueView Received-time fallback', () => {
   });
 
   it('offers one-click ±2 hour widening when the initial ±15 minute fallback window returns zero logs', async () => {
-    const bodies = ['<export/>', attributeExport([{ payload: newRx({ pon: 'SYN-WIDENED-1' }) }])];
+    const bodies = ['<export/>', attributeExport([{ payload: newRx({ pon: 'SYN-WIDENED-1' }), time: '2026-12-02 04:20:01.000' }])];
     const fetcher = vi.fn().mockImplementation(async (url: string) => new Response(JSON.stringify(
       url.endsWith('/detect')
         ? {
@@ -228,9 +228,33 @@ describe('Framework WorkQueueView Received-time fallback', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Detect open E-Rx' }));
     await waitFor(() => expect(fetcher.mock.calls.some(([url]) => url.endsWith('/query'))).toBe(true));
     fireEvent.click(screen.getByRole('button', { name: 'Stop intake' }));
-    await act(async () => { resolveQuery(new Response(JSON.stringify({ ok: true, status: 200, body: attributeExport([{ payload: newRx({ pon: 'SYN-LATE' }) }]) }), { headers: { 'content-type': 'application/json' } })); });
+    await act(async () => { resolveQuery(new Response(JSON.stringify({ ok: true, status: 200, body: attributeExport([{ payload: newRx({ pon: 'SYN-LATE' }), time: '2026-12-02 04:20:01.000' }]) }), { headers: { 'content-type': 'application/json' } })); });
     await waitFor(() => expect((screen.getByRole('button', { name: 'Detect open E-Rx' }) as HTMLButtonElement).disabled).toBe(false));
     expect(screen.queryByText('SYN-LATE')).toBeNull();
     expect(screen.getByText('Stopped')).toBeTruthy();
+  });
+  it('counts only in-window duplicates of the current saved revision and widens on historical replay', async () => {
+    const old = newRx({ id: 'synthetic-old', pon: 'SYN-CURRENT', sentTime: '2026-10-02T04:00:00Z' });
+    const current = newRx({ id: 'synthetic-current', pon: 'SYN-CURRENT', sentTime: '2026-12-02T04:00:00Z', directions: 'Give 2 tablets by mouth daily for example symptoms' });
+    const bodies = [
+      attributeExport([{ payload: old }, { payload: current }]),
+      attributeExport([{ payload: old, time: '2026-12-02 04:20:01.000' }, { payload: current, time: '2026-12-02 04:36:00.000' }]),
+      attributeExport([{ payload: current, time: '2026-12-02 04:20:01.000' }]),
+    ];
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => new Response(JSON.stringify(
+      url.endsWith('/detect')
+        ? { ok: true, pon: null, pons: [], openErxWindows: 1, instances: 1, erxContext: { messageReceived: '12/02/2026 04:20:01', facilityCode: 'DEMO-SITE' } }
+        : { ok: true, status: 200, body: bodies.shift() ?? '<export/>' },
+    ), { headers: { 'content-type': 'application/json' } })));
+    render(<Harness />);
+    fireEvent.click(screen.getByRole('button', { name: 'Load recent E-Rx' }));
+    await screen.findByText('SYN-CURRENT');
+    fireEvent.click(screen.getByRole('button', { name: 'Detect open E-Rx' }));
+    await screen.findByText(/2 logs · 0 added · 0 matching/);
+    expect(within(screen.getByRole('region', { name: 'Orders' })).queryByText('SYN-CURRENT')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Widen time search (±2 hours)' }));
+    await screen.findByText(/1 logs · 0 added · 1 matching/);
+    expect(within(screen.getByRole('region', { name: 'Orders' })).getByText('SYN-CURRENT')).toBeTruthy();
+    expect(screen.queryByLabelText('Final SIG · editable, uppercase')).toBeNull();
   });
 });

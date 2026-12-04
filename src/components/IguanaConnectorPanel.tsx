@@ -17,13 +17,26 @@ import { reviewButtonClass, reviewInputClass } from './SigReviewPanel';
 import { FrameworkDetect } from './FrameworkDesktop';
 import type { FrameworkDetection } from '../lib/frameworkDesktop';
 
+// Compare Iguana server wall-clock log times, not SCRIPT sent time or
+// this browser's timezone. Missing or malformed timestamps are not evidence.
+function inReceivedWindow(raw: string | undefined, window: { after: string; before: string }): boolean {
+  const normalized = raw?.replace(/^(\d{4})-(\d{2})-(\d{2}) /, '$1/$2/$3 ');
+  if (!normalized || !/^\d{4}\/\d{2}\/\d{2} \d{2}:\d{2}:\d{2}(?:\.\d+)?$/.test(normalized)) return false;
+  const second = normalized.slice(0, 19);
+  const iso = second.replace(/\//g, '-').replace(' ', 'T');
+  const date = new Date(iso + 'Z');
+  if (!Number.isFinite(date.getTime()) || date.toISOString().slice(0, 19) !== iso) return false;
+  // Preserve the exact end boundary, including fractional seconds.
+  return second >= window.after && (second < window.before || second === window.before && !/[1-9]/.test(normalized.slice(20)));
+}
+
 export function IguanaConnectorPanel({ onSelect, searchQuery, onSearchChange, onLookupStart, onDesktopDetected, renderQueueTools, onCandidatesChange }: {
   renderQueueTools?: (find: (pon: string) => void, verify: (documents: EdcDocument[], signal: AbortSignal, onResult: (document: EdcDocument, evidence: EdcDispositionEvidence) => void) => Promise<void>) => ReactNode;
   onSelect: (id: string) => void;
   searchQuery: string;
   onSearchChange: (query: string) => void;
   onLookupStart: () => void;
-  onCandidatesChange: (ids: string[] | undefined) => void;
+  onCandidatesChange?: (ids: string[] | undefined) => void;
   onDesktopDetected?: (result?: FrameworkDetection) => void;
 }) {
   const { orders, setOrders, ready, exclusions } = useReviewSession();
@@ -48,7 +61,7 @@ export function IguanaConnectorPanel({ onSelect, searchQuery, onSearchChange, on
   const [candidateView, setCandidateView] = useState(false);
   const lookupGeneration = useRef(0);
   const clearCandidates = useCallback(() => {
-    lookupGeneration.current++; setCandidateView(false); onCandidatesChange(undefined); setEmptyTimeFallback(undefined);
+    lookupGeneration.current++; setCandidateView(false); onCandidatesChange?.(undefined); setEmptyTimeFallback(undefined);
   }, [onCandidatesChange]);
   const [summary, setSummary] = useState<IntakeSummary>();
   const [includePayloads, setIncludePayloads] = useState(false);
@@ -69,7 +82,7 @@ export function IguanaConnectorPanel({ onSelect, searchQuery, onSearchChange, on
     if (snapshots.current.length > 20) { snapshots.current.shift(); droppedSnapshots.current++; }
   }, []);
 
-  const applyLogs = useCallback((logs: IguanaLog[], chooseResult = false) => {
+  const applyLogs = useCallback((logs: IguanaLog[], chooseResult = false, candidateWindow?: { after: string; before: string }) => {
     const failedBefore = diagnostics.counts['decode.failed'] ?? 0;
     const events = logs.flatMap(log => { const { payload, ...origin } = log; capture(payload, origin); return parseScriptLog(log, diagnostics.emit); });
     const before = latestOrders.current;
@@ -89,7 +102,12 @@ export function IguanaConnectorPanel({ onSelect, searchQuery, onSearchChange, on
       if (changed) select.current(changed.id);
     }
     if (result.summary.quarantined) toast.error(`${result.summary.quarantined} intake events need investigation. Export connector diagnostics.`);
-    return result;
+    if (!candidateWindow) return result;
+    const currentMessages = new Set(events.filter(event => event.kind.toLowerCase() === 'newrx' &&
+      inReceivedWindow(event.log.timestamp, candidateWindow)).map(event => JSON.stringify([event.sender, event.messageId])));
+    const candidateIds = result.orders.filter(order => result.candidateIds.includes(order.id) &&
+      order.iguana && currentMessages.has(JSON.stringify([order.iguana.sender, order.iguana.messageId]))).map(order => order.id);
+    return { ...result, candidateIds };
   }, [capture, diagnostics, setOrders, exclusions]);
 
   const runQuery = useCallback(async (lookup?: { query: string; days?: number; exactPon?: boolean; timeFallback?: { after: string; before: string; messageReceived: string; facilityCode?: string; halfWindowMinutes: number } }) => {
@@ -107,7 +125,7 @@ export function IguanaConnectorPanel({ onSelect, searchQuery, onSearchChange, on
       if (lookup) diagnostics.emit('info', 'lookup.begin', tf ? 'Finding E-Rx candidates around Framework Received time; technician selects the matching order' : 'Finding E-Rx candidates; technician selects the matching order', { query: lookup.query, exactPon: !!lookup.exactPon, after: effective.after, ...(tf ? { before: tf.before, messageReceived: tf.messageReceived, facilityCode: tf.facilityCode, halfWindowMinutes: tf.halfWindowMinutes } : {}) });
       const result = await queryIguana(effective, diagnostics.emit, controller.signal, body => { if (!controller.signal.aborted && generation === lookupGeneration.current) capture(body, { source: 'api_query_response' }); });
       if (controller.signal.aborted || generation !== lookupGeneration.current) return;
-      const intake = applyLogs(result.logs, !!lookup);
+      const intake = applyLogs(result.logs, !!lookup, tf);
       let matching = 0;
       let appliedFacilityFilter = '';
       if (tf) {
@@ -124,7 +142,7 @@ export function IguanaConnectorPanel({ onSelect, searchQuery, onSearchChange, on
           onSearchChange('');
         }
         setCandidateView(true);
-        onCandidatesChange((facilityMatches ? facilityCandidates : candidates).map(order => order.id));
+        onCandidatesChange?.((facilityMatches ? facilityCandidates : candidates).map(order => order.id));
         setEmptyLookup(undefined);
         setEmptyTimeFallback(matching === 0 ? { messageReceived: tf.messageReceived, facilityCode: tf.facilityCode, halfWindowMinutes: tf.halfWindowMinutes } : undefined);
         diagnostics.emit('info', 'lookup.results', 'Fallback time-window candidates are ready for selection', { messageReceived: tf.messageReceived, facilityCode: appliedFacilityFilter || undefined, halfWindowMinutes: tf.halfWindowMinutes, candidates: matching, logs: result.logs.length, saturated: result.saturated });
