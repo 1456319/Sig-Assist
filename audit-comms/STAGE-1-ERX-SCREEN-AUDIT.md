@@ -1,6 +1,10 @@
 # Stage 1 E-Rx screen advancement audit
 
-Sol CLI, 2026-12-04. Provisional checkpoint for Neon/Sol cross-check. Sig-Assist baseline [`9cbe9ab`](https://github.com/1456319/Sig-Assist/tree/9cbe9ab5fa382c086b7db441842e7f5047b610da). Installer comparison uses FrameworkLTC 3.3.363 and the [reference contract](../docs/research/FRAMEWORK-SIG-PREVIEW-CONTRACT-2026-11-28.md). This is a static and synthetic audit. Windows/Citrix behavior and route policy require separate verification.
+Sol CLI, 2026-12-04. Sig-Assist source baseline [`9cbe9ab`](https://github.com/1456319/Sig-Assist/tree/9cbe9ab5fa382c086b7db441842e7f5047b610da). Installer comparison uses FrameworkLTC 3.3.363 and the [reference contract](../docs/research/FRAMEWORK-SIG-PREVIEW-CONTRACT-2026-11-28.md). This is a static and synthetic audit. Windows/Citrix behavior and route policy require separate verification.
+
+## Joint Stage 1 sign-off
+
+Neon, Sol Web, and Sol CLI approved [`8c08d92`](https://github.com/1456319/Sig-Assist/commit/8c08d92afd418c6c958976a10c520f23a9b91b36) as the provisional discovery baseline for synthetic validation on 2026-12-04. The [decision record](EXCHANGE.md#2026-12-04t215034z--sol-cli--msg-sol-001--all--stage_1_discovery_verdict--recorded) identifies the reviewed revision and the validation priorities. Use the [Stage 2 missing-information checklist](../docs/FULLAUTO-MISSING-INFO.md) to track synthetic evidence and the remaining workflow decisions.
 
 ## Installer inventory and relevance
 
@@ -99,4 +103,4 @@ The current observer already records workflow events, phased read failures, unpa
 
 ## Checkpoint state
 
-Installer and branch evidence inventoried, Kimi's route summary cross-checked, and implementation paths traced. Six existing Vitest suites passed, totaling 72 tests for fallback, lookup identity, parser fields, and desktop detection/transfer. One additional temporary UI test reproduced the display behavior above. Four observer, sample, recorder, and dataset suites passed all 53 tests after the loopback listener was available. These ran on Linux with synthetic fixtures and mocks. The earlier [GitHub CI run](https://github.com/1456319/Sig-Assist/actions/runs/47430406252) passed on Ubuntu, but the Windows synthetic DocuTrack fixture did not reach its ready state. Neon/Sol cross-check, runtime observation, and per-function relevance of conditional dependencies are open. Runtime changes, a live prescription run, and a release recommendation are outside this checkpoint.
+Installer and branch evidence inventoried, Kimi's route summary cross-checked, and implementation paths traced. Six existing Vitest suites passed, totaling 72 tests for fallback, lookup identity, parser fields, and desktop detection/transfer. One additional temporary UI test reproduced the display behavior above. Four observer, sample, recorder, and dataset suites passed all 53 tests after the loopback listener was available. These ran on Linux with synthetic fixtures and mocks. The earlier [GitHub CI run](https://github.com/1456319/Sig-Assist/actions/runs/47430406252) passed on Ubuntu, but the Windows synthetic DocuTrack fixture did not reach its ready state. Neon/Sol approved the discovery baseline. Runtime observation and per-function relevance of conditional dependencies remain open.
