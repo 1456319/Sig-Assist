@@ -101,6 +101,7 @@ export interface AdvancementIdentity {
   connectorInstanceId: string;
   bridgeBuildId: string;
   desktopBuildId: string;
+  advancementHelperId: string;
   appVersion: string;
   buildId: string;
 }
@@ -112,16 +113,16 @@ export type AdvancementPreflight =
 /** Read-only identity handshake; success is not permission to write. */
 export async function probeAdvancementIdentity(): Promise<AdvancementPreflight> {
   const held = (reason: 'IDENTITY_UNAVAILABLE' | 'IDENTITY_MISMATCH'): AdvancementPreflight => ({ ok: false, reason, advancementEnabled: false });
-  const valid = (value: unknown): value is string => typeof value === 'string' && value.length > 0 && value.length <= 256;
+  const valid = (value: unknown): value is string => typeof value === 'string' && value.trim().length > 0 && value.length <= 256 && value !== 'unavailable';
   try {
     const healthResponse = await fetch('/connector/health', { cache: 'no-store', signal: AbortSignal.timeout(5000) });
     if (!healthResponse.ok) return held('IDENTITY_UNAVAILABLE');
     const health = await healthResponse.json();
     if (health?.protocolVersion !== 1 || health.page?.ok !== true ||
-        ![health.connectorInstanceId, health.bridgeBuildId, health.desktopBuildId, health.page.appVersion, health.page.buildId].every(valid)) return held('IDENTITY_UNAVAILABLE');
+        ![health.connectorInstanceId, health.bridgeBuildId, health.desktopBuildId, health.advancementHelperId, health.page.appVersion, health.page.buildId].every(valid)) return held('IDENTITY_UNAVAILABLE');
     if (health.page.appVersion !== __SIG_ASSIST_VERSION__ || health.page.buildId !== __SIG_ASSIST_BUILD__) return held('IDENTITY_MISMATCH');
     const identity: AdvancementIdentity = { protocolVersion: 1, connectorInstanceId: health.connectorInstanceId,
-      bridgeBuildId: health.bridgeBuildId, desktopBuildId: health.desktopBuildId, appVersion: __SIG_ASSIST_VERSION__, buildId: __SIG_ASSIST_BUILD__ };
+      bridgeBuildId: health.bridgeBuildId, desktopBuildId: health.desktopBuildId, advancementHelperId: health.advancementHelperId, appVersion: __SIG_ASSIST_VERSION__, buildId: __SIG_ASSIST_BUILD__ };
     const response = await fetch('/connector/desktop/advancement-check', { method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(identity), signal: AbortSignal.timeout(5000) });
     if (!response.ok) return held('IDENTITY_UNAVAILABLE');

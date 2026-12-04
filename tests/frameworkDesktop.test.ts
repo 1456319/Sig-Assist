@@ -1,5 +1,6 @@
 // @vitest-environment node
 import { describe, expect, it, vi } from 'vitest';
+import { probeAdvancementIdentity } from '../src/lib/frameworkDesktop';
 // @ts-expect-error Native Node module is deliberately dependency-free.
 import { createDesktopSession, executeDesktopHelper, runDesktopHelper } from '../scripts/framework-desktop.mjs';
 
@@ -230,5 +231,33 @@ describe('Framework desktop transfer binding', () => {
     const body = { token: found.token, pon: found.pon, approved: true, matched: true, field: 'sig', value: 'TEST' };
     expect(await desktop('send', body)).toMatchObject({ ok: false, uncertain: true });
     expect(await desktop('send', body)).toMatchObject({ ok: false }); expect(run).toHaveBeenCalledTimes(2);
+  });
+});
+
+
+describe('client advancement identity preflight', () => {
+  const health = () => ({ protocolVersion: 1, connectorInstanceId: 'fixture-instance', bridgeBuildId: 'fixture-bridge',
+    desktopBuildId: 'fixture-helper', advancementHelperId: 'fixture-artifact', page: { ok: true, appVersion: __SIG_ASSIST_VERSION__, buildId: __SIG_ASSIST_BUILD__ } });
+  const json = (value: unknown) => new Response(JSON.stringify(value), { headers: { 'Content-Type': 'application/json' } });
+  it('holds missing, stale or unavailable identity without dispatch', async () => {
+    const h = health();
+    const fetcher = vi.fn().mockResolvedValueOnce(json({ ...h, advancementHelperId: null }))
+      .mockResolvedValueOnce(json({ ...h, page: { ...h.page, buildId: 'stale' } }))
+      .mockResolvedValueOnce(json({ ...h, desktopBuildId: 'unavailable' }));
+    vi.stubGlobal('fetch', fetcher);
+    try {
+      expect(await probeAdvancementIdentity()).toMatchObject({ ok: false, reason: 'IDENTITY_UNAVAILABLE' });
+      expect(await probeAdvancementIdentity()).toMatchObject({ ok: false, reason: 'IDENTITY_MISMATCH' });
+      expect(await probeAdvancementIdentity()).toMatchObject({ ok: false, reason: 'IDENTITY_UNAVAILABLE' });
+      expect(fetcher.mock.calls.every(([url]) => url === '/connector/health')).toBe(true);
+    } finally { vi.unstubAllGlobals(); }
+  });
+  it('holds a connector restart between health and preflight', async () => {
+    const fetcher = vi.fn().mockResolvedValueOnce(json(health())).mockResolvedValueOnce(json({ ok: false, reason: 'IDENTITY_MISMATCH', advancementEnabled: false }));
+    vi.stubGlobal('fetch', fetcher);
+    try {
+      expect(await probeAdvancementIdentity()).toMatchObject({ ok: false, reason: 'IDENTITY_MISMATCH', advancementEnabled: false });
+      expect(fetcher.mock.calls[1][0]).toBe('/connector/desktop/advancement-check');
+    } finally { vi.unstubAllGlobals(); }
   });
 });

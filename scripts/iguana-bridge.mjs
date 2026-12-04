@@ -6,7 +6,7 @@ import { inflateRawSync } from 'node:zlib';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawn } from 'node:child_process';
-import { createDesktopSession, desktopBuildId } from './framework-desktop.mjs';
+import { createDesktopSession, desktopBuildId, advancementHelperId } from './framework-desktop.mjs';
 import { createPilotJournal } from './pilot-journal.mjs';
 import { createWorkflowObserver } from './framework-observer.mjs';
 
@@ -231,11 +231,11 @@ async function executeQuery(config, { fetchImpl, signal, siteProfile, discoveryT
   return { ...result, authSource, error: result.ok ? undefined : unavailableMessage };
 }
 
-export function createBridge({ htmlPath = defaultHtmlPath(), fetchImpl = fetch, timeoutMs = 20000, discoveryTimeoutMs = 3000, siteProfile = loadSiteProfile(), startup = {}, desktop = createDesktopSession(), journal = createPilotJournal({ baseDirs: pilotLogDirectories() }), observationIntervalMs = 5000, observerOptions = {}, readDesktopBuildId = desktopBuildId } = {}) {
+export function createBridge({ htmlPath = defaultHtmlPath(), fetchImpl = fetch, timeoutMs = 20000, discoveryTimeoutMs = 3000, siteProfile = loadSiteProfile(), startup = {}, desktop = createDesktopSession(), journal = createPilotJournal({ baseDirs: pilotLogDirectories() }), observationIntervalMs = 5000, observerOptions = {}, readDesktopBuildId = desktopBuildId, readAdvancementHelperId = advancementHelperId } = {}) {
   const connectorInstanceId = randomUUID();
   async function advancementIdentity() {
     const { profile } = await portablePage(htmlPath);
-    return { protocolVersion: 1, connectorInstanceId, bridgeBuildId, desktopBuildId: await readDesktopBuildId(), appVersion: profile.ok ? profile.appVersion ?? null : null, buildId: profile.ok ? profile.buildId ?? null : null };
+    return { protocolVersion: 1, connectorInstanceId, bridgeBuildId, desktopBuildId: await readDesktopBuildId(), advancementHelperId: await readAdvancementHelperId(), appVersion: profile.ok ? profile.appVersion ?? null : null, buildId: profile.ok ? profile.buildId ?? null : null };
   }
   let connection = { state: 'not-checked' };
   let probe, probeController;
@@ -253,9 +253,10 @@ export function createBridge({ htmlPath = defaultHtmlPath(), fetchImpl = fetch, 
     const send = (status, object) => { response.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' }); response.end(JSON.stringify(object)); };
     if (request.method === 'GET' && ['/connector/health', '/connector/diagnostics'].includes(request.url)) {
       const { profile } = await portablePage(htmlPath);
-      let helperId = null;
+      let helperId = null, artifactId = null;
       try { helperId = await readDesktopBuildId(); } catch { /* retain read-only diagnostics */ }
-      send(200, { ok: true, service, protocolVersion: 1, connectorInstanceId, bridgeBuildId, desktopBuildId: helperId, pilotLogging: true, readOnly: true, readOnlyScope: 'Iguana upstream', desktopTransfer: true, upstreamEndpoints: ['GET /login.html', 'GET /api_query'], runtime: process.version, pid: process.pid, page: profile, startup, connection }); return;
+      try { artifactId = await readAdvancementHelperId(); } catch { /* unavailable for advancement */ }
+      send(200, { ok: true, service, protocolVersion: 1, connectorInstanceId, bridgeBuildId, desktopBuildId: helperId, advancementHelperId: artifactId, pilotLogging: true, readOnly: true, readOnlyScope: 'Iguana upstream', desktopTransfer: true, upstreamEndpoints: ['GET /login.html', 'GET /api_query'], runtime: process.version, pid: process.pid, page: profile, startup, connection }); return;
     }
     if (request.method === 'GET' && request.url === '/favicon.ico') { response.writeHead(204); response.end(); return; }
     if (request.method === 'GET' && ['/', '/index.html'].includes(request.url)) {
@@ -325,8 +326,8 @@ export function createBridge({ htmlPath = defaultHtmlPath(), fetchImpl = fetch, 
       try {
         const expected = JSON.parse(await limitedText(request, 4096));
         const current = await advancementIdentity();
-        const keys = ['connectorInstanceId', 'bridgeBuildId', 'desktopBuildId', 'appVersion', 'buildId'];
-        const valid = value => typeof value === 'string' && value.length > 0 && value.length <= 256;
+        const keys = ['connectorInstanceId', 'bridgeBuildId', 'desktopBuildId', 'advancementHelperId', 'appVersion', 'buildId'];
+        const valid = value => typeof value === 'string' && value.trim().length > 0 && value.length <= 256 && value !== 'unavailable';
         const complete = expected && expected.protocolVersion === current.protocolVersion && keys.every(key => valid(expected[key]) && valid(current[key]));
         send(200, complete && keys.every(key => expected[key] === current[key])
           ? { ok: true, identity: current, advancementEnabled: false }

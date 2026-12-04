@@ -17,6 +17,21 @@ const loadedDesktopBuildId = (async () => {
   } catch { return 'unavailable'; }
 })();
 export async function desktopBuildId() { return loadedDesktopBuildId; }
+// Read-only advancement fingerprint: do not compile or launch a helper during
+// health/preflight. A missing or replaced artifact must not grant write access.
+export async function advancementHelperId() {
+  if (process.platform !== 'win32') return null;
+  try {
+    const { source } = await sourceFile();
+    const freshBuildId = createHash('sha256').update(await readFile(fileURLToPath(import.meta.url))).update(source).digest('hex');
+    if (freshBuildId !== await desktopBuildId()) return null;
+    const root = process.env.LOCALAPPDATA || process.env.TEMP;
+    if (!root) return null;
+    const hash = createHash('sha256').update(source).digest('hex').slice(0, 20);
+    const exe = path.join(root, 'Sig-Assist', 'desktop', hash, 'SigAssist.FrameworkDesktop.exe');
+    return createHash('sha256').update(await readFile(exe)).digest('hex');
+  } catch { return null; }
+}
 const failureReasons = new Set(['HELPER_TIMEOUT', 'INVALID_OUTPUT', 'HELPER_PROCESS_EXIT', 'HELPER_STARTUP_FAILED', 'UNKNOWN_FAILURE']);
 function helperDuration(value) { return Number.isFinite(value) && value >= 0 ? Math.min(60000, Math.round(value)) : undefined; }
 function helperFailure(message, failureReason, helperDurationMs) {
