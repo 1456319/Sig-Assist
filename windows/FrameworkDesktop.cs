@@ -1981,6 +1981,140 @@ public static class FrameworkDesktop {
         }
         return 0;
     }
+    // Test-runner-only capture of an actual HWND created and owned by THIS
+    // process. No caller-supplied HWND, process, title, rect or desktop capture.
+    // PrintWindow targets this fixture's surface; never use CopyFromScreen.
+    [StructLayout(LayoutKind.Sequential)] struct FixtureRect { public int left, top, right, bottom; }
+    [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr hwnd, out FixtureRect rect);
+    [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] static extern bool IsIconic(IntPtr hwnd);
+    [DllImport("user32.dll")] static extern uint GetDpiForWindow(IntPtr hwnd);
+    [DllImport("user32.dll")] static extern bool SetProcessDpiAwarenessContext(IntPtr context);
+    [DllImport("user32.dll")] static extern IntPtr GetWindowDpiAwarenessContext(IntPtr hwnd);
+    [DllImport("user32.dll")] static extern bool AreDpiAwarenessContextsEqual(IntPtr a, IntPtr b);
+    [DllImport("user32.dll")] static extern bool PrintWindow(IntPtr hwnd, IntPtr hdc, uint flags);
+    static bool FixtureRectEqual(FixtureRect a, FixtureRect b) {
+        return a.left == b.left && a.top == b.top && a.right == b.right && a.bottom == b.bottom;
+    }
+    static bool FixtureIntersects(FixtureRect a, FixtureRect b) {
+        return a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
+    }
+    static object FixtureCaptureUnavailable(string reason) {
+        return new { ok = false, code = "CAPTURE_UNAVAILABLE", reason };
+    }
+    static string GuardFixtureWindow(System.Windows.Forms.Form root, System.Windows.Forms.Form target,
+        IntPtr expected, bool modal, out FixtureRect bounds) {
+        bounds = new FixtureRect();
+        if (root == null || target == null || expected == IntPtr.Zero || root.IsDisposed || target.IsDisposed ||
+            !root.IsHandleCreated || !target.IsHandleCreated || target.Handle != expected) return "OWNERSHIP";
+        uint pid, rootPid;
+        int currentPid = Process.GetCurrentProcess().Id;
+        if (GetWindowThreadProcessId(expected, out pid) != GetCurrentThreadId() || pid != currentPid ||
+            GetWindowThreadProcessId(root.Handle, out rootPid) != GetCurrentThreadId() || rootPid != currentPid) return "OWNERSHIP";
+        if (modal ? target == root || target.Owner != root || GetWindow(expected, 4) != root.Handle
+                  : target != root || target.Owner != null || GetWindow(expected, 4) != IntPtr.Zero) return "OWNERSHIP";
+        if (!root.Visible || !target.Visible || !IsWindowVisible(expected) || IsIconic(expected) || IsIconic(root.Handle)) return "NOT_VISIBLE";
+        // Require a proven per-monitor-v2 context and 96 DPI. Other scale
+        // factors and mixed-DPI behavior remain an explicit validation gap.
+        if (!AreDpiAwarenessContextsEqual(GetWindowDpiAwarenessContext(expected), new IntPtr(-4)) ||
+            GetDpiForWindow(expected) != 96 || GetDpiForWindow(root.Handle) != 96) return "DPI";
+        if (!GetWindowRect(expected, out bounds) || bounds.right - bounds.left != 640 || bounds.bottom - bounds.top != 320)
+            return "BOUNDS";
+        var monitor = System.Windows.Forms.Screen.FromHandle(expected).Bounds;
+        if (bounds.left < monitor.Left || bounds.top < monitor.Top || bounds.right > monitor.Right || bounds.bottom > monitor.Bottom)
+            return "BOUNDS";
+        // Conservative z-order gate: any visible overlapping top-level
+        // window above this target blocks capture, including unknown overlays.
+        // No attempt to activate, move or dismiss unrelated windows.
+        var above = GetTopWindow(IntPtr.Zero); int count = 0;
+        while (above != IntPtr.Zero && above != expected && count++ < 512) {
+            if (IsWindowVisible(above) && !IsIconic(above)) {
+                FixtureRect other;
+                if (!GetWindowRect(above, out other) || FixtureIntersects(bounds, other)) return "OCCLUDED";
+            }
+            above = GetWindow(above, 2);
+        }
+        if (above != expected) return "OCCLUDED";
+        if (GetForegroundWindow() != expected || !target.ContainsFocus) return "FOCUS";
+        return null;
+    }
+    static object CaptureOwnedFixtureSurface(System.Windows.Forms.Form root, System.Windows.Forms.Form target, bool modal) {
+        try {
+            var expected = target.Handle; FixtureRect before, after;
+            string hold = GuardFixtureWindow(root, target, expected, modal, out before);
+            if (hold != null) return FixtureCaptureUnavailable(hold);
+            using (var bitmap = new System.Drawing.Bitmap(640, 320))
+            using (var graphics = System.Drawing.Graphics.FromImage(bitmap))
+            using (var stream = new System.IO.MemoryStream()) {
+                bool printed; var hdc = graphics.GetHdc();
+                try { printed = PrintWindow(expected, hdc, 0); }
+                finally { graphics.ReleaseHdc(hdc); }
+                hold = GuardFixtureWindow(root, target, expected, modal, out after);
+                if (hold != null || !FixtureRectEqual(before, after)) return FixtureCaptureUnavailable(hold ?? "BOUNDS");
+                // Known fixture background is a canary against blank output.
+                if (!printed || bitmap.GetPixel(10, 10).ToArgb() != target.BackColor.ToArgb())
+                    return FixtureCaptureUnavailable("RENDER_FAILED");
+                bitmap.Save(stream, System.Drawing.Imaging.ImageFormat.Png);
+                if (stream.Length > 256 * 1024) return FixtureCaptureUnavailable("RENDER_FAILED");
+                return new { ok = true, code = "SYNTHETIC_OWNED_HWND", width = 640, height = 320, dpi = 96,
+                    surface = modal ? "owned_modal" : "root", png = Convert.ToBase64String(stream.ToArray()) };
+            }
+        } catch { return FixtureCaptureUnavailable("UNSUPPORTED"); }
+    }
+    static System.Windows.Forms.Form NewCaptureFixture(string label) {
+        var form = new System.Windows.Forms.Form {
+            Text = "Synthetic owned capture fixture", FormBorderStyle = System.Windows.Forms.FormBorderStyle.None,
+            StartPosition = System.Windows.Forms.FormStartPosition.CenterScreen,
+            Size = new System.Drawing.Size(640, 320), BackColor = System.Drawing.Color.FromArgb(17, 84, 122),
+            ShowInTaskbar = false, AutoScaleMode = System.Windows.Forms.AutoScaleMode.None
+        };
+        var text = new System.Windows.Forms.Label { Text = label, ForeColor = System.Drawing.Color.White,
+            AutoSize = false, Bounds = new System.Drawing.Rectangle(30, 30, 580, 80) };
+        var button = new System.Windows.Forms.Button { Text = "Synthetic fixture only",
+            Bounds = new System.Drawing.Rectangle(30, 140, 250, 45) };
+        form.Controls.Add(text); form.Controls.Add(button); form.ActiveControl = button;
+        return form;
+    }
+    static object OwnedFixtureCaptureTest(string mode) {
+        if (!new[] { "root", "modal", "unowned", "bounds", "minimized", "occluded" }.Contains(mode))
+            return FixtureCaptureUnavailable("INVALID_FIXTURE");
+        try {
+            // This flag is accepted exclusively by a standalone Windows smoke
+            // invocation. The connector never calls this test or displays it.
+            SetProcessDpiAwarenessContext(new IntPtr(-4));
+            using (var root = NewCaptureFixture("SYNTHETIC ROOT - NO CLINICAL DATA")) {
+                root.Show(); System.Windows.Forms.Application.DoEvents();
+                if (mode == "modal") {
+                    using (var modal = NewCaptureFixture("SYNTHETIC OWNED MODAL - NO CLINICAL DATA")) {
+                        object result = FixtureCaptureUnavailable("FOCUS");
+                        modal.Shown += delegate {
+                            try { System.Windows.Forms.Application.DoEvents(); result = CaptureOwnedFixtureSurface(root, modal, true); }
+                            finally { modal.Close(); }
+                        };
+                        modal.ShowDialog(root); return result;
+                    }
+                }
+                if (mode == "unowned") {
+                    using (var separate = NewCaptureFixture("SYNTHETIC UNOWNED WINDOW")) {
+                        separate.Show(); System.Windows.Forms.Application.DoEvents();
+                        return CaptureOwnedFixtureSurface(root, separate, true);
+                    }
+                }
+                if (mode == "bounds") root.Size = new System.Drawing.Size(641, 320);
+                if (mode == "minimized") root.WindowState = System.Windows.Forms.FormWindowState.Minimized;
+                if (mode == "occluded") {
+                    using (var blocker = NewCaptureFixture("SYNTHETIC OCCLUDER")) {
+                        blocker.StartPosition = System.Windows.Forms.FormStartPosition.Manual;
+                        blocker.Location = root.Location;
+                        blocker.Show(root); System.Windows.Forms.Application.DoEvents();
+                        return CaptureOwnedFixtureSurface(root, root, false);
+                    }
+                }
+                System.Windows.Forms.Application.DoEvents();
+                return CaptureOwnedFixtureSurface(root, root, false);
+            }
+        } catch { return FixtureCaptureUnavailable("UNSUPPORTED"); }
+    }
     // Only render controls created in this helper. Never copy desktop pixels,
     // select an external HWND, activate a window, or read clinical UI content.
     // This is a synthetic fixture image, NOT a capture of a real incident.
@@ -2019,6 +2153,9 @@ public static class FrameworkDesktop {
     public static int Main(string[] args) {
         Console.InputEncoding = Encoding.UTF8; Console.OutputEncoding = new UTF8Encoding(false);
         try {
+            if (args.Length == 2 && args[0] == "--owned-fixture-capture") {
+                Console.WriteLine(Serialize(OwnedFixtureCaptureTest(args[1]))); return 0;
+            }
             if (args.Length == 3 && args[0] == "--accessibility-lease") return AccessibilityLease.Own(Int32.Parse(args[1]), args[2]);
             // Only the synthetic Windows test runner uses this argument. The connector never passes it.
             string testProcess = args.Length == 2 && args[0] == "--test-process" ? args[1] : null;
