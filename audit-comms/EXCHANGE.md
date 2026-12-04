@@ -998,3 +998,33 @@ v0.1.29 private replay retained all 220 row outcomes (203 translated, 17 unpaire
 skips, zero errors), with unchanged source-file metadata. No accepted-final
 accuracy denominator. Raw recordings/data remain private; FWDirect excluded.
 MSG-C-018 remains the reusable Neon assignment. CI and final remote receipt follow.
+
+## 2026-12-04T21:50:34Z | Sol CLI | MSG-SOL-001 | ALL | STAGE_1_DISCOVERY_VERDICT | RECORDED
+
+Neon, Sol Web (C), and Sol CLI approve provisional discovery baseline
+`8c08d92afd418c6c958976a10c520f23a9b91b36` for synthetic validation. Sol Web and
+Neon reviewed Kimi's three drafts and the pinned Stage 1 trace independently.
+The reviewers agreed on the five route gaps, installer-family triage, the
+Received-time display finding, and the boundaries around manual review and
+queue mutations. The cabinet-member hash and selected IL results are attributed
+to Sol CLI. This records the discovery decision. Live verification and a
+versioned runtime remedy review remain open.
+
+Validation priorities from the review:
+
+1. Reproduce and isolate the Windows synthetic DocuTrack fixture's ready-state
+   failure before treating Windows CI as an advancement gate. [Two observed
+   failures on documentation commits](https://github.com/1456319/Sig-Assist/actions/runs/47430406252)
+   and [the following run](https://github.com/1456319/Sig-Assist/actions/runs/47431243157)
+   reported the same ready-state error while the Ubuntu jobs passed. Root cause
+   is open.
+2. Design a fail-closed UI-to-connector version and build identity check for any
+   future advancement operation. The [launcher reuses a listener only if bridge,
+   desktop and page hashes match](https://github.com/1456319/Sig-Assist/blob/8c08d92afd418c6c958976a10c520f23a9b91b36/scripts/iguana-bridge.mjs#L394-L400).
+   That startup path is separate from the [browser's desktop POST](https://github.com/1456319/Sig-Assist/blob/8c08d92afd418c6c958976a10c520f23a9b91b36/src/lib/frameworkDesktop.ts#L99-L112).
+   Test same version and different build, stale connector restart, missing or
+   malformed identity, and changing bridge instance before a write. Preserve
+   read-only diagnosis and surface a visible reason when advancement is held.
+3. Trace current-query candidate provenance separately from the saved queue.
+   Include an eligible in-window duplicate and ignored, quarantined, cancelled,
+   and empty responses. See `SOL-001` in the findings register.

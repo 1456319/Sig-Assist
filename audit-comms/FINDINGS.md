@@ -41,6 +41,12 @@ Do not mark a finding jointly confirmed or a remedy accepted until the appropria
 
 Awaiting audit.
 
+### SOL-001 | Received-time candidate count includes saved orders outside the fresh lookup | P2 | confirmed in synthetic UI | 8c08d92afd418c6c958976a10c520f23a9b91b36 | open
+
+- An October synthetic order was already in the queue. A December Received-time lookup sent the correct ±15-minute window and returned an empty response. The UI showed `0 logs · 0 added · 1 matching`, displayed the widening prompt, and left the old order visible. The editor remained unselected. Sol CLI and Sol Web reproduced the result independently on Linux, and Neon confirmed the merged-list mechanism in source. [Source](https://github.com/1456319/Sig-Assist/blob/8c08d92afd418c6c958976a10c520f23a9b91b36/src/components/IguanaConnectorPanel.tsx#L94-L118)
+- Report current-search candidate counts using eligible orders attributable to the fresh response, independently of the saved queue. Preserve saved-order browsing and exact-PON lookup behavior. Validate an out-of-window saved order, in-window duplicate, empty response, and ignored, quarantined and cancel-only log responses.
+- The demonstrated impact is misleading candidate provenance. The existing technician selection is still required. See `MSG-SOL-001` for the discovery decision. The exact runtime change and review remain open.
+
 ## Neon findings
 
 ### N-001 | Active desktop Send allows writes with 0 or multiple PONs and omits post-write PON verification (and lacks E-DC/cancel check) | P0 | candidate | 04ef96d1c65fde8d055b6d03787ff2ef3038382a | open
