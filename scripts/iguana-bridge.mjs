@@ -91,7 +91,7 @@ async function portablePage(htmlPath) {
   try {
     const html = await readFile(htmlPath, 'utf8');
     const ok = /<div\b[^>]*\bid=["']root["']/i.test(html) && /<script\b[^>]*type=["']module["'][^>]*>/i.test(html) && !/<(?:script|link)\b[^>]*(?:src|href)\s*=/i.test(html);
-    return { html, profile: { ok, appVersion: /<meta name="sig-assist-version" content="([^"]+)"/.exec(html)?.[1] ?? null, path: path.resolve(htmlPath), bytes: Buffer.byteLength(html), sha256: createHash('sha256').update(html).digest('hex'), ...(ok ? {} : { error: 'This index.html is not the standalone build. It references source files or separate assets that this connector cannot serve.' }) } };
+    return { html, profile: { ok, appVersion: /<meta name="sig-assist-version" content="([^"]+)"/.exec(html)?.[1] ?? null, buildId: /<meta name="sig-assist-build" content="([^"]+)"/.exec(html)?.[1] ?? null, path: path.resolve(htmlPath), bytes: Buffer.byteLength(html), sha256: createHash('sha256').update(html).digest('hex'), ...(ok ? {} : { error: 'This index.html is not the standalone build. It references source files or separate assets that this connector cannot serve.' }) } };
   } catch (error) {
     if (error.code === 'ENOENT') {
       const isDemoPath = /windows-demo[\\/]index\.html$/i.test(htmlPath) || htmlPath === defaultHtmlPath();
@@ -104,7 +104,7 @@ async function portablePage(htmlPath) {
           const ok = /<div\b[^>]*\bid=["']root["']/i.test(extracted) && /<script\b[^>]*type=["']module["'][^>]*>/i.test(extracted) && !/<(?:script|link)\b[^>]*(?:src|href)\s*=/i.test(extracted);
           if (ok) {
             try { await writeFile(htmlPath, extracted); } catch { /* ignore if destination directory is read-only */ }
-            return { html: extracted, profile: { ok: true, path: path.resolve(htmlPath), bytes: Buffer.byteLength(extracted), sha256: createHash('sha256').update(extracted).digest('hex'), recoveredFrom: zipCandidate } };
+            return { html: extracted, profile: { ok: true, appVersion: /<meta name="sig-assist-version" content="([^"]+)"/.exec(extracted)?.[1] ?? null, buildId: /<meta name="sig-assist-build" content="([^"]+)"/.exec(extracted)?.[1] ?? null, path: path.resolve(htmlPath), bytes: Buffer.byteLength(extracted), sha256: createHash('sha256').update(extracted).digest('hex'), recoveredFrom: zipCandidate } };
           }
         }
       }
@@ -231,7 +231,12 @@ async function executeQuery(config, { fetchImpl, signal, siteProfile, discoveryT
   return { ...result, authSource, error: result.ok ? undefined : unavailableMessage };
 }
 
-export function createBridge({ htmlPath = defaultHtmlPath(), fetchImpl = fetch, timeoutMs = 20000, discoveryTimeoutMs = 3000, siteProfile = loadSiteProfile(), startup = {}, desktop = createDesktopSession(), journal = createPilotJournal({ baseDirs: pilotLogDirectories() }), observationIntervalMs = 5000, observerOptions = {} } = {}) {
+export function createBridge({ htmlPath = defaultHtmlPath(), fetchImpl = fetch, timeoutMs = 20000, discoveryTimeoutMs = 3000, siteProfile = loadSiteProfile(), startup = {}, desktop = createDesktopSession(), journal = createPilotJournal({ baseDirs: pilotLogDirectories() }), observationIntervalMs = 5000, observerOptions = {}, readDesktopBuildId = desktopBuildId } = {}) {
+  const connectorInstanceId = randomUUID();
+  async function advancementIdentity() {
+    const { profile } = await portablePage(htmlPath);
+    return { protocolVersion: 1, connectorInstanceId, bridgeBuildId, desktopBuildId: await readDesktopBuildId(), appVersion: profile.ok ? profile.appVersion ?? null : null, buildId: profile.ok ? profile.buildId ?? null : null };
+  }
   let connection = { state: 'not-checked' };
   let probe, probeController;
   const transport = { fetchImpl, siteProfile, discoveryTimeoutMs };
@@ -248,7 +253,9 @@ export function createBridge({ htmlPath = defaultHtmlPath(), fetchImpl = fetch, 
     const send = (status, object) => { response.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' }); response.end(JSON.stringify(object)); };
     if (request.method === 'GET' && ['/connector/health', '/connector/diagnostics'].includes(request.url)) {
       const { profile } = await portablePage(htmlPath);
-      send(200, { ok: true, service, protocolVersion: 1, bridgeBuildId, desktopBuildId: await desktopBuildId(), pilotLogging: true, readOnly: true, readOnlyScope: 'Iguana upstream', desktopTransfer: true, upstreamEndpoints: ['GET /login.html', 'GET /api_query'], runtime: process.version, pid: process.pid, page: profile, startup, connection }); return;
+      let helperId = null;
+      try { helperId = await readDesktopBuildId(); } catch { /* retain read-only diagnostics */ }
+      send(200, { ok: true, service, protocolVersion: 1, connectorInstanceId, bridgeBuildId, desktopBuildId: helperId, pilotLogging: true, readOnly: true, readOnlyScope: 'Iguana upstream', desktopTransfer: true, upstreamEndpoints: ['GET /login.html', 'GET /api_query'], runtime: process.version, pid: process.pid, page: profile, startup, connection }); return;
     }
     if (request.method === 'GET' && request.url === '/favicon.ico') { response.writeHead(204); response.end(); return; }
     if (request.method === 'GET' && ['/', '/index.html'].includes(request.url)) {
@@ -306,6 +313,26 @@ export function createBridge({ htmlPath = defaultHtmlPath(), fetchImpl = fetch, 
       } catch {
         if (response.headersSent) response.destroy();
         else send(400, { ...journal.status(), ok: false, error: 'Pilot logging operation failed. Check recording status and the configured file destination.' });
+      }
+      return;
+    }
+    if (request.method === 'POST' && request.url === '/connector/desktop/advancement-check') {
+      // Read-only preflight; no advancement or helper dispatch is enabled here.
+      // A future mutating endpoint must repeat this comparison at dispatch.
+      if (request.headers['content-type'] !== 'application/json' || (request.headers.origin && request.headers.origin !== `http://${request.headers.host}`) || request.headers['sec-fetch-site'] === 'cross-site') {
+        send(403, { ok: false, reason: 'INVALID_ORIGIN' }); return;
+      }
+      try {
+        const expected = JSON.parse(await limitedText(request, 4096));
+        const current = await advancementIdentity();
+        const keys = ['connectorInstanceId', 'bridgeBuildId', 'desktopBuildId', 'appVersion', 'buildId'];
+        const valid = value => typeof value === 'string' && value.length > 0 && value.length <= 256;
+        const complete = expected && expected.protocolVersion === current.protocolVersion && keys.every(key => valid(expected[key]) && valid(current[key]));
+        send(200, complete && keys.every(key => expected[key] === current[key])
+          ? { ok: true, identity: current, advancementEnabled: false }
+          : { ok: false, reason: complete ? 'IDENTITY_MISMATCH' : 'IDENTITY_UNAVAILABLE', advancementEnabled: false });
+      } catch {
+        send(200, { ok: false, reason: 'IDENTITY_UNAVAILABLE', advancementEnabled: false });
       }
       return;
     }

@@ -191,6 +191,26 @@ describe('local read-only bridge', () => {
     expect((await (await fetch(bridge + '/connector/health')).json()).connection.state).toBe('unavailable');
   });
 
+  it('holds stale page, swapped helper and different connector sessions without dispatching desktop operations', async () => {
+    const htmlPath = await pageFile(portableHtml.replace('<body>', '<head><meta name="sig-assist-version" content="fixture-v"><meta name="sig-assist-build" content="fixture-build"></head><body>'));
+    let helper = 'fixture-helper';
+    const desktop = vi.fn(async () => ({ ok: true }));
+    const first = await listen(createBridge({ htmlPath, desktop, readDesktopBuildId: async () => helper }));
+    const second = await listen(createBridge({ htmlPath, desktop, readDesktopBuildId: async () => helper }));
+    const health = await (await fetch(first + '/connector/health')).json();
+    const identity = { protocolVersion: health.protocolVersion, connectorInstanceId: health.connectorInstanceId, bridgeBuildId: health.bridgeBuildId,
+      desktopBuildId: health.desktopBuildId, appVersion: health.page.appVersion, buildId: health.page.buildId };
+    const check = async (url: string, body: object) => (await fetch(url + '/connector/desktop/advancement-check', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body)
+    })).json();
+    expect(await check(first, identity)).toMatchObject({ ok: true, advancementEnabled: false });
+    expect(await check(first, { ...identity, buildId: 'old-build' })).toMatchObject({ ok: false, reason: 'IDENTITY_MISMATCH' });
+    expect(await check(first, { ...identity, buildId: undefined })).toMatchObject({ ok: false, reason: 'IDENTITY_UNAVAILABLE' });
+    expect(await check(second, identity)).toMatchObject({ ok: false, reason: 'IDENTITY_MISMATCH' });
+    helper = 'replacement-helper';
+    expect(await check(first, identity)).toMatchObject({ ok: false, reason: 'IDENTITY_MISMATCH' });
+    expect(desktop).not.toHaveBeenCalled();
+  });
   it('isolates desktop operations and rejects cross-origin and non-JSON requests', async () => {
     const calls: string[] = [];
     const bridge = await listen(createBridge({ desktop: async (action: string) => { calls.push(action); return { ok: true }; } }));

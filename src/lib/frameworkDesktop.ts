@@ -96,6 +96,42 @@ export function extractErxContextFromDiagnostics(diagnostics: unknown, fallbackT
   };
 }
 
+export interface AdvancementIdentity {
+  protocolVersion: number;
+  connectorInstanceId: string;
+  bridgeBuildId: string;
+  desktopBuildId: string;
+  appVersion: string;
+  buildId: string;
+}
+
+export type AdvancementPreflight =
+  | { ok: true; identity: AdvancementIdentity; advancementEnabled: false }
+  | { ok: false; reason: 'IDENTITY_UNAVAILABLE' | 'IDENTITY_MISMATCH' | 'INVALID_ORIGIN'; advancementEnabled: false };
+
+/** Read-only identity handshake; success is not permission to write. */
+export async function probeAdvancementIdentity(): Promise<AdvancementPreflight> {
+  const held = (reason: 'IDENTITY_UNAVAILABLE' | 'IDENTITY_MISMATCH'): AdvancementPreflight => ({ ok: false, reason, advancementEnabled: false });
+  const valid = (value: unknown): value is string => typeof value === 'string' && value.length > 0 && value.length <= 256;
+  try {
+    const healthResponse = await fetch('/connector/health', { cache: 'no-store', signal: AbortSignal.timeout(5000) });
+    if (!healthResponse.ok) return held('IDENTITY_UNAVAILABLE');
+    const health = await healthResponse.json();
+    if (health?.protocolVersion !== 1 || health.page?.ok !== true ||
+        ![health.connectorInstanceId, health.bridgeBuildId, health.desktopBuildId, health.page.appVersion, health.page.buildId].every(valid)) return held('IDENTITY_UNAVAILABLE');
+    if (health.page.appVersion !== __SIG_ASSIST_VERSION__ || health.page.buildId !== __SIG_ASSIST_BUILD__) return held('IDENTITY_MISMATCH');
+    const identity: AdvancementIdentity = { protocolVersion: 1, connectorInstanceId: health.connectorInstanceId,
+      bridgeBuildId: health.bridgeBuildId, desktopBuildId: health.desktopBuildId, appVersion: __SIG_ASSIST_VERSION__, buildId: __SIG_ASSIST_BUILD__ };
+    const response = await fetch('/connector/desktop/advancement-check', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(identity), signal: AbortSignal.timeout(5000) });
+    if (!response.ok) return held('IDENTITY_UNAVAILABLE');
+    const result = await response.json();
+    if (result?.ok === true && result.advancementEnabled === false &&
+        Object.entries(identity).every(([key, value]) => result.identity?.[key] === value)) return { ok: true, identity, advancementEnabled: false };
+    return held(result?.reason === 'IDENTITY_MISMATCH' ? 'IDENTITY_MISMATCH' : 'IDENTITY_UNAVAILABLE');
+  } catch { return held('IDENTITY_UNAVAILABLE'); }
+}
+
 export async function frameworkDesktop(action: 'detect' | 'inspect' | 'target' | 'send' | 'entry-fields' | 'fill', body: Record<string, unknown> = {}): Promise<FrameworkDetection> {
   if (!['http:', 'https:'].includes(location.protocol)) throw new Error('Launch Start-Iguana-Connector.bat in the same Windows/Citrix session as Framework.');
   const started = performance.now();
