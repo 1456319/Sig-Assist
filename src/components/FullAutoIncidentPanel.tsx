@@ -51,7 +51,8 @@ export function FullAutoIncidentPanel() {
   function archiveReport(report: GapReport): boolean {
     const saved = saveGapRecord(report);
     if (!saved) fallbackRef.current = mergeGapReports(fallbackRef.current, [report]);
-    else fallbackRef.current = fallbackRef.current.filter(item => item.incidentId !== report.incidentId);
+    else fallbackRef.current = fallbackRef.current.filter(item => item.incidentId !== report.incidentId ||
+      item.technicianOutcome !== 'dismissed' && report.technicianOutcome === 'dismissed');
     updateArchive([report]);
     return saved;
   }
@@ -61,7 +62,11 @@ export function FullAutoIncidentPanel() {
     // Start the best-effort keepalive POST before waiting for a decision.
     // Never block the prompt on connector availability or overwrite a resolution.
     void postGapReport(report, true).then(canonical => {
-      if (canonical?.incidentId === report.incidentId) archiveReport(canonical);
+      if (canonical?.incidentId === report.incidentId) {
+        archiveReport(canonical);
+        if (canonical.captureStatus === 'unavailable') setPending(previous => previous?.incidentId === canonical.incidentId && previous.captureStatus === 'captured_local'
+          ? { ...previous, captureStatus: 'unavailable' } : previous);
+      }
     });
     return saved;
   }
@@ -78,8 +83,14 @@ export function FullAutoIncidentPanel() {
         if (!saveGapRecord(report)) fallbackRef.current = mergeGapReports(fallbackRef.current, [report]);
       }
       const missing = new Set(Array.from(capturedBefore).filter(id => !state.imageIds.includes(id)));
-      const updated = mergeGapReports(archiveRef.current, state.reports, readGapArchive()).map(report =>
-        missing.has(report.incidentId) && report.captureStatus === 'captured_local' ? invalidateGapCapture(report) : report);
+      const updated = mergeGapReports(archiveRef.current, state.reports, readGapArchive()).map(report => {
+        if (!missing.has(report.incidentId) || report.captureStatus !== 'captured_local') return report;
+        const unavailable = invalidateGapCapture(report);
+        if (!readGapArchive().some(item => item.incidentId === report.incidentId && item.captureStatus === 'unavailable')) {
+          fallbackRef.current = mergeGapReports(fallbackRef.current, [unavailable]);
+        }
+        return unavailable;
+      });
       // Only reconcile captures that existed when this query began; a new
       // incident created while the request was in flight must not be downgraded.
       updateArchive(updated);

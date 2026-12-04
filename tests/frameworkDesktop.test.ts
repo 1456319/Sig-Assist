@@ -1,11 +1,17 @@
 // @vitest-environment node
 import { describe, expect, it, vi } from 'vitest';
+import { readFileSync } from 'node:fs';
 import { probeAdvancementIdentity } from '../src/lib/frameworkDesktop';
 // @ts-expect-error Native Node module is deliberately dependency-free.
 import { createDesktopSession, executeDesktopHelper, runDesktopHelper, createHelperArtifactPin, runPinnedFixtureCapture } from '../scripts/framework-desktop.mjs';
 
 const detection = () => ({ ok: true, pon: 'SYNTHETIC-PON', pons: ['SYNTHETIC-PON'], fields: { sig: { id: 'edit-1', value: 'OLD', label: 'SIG' }, times: { id: 'edit-2', value: '0800', label: 'Administration times' } }, binding: { pid: 7, started: '123', window: 'window-1', pon: 'SYNTHETIC-PON' } });
 describe('synthetic capture artifact pin', () => {
+  it('uses full SHA-256 build fingerprints in both the Vite define and recorded portable manifest', () => {
+    const manifest = JSON.parse(readFileSync(new URL('../windows-demo/BUILD.json', import.meta.url), 'utf8'));
+    expect(manifest.buildId).toMatch(/^[a-f0-9]{64}$/i);
+    expect(__SIG_ASSIST_BUILD__).toMatch(/^[a-f0-9]{64}$/i);
+  });
   it('pins the first full digest and rejects missing or swapped executable fingerprints', () => {
     const pin = createHelperArtifactPin();
     const a = 'a'.repeat(64), b = 'b'.repeat(64);

@@ -3,6 +3,15 @@ import { helperExecutable, executeDesktopHelper, captureSyntheticIncidentImage, 
 
 if (process.platform !== 'win32') throw new Error('Windows is required for native synthetic fixture rendering.');
 const helper = await helperExecutable();
+// Measure actual production synthetic capture path (including pin checks).
+assert.match(await advancementHelperId() ?? '', /^[a-f0-9]{64}$/i);
+for (const label of ['first-pinned', 'repeat-pinned']) {
+  const started = performance.now();
+  const image = await captureSyntheticIncidentImage('route_policy_unknown');
+  console.log('Synthetic fixture capture:', label, Math.round(performance.now() - started), 'ms', image ? 'ok' : 'unavailable');
+  assert.ok(image, 'Pinned synthetic capture must succeed in the Windows fixture smoke');
+}
+
 // Separate native fixture render; no pixels from the DocuTrack window or desktop.
 const rendering = JSON.parse(await executeDesktopHelper(helper, [], JSON.stringify({ action: 'synthetic-incident-image', scenario: 'field_recalculated' }), 3000));
 assert.equal(rendering.ok, true); assert.equal(rendering.code, 'SYNTHETIC_FIXTURE_RENDER');
@@ -14,11 +23,3 @@ const unavailable = JSON.parse(await executeDesktopHelper(helper, [], JSON.strin
 assert.equal(unavailable.ok, false); assert.equal(unavailable.png, undefined);
 console.log('Verified isolated synthetic fixture rendering; no desktop pixels or external windows captured.');
 
-// Measure actual production synthetic capture path (including pin checks).
-assert.match(await advancementHelperId() ?? '', /^[a-f0-9]{64}$/i);
-for (const label of ['first-pinned', 'repeat-pinned']) {
-  const started = performance.now();
-  const image = await captureSyntheticIncidentImage('route_policy_unknown');
-  console.log('Synthetic fixture capture:', label, Math.round(performance.now() - started), 'ms', image ? 'ok' : 'unavailable');
-  assert.ok(image, 'Pinned synthetic capture must succeed in the Windows fixture smoke');
-}

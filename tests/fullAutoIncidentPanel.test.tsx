@@ -151,4 +151,16 @@ describe('FullAuto synthetic incident panel', () => {
     expect(sanitizeGapReport({ ...report, buildId: 'short-or-private' })).toBeUndefined();
     expect(sanitizeGapReport({ ...report, buildId: 'unknown' })?.buildId).toBe('unknown');
   });
+  it('recovers an abandoned connector hold when the lab is opened after browser storage loss', async () => {
+    const report = heldFixture('66666666-6666-4666-8666-666666666666');
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ ...emptyState, reports: [report] }))));
+    render(<FullAutoIncidentPanel />);
+    // Toggle explicitly: opening the lab must reconcile even with no local records.
+    const details = screen.getByText('FullAuto Stage 2 · synthetic incident lab').closest('details')!;
+    details.open = true;
+    fireEvent(details, new Event('toggle'));
+    await screen.findByText('Export synthetic gap notes (1)');
+    expect(readGapArchive()[0]).toMatchObject({ incidentId: report.incidentId, technicianOutcome: 'dismissed' });
+    expect(screen.queryByText('Explain what happened')).toBeNull();
+  });
 });

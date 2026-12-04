@@ -83,7 +83,7 @@ export async function helperExecutable() {
     const hash = createHash('sha256').update(source).digest('hex').slice(0, 20);
     const folder = path.join(process.env.LOCALAPPDATA || process.env.TEMP, 'Sig-Assist', 'desktop', hash);
     const exe = path.join(folder, 'SigAssist.FrameworkDesktop.exe');
-    try { await access(exe); return exe; } catch { /* build for this source version */ }
+    try { await access(exe); await advancementHelperId(); return exe; } catch { /* build for this source version */ }
     const framework = path.join(process.env.WINDIR || 'C:\\Windows', 'Microsoft.NET', 'Framework', 'v4.0.30319');
     const compiler = path.join(framework, 'csc.exe');
     try { await access(compiler); } catch { throw new Error('Windows .NET Framework 4 compiler is unavailable. Desktop detection needs .NET Framework 4; normal E-Rx search still works.'); }
@@ -93,6 +93,7 @@ export async function helperExecutable() {
       `/reference:${path.join(framework, 'WPF', 'UIAutomationTypes.dll')}`,
       `/reference:${path.join(framework, 'WPF', 'WindowsBase.dll')}`,
       '/reference:System.Web.Extensions.dll', '/reference:Accessibility.dll', '/reference:System.Drawing.dll', '/reference:System.Windows.Forms.dll', filename], '');
+    await advancementHelperId();
     return exe;
   })();
   try { return await compiling; } catch (error) { compiling = undefined; throw error; }
