@@ -254,7 +254,7 @@ export function sanitizeFullAutoGap(raw) {
   const list = value => Array.isArray(value) && value.length <= roles.length && value.every(role => roles.includes(role));
   if (!list(raw.verifiedRoles) || !list(raw.pendingRoles) || raw.verifiedRoles.some(role => raw.pendingRoles.includes(role))) return null;
   return { schemaVersion: 1, synthetic: true, incidentId: raw.incidentId, appVersion: raw.appVersion, buildId: raw.buildId,
-    expectedPage: 'rx_entry', ...Object.fromEntries(Object.keys(choices).map(key => [key, raw[key]])),
+    expectedPage: 'rx_entry', captureKind: raw.captureStatus === 'captured_local' ? 'synthetic_fixture_render' : 'none', ...Object.fromEntries(Object.keys(choices).map(key => [key, raw[key]])),
     elapsedMs: Math.min(60000, Math.round(raw.elapsedMs)), budgetMs: Math.round(raw.budgetMs),
     verifiedRoles: [...new Set(raw.verifiedRoles)], pendingRoles: [...new Set(raw.pendingRoles)],
     writeAttempted: raw.writeAttempted, writeUncertain: raw.writeUncertain };
@@ -402,7 +402,7 @@ export function createBridge({ htmlPath = defaultHtmlPath(), fetchImpl = fetch, 
         if (!report) { send(400, { ok: false }); return; }
         pruneImages();
         // Never claim capture success without the connector's local artifact.
-        if (report.captureStatus === 'captured_local' && !fullAutoImages.has(report.incidentId)) report.captureStatus = 'unavailable';
+        if (report.captureStatus === 'captured_local' && !fullAutoImages.has(report.incidentId)) { report.captureStatus = 'unavailable'; report.captureKind = 'none'; }
         fullAutoGapReports.set(report.incidentId, report);
         while (fullAutoGapReports.size > 100) fullAutoGapReports.delete(fullAutoGapReports.keys().next().value);
         send(200, { ok: true, report });

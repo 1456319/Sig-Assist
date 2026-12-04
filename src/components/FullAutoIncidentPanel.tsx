@@ -34,6 +34,16 @@ export function FullAutoIncidentPanel() {
   const fixtureRef = useRef<SyntheticFixture>();
   const active = useRef(false);
 
+  function archiveReport(report: GapReport): boolean {
+    // Merge latest storage with this tab's in-memory fallback before replacing
+    // this incident. A simultaneous browser-tab write is still not atomic.
+    const combined = new Map([...archive, ...readGapArchive()].map(item => [item.incidentId, item]));
+    combined.set(report.incidentId, report);
+    const next = [...combined.values()].slice(-100);
+    setArchive(next);
+    return saveGapArchive(next);
+  }
+
   async function simulate() {
     if (active.current || pending) return;
     active.current = true; setBusy(true); setStatus('');
@@ -42,8 +52,12 @@ export function FullAutoIncidentPanel() {
       const result = await runSyntheticAdvancement(fixture, { identity: 'fixture-only', baseline: { quantity: 'fixture-before' },
         reviewed: { quantity: 'fixture-after' }, explicitlyReviewed: true }, { captureOptIn });
       if (result.state === 'ready_for_review') { setStatus('Synthetic fixture ready for review. No real order was changed.'); return; }
-      setExplanation(scenario); setPending(result.report);
-      setStatus('Held. Explain what happened before closing this synthetic incident.');
+      setExplanation('other_or_unsure'); setPending(result.report);
+      const held = sanitizeGapReport({ ...result.report, synthetic: true, explanation: 'other_or_unsure',
+        technicianOutcome: 'dismissed', rereadStatus: 'not_requested' });
+      const saved = !!held && archiveReport(held);
+      setStatus('Held. Explain what happened before closing this synthetic incident.' +
+        (saved ? ' Initial held report saved.' : ' Local storage unavailable; export before leaving.'));
     } catch { setStatus('Synthetic incident could not be prepared. No production action was attempted.'); }
     finally { active.current = false; setBusy(false); }
   }
@@ -62,10 +76,9 @@ export function FullAutoIncidentPanel() {
       }
       const report = sanitizeGapReport({ ...pending, synthetic: true, explanation, technicianOutcome: outcome, rereadStatus });
       if (!report) { setStatus('Report did not meet the synthetic export contract. Incident remains open.'); return; }
-      const next = [...archive.filter(item => item.incidentId !== report.incidentId), report].slice(-100);
-      setArchive(next);
-      const local = saveGapArchive(next);
+      const local = archiveReport(report);
       const bridge = await postGapReport(report);
+      if (bridge && bridge.incidentId === report.incidentId) archiveReport(bridge);
       setPending(undefined); fixtureRef.current = undefined;
       setStatus((local ? 'Gap saved in this browser.' : 'Browser storage unavailable; export the in-memory archive before leaving.') +
         (bridge ? ' Connector recorded the gap.' : ' Connector record unavailable.') +

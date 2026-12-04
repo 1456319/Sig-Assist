@@ -7,7 +7,7 @@ beforeEach(() => { localStorage.clear(); });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 describe('FullAuto synthetic incident panel', () => {
   it('holds an unknown cutoff, records a structured explanation and rereads without retry', async () => {
-    const fetcher = vi.fn(async () => new Response(JSON.stringify({ ok: true })));
+    const fetcher = vi.fn(async (_url: string, init?: RequestInit) => new Response(JSON.stringify({ ok: true, report: JSON.parse(String(init?.body)) })));
     vi.stubGlobal('fetch', fetcher);
     render(<FullAutoIncidentPanel />);
     fireEvent.click(screen.getByText('FullAuto Stage 2 · synthetic incident lab'));
@@ -15,8 +15,11 @@ describe('FullAuto synthetic incident panel', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Run synthetic incident' }));
     expect(await screen.findByText('Explain what happened')).toBeTruthy();
     expect(screen.getByText(/CUTOFF_POLICY_UNKNOWN/)).toBeTruthy();
+    expect(readGapArchive()[0]).toMatchObject({ technicianOutcome: 'dismissed', explanation: 'other_or_unsure' });
+    fireEvent.change(screen.getByLabelText('Gap explanation'), { target: { value: 'route_policy_unknown' } });
     fireEvent.click(screen.getByRole('button', { name: 'Re-read fixture (no retry)' }));
-    await waitFor(() => expect(readGapArchive()).toHaveLength(1));
+    await screen.findByText(/Connector recorded the gap/);
+    await waitFor(() => expect(readGapArchive()[0]?.technicianOutcome).toBe('request_fresh_read'));
     expect(readGapArchive()[0]).toMatchObject({ synthetic: true, reason: 'CUTOFF_POLICY_UNKNOWN', explanation: 'route_policy_unknown',
       technicianOutcome: 'request_fresh_read', rereadStatus: 'observed', writeAttempted: false });
     expect(fetcher.mock.calls).toHaveLength(1);
@@ -35,8 +38,8 @@ describe('FullAuto synthetic incident panel', () => {
     expect(readGapArchive()[0]).toMatchObject({ writeUncertain: true, technicianOutcome: 'abandon' });
   });
   it('offers opt-in fixture rendering but holds when capture is unavailable', async () => {
-    const fetcher = vi.fn(async (url: string) => new Response(JSON.stringify(
-      url.endsWith('/fixture-image') ? { ok: false, code: 'CAPTURE_UNAVAILABLE' } : { ok: true })));
+    const fetcher = vi.fn(async (url: string, init?: RequestInit) => new Response(JSON.stringify(
+      url.endsWith('/fixture-image') ? { ok: false, code: 'CAPTURE_UNAVAILABLE' } : { ok: true, report: JSON.parse(String(init?.body)) })));
     vi.stubGlobal('fetch', fetcher);
     render(<FullAutoIncidentPanel />);
     fireEvent.click(screen.getByText('FullAuto Stage 2 · synthetic incident lab'));
@@ -49,5 +52,19 @@ describe('FullAuto synthetic incident panel', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Continue manually' }));
     await screen.findByText(/Manual workflow remains separate/);
     expect(readGapArchive()[0]).toMatchObject({ captureStatus: 'unavailable', technicianOutcome: 'inspect_manually' });
+  });
+  it('never requests an image for a modal or uncertain write, even with opt-in', async () => {
+    const fetcher = vi.fn(async (_url: string, init?: RequestInit) => new Response(JSON.stringify({ ok: true, report: JSON.parse(String(init?.body)) })));
+    vi.stubGlobal('fetch', fetcher);
+    render(<FullAutoIncidentPanel />);
+    fireEvent.click(screen.getByText('FullAuto Stage 2 · synthetic incident lab'));
+    fireEvent.change(screen.getByLabelText('Synthetic scenario'), { target: { value: 'unexpected_modal' } });
+    fireEvent.click(screen.getByLabelText(/Opt in to local synthetic fixture image/));
+    fireEvent.click(screen.getByRole('button', { name: 'Run synthetic incident' }));
+    await screen.findByText(/Capture: unavailable/);
+    expect(fetcher).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Stop and save gap' }));
+    await screen.findByText(/Connector recorded the gap/);
+    expect(fetcher.mock.calls.every(([url]) => url === '/connector/fullauto/gap')).toBe(true);
   });
 });

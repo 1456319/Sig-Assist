@@ -11,7 +11,7 @@ export const gapExplanations = [
 ] as const;
 export type GapExplanation = typeof gapExplanations[number][0];
 export type GapReport = Omit<UnexpectedStateReport, 'journalStatus'> & {
-  synthetic: true; explanation: GapExplanation; rereadStatus: 'not_requested' | 'observed' | 'unavailable';
+  synthetic: true; captureKind: 'synthetic_fixture_render' | 'none'; explanation: GapExplanation; rereadStatus: 'not_requested' | 'observed' | 'unavailable';
 };
 
 const enums = {
@@ -38,7 +38,7 @@ export function sanitizeGapReport(input: unknown): GapReport | undefined {
   const list = (v: unknown): v is string[] => Array.isArray(v) && v.length <= roles.length && v.every(role => roles.includes(role));
   if (!list(r.verifiedRoles) || !list(r.pendingRoles) || r.verifiedRoles.some(role => (r.pendingRoles as string[]).includes(role))) return undefined;
   return { schemaVersion: 1, synthetic: true, incidentId: r.incidentId, appVersion: r.appVersion, buildId: r.buildId,
-    expectedPage: 'rx_entry', ...Object.fromEntries(Object.keys(enums).map(key => [key, r[key]])),
+    expectedPage: 'rx_entry', captureKind: r.captureStatus === 'captured_local' ? 'synthetic_fixture_render' : 'none', ...Object.fromEntries(Object.keys(enums).map(key => [key, r[key]])),
     elapsedMs: Math.min(60000, Math.round(r.elapsedMs)), budgetMs: Math.round(r.budgetMs),
     verifiedRoles: [...new Set(r.verifiedRoles)], pendingRoles: [...new Set(r.pendingRoles)],
     writeAttempted: r.writeAttempted, writeUncertain: r.writeUncertain } as GapReport;
@@ -54,12 +54,14 @@ export function saveGapArchive(reports: GapReport[]): boolean {
   try { localStorage.setItem(storageKey, JSON.stringify(reports.slice(-100).map(sanitizeGapReport).filter(Boolean))); return true; }
   catch { return false; }
 }
-export async function postGapReport(report: GapReport): Promise<boolean> {
+export async function postGapReport(report: GapReport): Promise<GapReport | undefined> {
   try {
     const response = await fetch('/connector/fullauto/gap', { method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(report), signal: AbortSignal.timeout(3000) });
-    return response.ok && (await response.json()).ok === true;
-  } catch { return false; }
+    if (!response.ok) return undefined;
+    const result = await response.json();
+    return result?.ok === true ? sanitizeGapReport(result.report) : undefined;
+  } catch { return undefined; }
 }
 
 export async function captureLocalFixtureImage(incidentId: string, scenario: string, signal: AbortSignal): Promise<boolean> {
