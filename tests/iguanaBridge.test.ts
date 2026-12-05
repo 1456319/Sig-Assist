@@ -6,6 +6,7 @@ import { mkdtemp, writeFile, readFile, rm, copyFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { sanitizeGapReport } from '../src/lib/fullAutoGap';
 import { sanitizeDryRunTrace, dryRunOrderClasses, dryRunPageSummary } from '../src/lib/fullAutoDryRun';
 // Runtime script deliberately uses no package dependencies.
 // @ts-expect-error JavaScript bridge is tested in its native Node runtime.
@@ -32,6 +33,67 @@ async function start(options: Record<string, unknown> = {}) {
 }
 
 describe('local read-only bridge', () => {
+  it('replays consecutive dummy orders with independent batch expectation, scope and canonical archived holds', async () => {
+    const desktop = vi.fn(async () => { throw Error('must not dispatch'); });
+    const bridge = await listen(createBridge({ desktop }));
+    const post = async (endpoint: string, body: object) => fetch(bridge + endpoint, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    const input = { route: 'morning', clock: 'before', policy: 'inclusive', fault: 'none', sequence: 'newrx',
+      patientBranch: 'direct', substitution: 'none', expectedBatch: null, batchCase: 'matching', wizardButtons: 'inverted',
+      workQueueFolder: 'Inbound', workQueueMessageType: 'NewRx' };
+    for (const priorFacilityScope of ['same_facility', 'cross_facility_shared_label'])
+      for (const priorSessionBatch of ['fixture_a','fixture_b'])
+        for (const expectedBatch of [null,'fixture_a','fixture_b']) {
+          const fixture = { ...input, priorSessionBatch, priorFacilityScope, expectedBatch };
+          const trace = runFullAutoFixtureDryRun(fixture);
+          const reason = expectedBatch === null ? 'STICKY_BATCH_CARRYOVER' : expectedBatch !== priorSessionBatch ? 'BATCH_MISMATCH' : 'OK';
+          expect(trace).toMatchObject({ priorSessionBatch, priorFacilityScope, reason, writeAttempted: false, writeUncertain: false });
+          expect(trace.state).toBe(reason === 'OK' ? 'ready_for_review' : 'held');
+          expect(sanitizeDryRunTrace(trace)).toEqual(trace);
+          expect(JSON.stringify(trace.frames)).not.toMatch(/fixture_a|fixture_b/);
+          if (reason === 'OK') {
+            for (const batchCase of ['blank_rx_entry','unavailable_rx_entry','other_rx_entry']) {
+              const later = runFullAutoFixtureDryRun({ ...fixture, batchCase });
+              expect(later).toMatchObject({ reason: 'BATCH_MISMATCH', state: 'held' });
+              expect(dryRunPageSummary(later)).toEqual({ observedPage: 'rx_entry', lastVerifiedPage: 'directions' });
+              expect(sanitizeDryRunTrace(later)).toEqual(later);
+            }
+          } else {
+            const report = { schemaVersion: 1, synthetic: true, incidentId: '77777777-7777-4777-8777-777777777777',
+              appVersion: '0.1.42', buildId: 'a'.repeat(64), phase: 'observe', reason, observedPage: 'unknown',
+              lastVerifiedPage: 'unknown', identityStatus: 'verified', captureStatus: 'not_requested', technicianOutcome: 'dismissed',
+              explanation: 'sticky_batch_review', rereadStatus: 'not_requested', writeAttempted: false, writeUncertain: false,
+              elapsedMs: 2, budgetMs: 3000, verifiedRoles: [], pendingRoles: [], dryRunTrace: trace };
+            const canonical = sanitizeGapReport(report);
+            expect(canonical).toMatchObject({ observedPage: 'directions', lastVerifiedPage: 'product_selection', dryRunTrace: trace });
+            expect(await (await post('/connector/fullauto/gaps', { report })).json()).toMatchObject({ ok: true, report: canonical });
+            const tampered = { ...trace, priorSessionBatch: 'PRIVATE-CANARY' };
+            expect(sanitizeGapReport({ ...report, dryRunTrace: tampered })).toBeUndefined();
+            expect((await post('/connector/fullauto/gap', { ...report, dryRunTrace: tampered })).status).toBe(400);
+            expect(sanitizeGapReport({ ...report, writeUncertain: true })).toBeUndefined();
+          }
+        }
+    expect(runFullAutoFixtureDryRun({ ...input, priorFacilityScope: 'same_facility' })).toBeNull();
+    expect(runFullAutoFixtureDryRun({ ...input, priorSessionBatch: 'PRIVATE-CANARY' })).toBeNull();
+    expect(desktop).not.toHaveBeenCalled();
+  });
+  it('uses denial > unverified button > queue scope precedence for fixed folder and message combinations', () => {
+    const base = { route: 'morning', clock: 'before', policy: 'inclusive', fault: 'none', sequence: 'newrx',
+      patientBranch: 'direct', substitution: 'none', expectedBatch: null, batchCase: 'matching' };
+    for (const workQueueFolder of [...["All","Inbound","Refills","Change","Cancel","Processed","Problem","Pending","WaitingForClarification","unknown"], undefined])
+      for (const workQueueMessageType of [...["NewRx","RenewalRequest","ChangeRx","CancelRx","Denial","unknown"], undefined])
+        for (const wizardButtons of ['inverted','unverified','denial']) {
+          const trace = runFullAutoFixtureDryRun({ ...base, workQueueFolder, workQueueMessageType, wizardButtons });
+          const evaluated = workQueueFolder !== undefined || workQueueMessageType !== undefined;
+          const reason = wizardButtons === 'denial' || workQueueMessageType === 'Denial' ? 'WIZARD_DENIAL_BLOCKED' :
+            wizardButtons === 'unverified' ? 'WIZARD_BUTTON_UNVERIFIED' :
+            evaluated && (workQueueFolder !== 'Inbound' || workQueueMessageType !== 'NewRx') ? 'WORK_QUEUE_SCOPE_BLOCKED' : 'OK';
+          expect(trace).toMatchObject({ reason, writeAttempted: false, writeUncertain: false });
+          expect(sanitizeDryRunTrace(trace)).toEqual(trace);
+          if (reason !== 'OK') expect(dryRunPageSummary(trace)).toEqual({ observedPage: 'work_queue', lastVerifiedPage: 'unknown' });
+          if (evaluated) expect(trace.frames[0]).toMatchObject({ workQueueFolder: workQueueFolder ?? 'unknown', workQueueMessageType: workQueueMessageType ?? 'unknown' });
+        }
+    expect(runFullAutoFixtureDryRun({ ...base, wizardButtons: 'inverted', workQueueFolder: 'PRIVATE-CANARY' })).toBeNull();
+  });
   it('models the documented NewRx order with optional branches, no actual dispatch, and fail-closed cutoffs', () => {
     for (const patientBranch of ['direct','patient_selection','patient_orders','patient_both'])
       for (const substitution of ['none','generic_substitution','biosimilar_substitution','house_stock']) {

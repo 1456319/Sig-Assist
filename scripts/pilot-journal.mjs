@@ -23,6 +23,7 @@ const enums = {
   inputType: ['text', 'number', 'checkbox', 'radio', 'date', 'datetime-local', 'search', 'button', 'submit', 'other'],
   state: ['visible', 'hidden', 'pagehide', 'pageshow'],
   reason: ['AUTOMATIC_AUTH_UNAVAILABLE', 'ENOTFOUND', 'ECONNREFUSED', 'ECONNRESET', 'TIMEOUT_OR_STOPPED', 'INVALID_LOG_EXPORT', 'IGUANA_HTTP_401', 'IGUANA_HTTP_403', 'BRIDGE_UNREACHABLE', 'UNCLASSIFIED'],
+  focusSeedStatus: ['seeded', 'outside_window', 'budget_expired', 'unavailable'],
   failureReason: ['HELPER_TIMEOUT', 'INVALID_OUTPUT', 'HELPER_PROCESS_EXIT', 'HELPER_STARTUP_FAILED', 'UNKNOWN_FAILURE'],
 };
 const numbers = new Set(('durationMs count beforeCount afterCount httpStatus port headers unreadable messageLength valueLength rawProseLength primarySigLength drugNameLength abnormalitiesCount splitPartsCount droppedWorkflow droppedTranslation recovered pendingCount nodeCount visitedCount errors elapsedMs limit rowCount columnCount scanOffset cacheReads prioritySeeds retryAfterMs').split(' '));

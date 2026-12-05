@@ -308,18 +308,25 @@ const expectedEvidence: Record<typeof dryRunOrderClasses[number], readonly Class
 export const dryRunPatientBranches = ['direct', 'patient_selection', 'patient_orders', 'patient_both'] as const;
 export const dryRunSubstitutions = ['none', 'generic_substitution', 'biosimilar_substitution', 'house_stock'] as const;
 export const dryRunBatchCases = ['matching', 'other_directions', 'other_rx_entry', 'blank_directions', 'blank_rx_entry', 'unavailable_directions', 'unavailable_rx_entry'] as const;
+export const dryRunQueueFolders = ["All","Inbound","Refills","Change","Cancel","Processed","Problem","Pending","WaitingForClarification","unknown"] as const;
+export const dryRunQueueMessageTypes = ["NewRx","RenewalRequest","ChangeRx","CancelRx","Denial","unknown"] as const;
+export const dryRunPriorFacilityScopes = ['same_facility', 'cross_facility_shared_label'] as const;
+const priorBatchLabels = ['fixture_a', 'fixture_b'] as const;
 export interface DryRunInput {
   route: typeof dryRunRoutes[number]; clock: typeof dryRunClocks[number];
   policy: typeof dryRunPolicies[number]; fault: typeof dryRunFaults[number]; orderClass?: typeof dryRunOrderClasses[number];
   sequence?: 'newrx'; patientBranch?: typeof dryRunPatientBranches[number]; substitution?: typeof dryRunSubstitutions[number];
+  priorSessionBatch?: typeof priorBatchLabels[number]; priorFacilityScope?: typeof dryRunPriorFacilityScopes[number];
+  workQueueFolder?: typeof dryRunQueueFolders[number]; workQueueMessageType?: typeof dryRunQueueMessageTypes[number];
   expectedBatch?: 'fixture_a' | 'fixture_b' | null; batchCase?: typeof dryRunBatchCases[number]; wizardButtons?: 'inverted' | 'unverified' | 'denial';
 }
 const legacyViews = ['directions', 'product_selection', 'rx_entry'] as const;
 const views = [...legacyViews, 'work_queue', 'patient_selection', 'patient_orders', 'facility_selection', 'admit_patient', 'order_selection', 'change_patient', 'generic_substitution', 'biosimilar_substitution', 'house_stock'] as const;
-const reasons = ['OK', 'READ_FAILED', 'IDENTITY_CHANGED', 'FOCUS_OR_MODAL', 'UNSUPPORTED_PAGE', 'FIELD_CHANGED', 'CUTOFF_POLICY_UNKNOWN', 'ORDER_CLASS_REVIEW_REQUIRED', 'STICKY_BATCH_CARRYOVER', 'BATCH_MISMATCH', 'WIZARD_BUTTON_UNVERIFIED', 'WIZARD_DENIAL_BLOCKED'] as const;
+const reasons = ['OK', 'READ_FAILED', 'IDENTITY_CHANGED', 'FOCUS_OR_MODAL', 'UNSUPPORTED_PAGE', 'FIELD_CHANGED', 'CUTOFF_POLICY_UNKNOWN', 'ORDER_CLASS_REVIEW_REQUIRED', 'STICKY_BATCH_CARRYOVER', 'BATCH_MISMATCH', 'WIZARD_BUTTON_UNVERIFIED', 'WIZARD_DENIAL_BLOCKED', 'WORK_QUEUE_SCOPE_BLOCKED'] as const;
 const codes = ['OK', 'SELECTION_REQUIRED', 'BUSY', 'PASSIVE_PAUSED', 'READ_TIMEOUT', 'WINDOW_UNAVAILABLE', 'FRAMEWORK_NOT_RESPONDING', 'CURRENT_ORDER_UNAVAILABLE', 'CURRENT_ORDER_AMBIGUOUS', 'PON_AMBIGUOUS', 'ORDER_CHANGED', 'READ_LIMIT', 'WORKFLOW_SNAPSHOT_FAILED'] as const;
 const roles = ['draft_sig', 'drug', 'quantity', 'days_supply', 'start_date', 'delivery_date', 'batch', 'delivery_id'] as const;
 type Frame = {
+  workQueueFolder?: typeof dryRunQueueFolders[number]; workQueueMessageType?: typeof dryRunQueueMessageTypes[number];
   batchComparison?: 'matching' | 'sticky_carryover' | 'mismatch' | 'unavailable';
   wizardGuard?: 'process_back_refuse_next_blocked' | 'unverified_blocked' | 'denial_blocked';
   expectedView: typeof views[number]; observedView: typeof views[number] | 'unknown';
@@ -373,6 +380,25 @@ export function sanitizeDryRunTrace(value: unknown): DryRunTrace | undefined {
     if (r.substitution !== 'none') sequence.push(r.substitution);
     sequence.push('directions', 'rx_entry');
   }
+  const extensionPresent = r.priorSessionBatch !== undefined || r.priorFacilityScope !== undefined || r.workQueueFolder !== undefined || r.workQueueMessageType !== undefined;
+  if (extensionPresent && r.sequence !== 'newrx') return undefined;
+  if (r.priorSessionBatch !== undefined) {
+    if (!oneOf(r.priorSessionBatch, priorBatchLabels)) return undefined;
+    sequenceFields.priorSessionBatch = r.priorSessionBatch;
+  }
+  if (r.priorFacilityScope !== undefined) {
+    if (!sequenceFields.priorSessionBatch || !oneOf(r.priorFacilityScope, dryRunPriorFacilityScopes)) return undefined;
+    sequenceFields.priorFacilityScope = r.priorFacilityScope;
+  }
+  if (r.workQueueFolder !== undefined) {
+    if (!oneOf(r.workQueueFolder, dryRunQueueFolders)) return undefined;
+    sequenceFields.workQueueFolder = r.workQueueFolder;
+  }
+  if (r.workQueueMessageType !== undefined) {
+    if (!oneOf(r.workQueueMessageType, dryRunQueueMessageTypes)) return undefined;
+    sequenceFields.workQueueMessageType = r.workQueueMessageType;
+  }
+  const evaluateScope = r.workQueueFolder !== undefined || r.workQueueMessageType !== undefined;
   if (r.frames.length > sequence.length) return undefined;
   const frames: Frame[] = [];
   for (let i = 0; i < r.frames.length; i++) {
@@ -389,11 +415,38 @@ export function sanitizeDryRunTrace(value: unknown): DryRunTrace | undefined {
     if (f.reason === 'STICKY_BATCH_CARRYOVER' && (!checkBatch || f.batchComparison !== 'sticky_carryover' || r.expectedBatch !== null)) return undefined;
     if (f.reason === 'BATCH_MISMATCH' && (!checkBatch || !['mismatch','unavailable'].includes(f.batchComparison))) return undefined;
     if (f.reason === 'WIZARD_BUTTON_UNVERIFIED' && (!checkWizard || f.wizardGuard !== 'unverified_blocked')) return undefined;
-    if (f.reason === 'WIZARD_DENIAL_BLOCKED' && (!checkWizard || f.wizardGuard !== 'denial_blocked' || r.wizardButtons !== 'denial')) return undefined;
-    if (checkWizard && f.wizardGuard === 'denial_blocked' && r.wizardButtons !== 'denial') return undefined;
+    const denial = r.wizardButtons === 'denial' || evaluateScope && r.workQueueMessageType === 'Denial';
+    if (f.reason === 'WIZARD_DENIAL_BLOCKED' && (!checkWizard || f.wizardGuard !== 'denial_blocked' || !denial)) return undefined;
+    if (checkWizard && f.wizardGuard === 'denial_blocked' && !denial) return undefined;
+    const scopeChecked = checkWizard && evaluateScope;
+    const expectedFolder = sequenceFields.workQueueFolder ?? 'unknown';
+    const expectedType = sequenceFields.workQueueMessageType ?? 'unknown';
+    if (scopeChecked ? f.workQueueFolder !== expectedFolder || f.workQueueMessageType !== expectedType
+      : f.workQueueFolder !== undefined || f.workQueueMessageType !== undefined) return undefined;
+    const scopeBlocked = scopeChecked && (expectedFolder !== 'Inbound' || expectedType !== 'NewRx');
+    if (f.reason === 'WORK_QUEUE_SCOPE_BLOCKED' && (!scopeBlocked || f.wizardGuard !== 'process_back_refuse_next_blocked')) return undefined;
+    if (extensionPresent && checkWizard) {
+      const guard = denial ? 'denial_blocked' : r.wizardButtons === 'unverified' ? 'unverified_blocked' : 'process_back_refuse_next_blocked';
+      const reason = denial ? 'WIZARD_DENIAL_BLOCKED' : guard === 'unverified_blocked' ? 'WIZARD_BUTTON_UNVERIFIED' : scopeBlocked ? 'WORK_QUEUE_SCOPE_BLOCKED' : 'OK';
+      if (f.wizardGuard !== guard || f.reason !== reason) return undefined;
+    }
+    if (extensionPresent && checkBatch) {
+      const page = sequence[i];
+      let actual = sequenceFields.priorSessionBatch ?? sequenceFields.expectedBatch ?? '';
+      let unreadable = false;
+      // expectedBatch lives in sequenceFields even when explicitly null.
+      if (sequenceFields.batchCase === 'other_' + page) actual = sequenceFields.expectedBatch === 'fixture_b' ? 'fixture_a' : 'fixture_b';
+      if (sequenceFields.batchCase === 'blank_' + page) actual = '';
+      if (sequenceFields.batchCase === 'unavailable_' + page || page === 'rx_entry' && r.fault === 'missing_field') unreadable = true;
+      const expected = sequenceFields.expectedBatch ?? '';
+      const comparison = unreadable ? 'unavailable' : actual === expected ? 'matching' : actual && !expected ? 'sticky_carryover' : 'mismatch';
+      const reason = comparison === 'sticky_carryover' ? 'STICKY_BATCH_CARRYOVER' : comparison !== 'matching' ? 'BATCH_MISMATCH' : page === 'rx_entry' && classification ? 'ORDER_CLASS_REVIEW_REQUIRED' : 'OK';
+      if (f.batchComparison !== comparison || f.reason !== reason) return undefined;
+    }
     frames.push({ expectedView: sequence[i], observedView: f.observedView, snapshotCode: f.snapshotCode,
       identity: f.identity, preview: f.preview, roles: Array.from(new Set<Frame['roles'][number]>(f.roles)), unavailable: Array.from(new Set<Frame['unavailable'][number]>(f.unavailable)), reason: f.reason,
-      ...(checkBatch ? { batchComparison: f.batchComparison as Frame['batchComparison'] } : {}), ...(checkWizard ? { wizardGuard: f.wizardGuard as Frame['wizardGuard'] } : {}) });
+      ...(checkBatch ? { batchComparison: f.batchComparison as Frame['batchComparison'] } : {}), ...(checkWizard ? { wizardGuard: f.wizardGuard as Frame['wizardGuard'] } : {}),
+      ...(scopeChecked ? { workQueueFolder: expectedFolder, workQueueMessageType: expectedType } : {}) });
   }
   const final = frames[frames.length - 1];
   if (r.reason === 'ORDER_CLASS_REVIEW_REQUIRED' && (!classification || frames.length !== sequence.length || r.policyOutcome !== 'eligible')) return undefined;

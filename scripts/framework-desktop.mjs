@@ -129,6 +129,14 @@ export async function captureSyntheticIncidentImage(scenario) {
     return Buffer.from(result.png, 'base64');
   } catch { return null; }
 }
+// Preserve legacy observations without the optional diagnostic. Never forward
+// arbitrary helper text in the new field, including injected test adapters.
+export function normalizeFocusSeedStatus(result) {
+  if (!result || typeof result !== 'object' || !Object.hasOwn(result, 'focusSeedStatus')) return result;
+  const { focusSeedStatus, ...rest } = result;
+  return ['seeded', 'outside_window', 'budget_expired', 'unavailable'].includes(focusSeedStatus)
+    ? { ...rest, focusSeedStatus } : rest;
+}
 export async function runDesktopHelper(input, { getExecutable = helperExecutable, execute = executeDesktopHelper } = {}) {
   const started = performance.now();
   let exe;
@@ -140,7 +148,7 @@ export async function runDesktopHelper(input, { getExecutable = helperExecutable
   try {
     const result = JSON.parse(output);
     if (!result || typeof result !== 'object' || Array.isArray(result) || typeof result.ok !== 'boolean') throw new Error();
-    return result;
+    return input.action === 'observe' ? normalizeFocusSeedStatus(result) : result;
   } catch { throw helperFailure('Desktop helper returned invalid output.', 'INVALID_OUTPUT', performance.now() - started); }
 }
 
@@ -155,6 +163,16 @@ function normalizeOrdinaryPreview(raw) {
     || /[\x00-\x08\x0b\x0c\x0e-\x1f]/.test(raw.text) || typeof raw.dialogId !== 'string' || !raw.dialogId || raw.dialogId.length > 300) return { code: 'TEXT_UNAVAILABLE' };
   return { code: 'OK', text: raw.text, dialogId: raw.dialogId, association: 'unpaired', evidence: 'owned_dialog_text' };
 }
+export const workQueueFolders = Object.freeze(["All","Inbound","Refills","Change","Cancel","Processed","Problem","Pending","WaitingForClarification","unknown"]);
+export const workQueueMessageTypes = Object.freeze(["NewRx","RenewalRequest","ChangeRx","CancelRx","Denial","unknown"]);
+function queueScope(raw, role, values) {
+  const direct = Object.hasOwn(raw, role);
+  const nested = raw.fields && Object.hasOwn(raw.fields, role);
+  if (!direct && !nested) return undefined;
+  if (raw.unavailable?.includes?.(role) || raw.unavailableReasons?.[role] || direct && nested && raw[role] !== raw.fields[role]) return 'unknown';
+  const value = direct ? raw[role] : raw.fields[role];
+  return values.includes(value) ? value : 'unknown';
+}
 export function normalizeWorkflowSnapshot(raw) {
   const codes = new Set(['OK', 'SELECTION_REQUIRED', 'BUSY', 'PASSIVE_PAUSED', 'READ_TIMEOUT', 'WINDOW_UNAVAILABLE', 'FRAMEWORK_NOT_RESPONDING', 'CURRENT_ORDER_UNAVAILABLE', 'CURRENT_ORDER_AMBIGUOUS', 'PON_AMBIGUOUS', 'ORDER_CHANGED', 'READ_LIMIT', 'WORKFLOW_SNAPSHOT_FAILED']);
   const code = codes.has(raw?.code) ? raw.code : 'WORKFLOW_SNAPSHOT_FAILED';
@@ -162,7 +180,7 @@ export function normalizeWorkflowSnapshot(raw) {
   const previewFields = preview ? { preview, previewBlocked: preview.code !== 'NONE', ...(preview.code === 'OK' ? { previewKind: 'EXPANDED_SIG_TEXT' } : {}), ...(raw.previewChanged === true ? { previewChanged: true } : {}) } : {};
   if (raw?.ok !== true || code !== 'OK' || raw.partial === true) {
     const readPhase = ['scope_discovery', 'field_traversal', 'field_read', 'order_identity'].includes(raw?.readPhase) ? raw.readPhase : undefined;
-    return { ok: false, code: code === 'OK' ? 'READ_LIMIT' : code, ...previewFields, ...(readPhase ? { readPhase } : {}),
+    return { ok: false, code: code === 'OK' ? 'READ_LIMIT' : code, ...previewFields, ...(raw?.view === 'work_queue' ? { wizardNavigationBlocked: true } : {}), ...(readPhase ? { readPhase } : {}),
       ...(raw?.retryAfterMs > 0 ? { retryAfterMs: Math.min(60000, raw.retryAfterMs) } : {}) };
   }
   const fields = Object.fromEntries(Object.entries(raw.fields ?? {}).filter(([role, value]) => observationRoles.has(role) && typeof value === 'string' && value.length <= 4000 && !/[\x00-\x08\x0b\x0c\x0e-\x1f]/.test(value)));
@@ -173,12 +191,15 @@ export function normalizeWorkflowSnapshot(raw) {
   if (!['On', 'Off', 'Indeterminate'].includes(fields.profileOnly)) delete fields.profileOnly;
   const pon = typeof raw.pon === 'string' && /^[A-Za-z0-9][A-Za-z0-9_.:/-]{0,99}$/.test(raw.pon) && raw.pon !== 'PON' ? raw.pon : null;
   const view = ['directions', 'product_selection', 'work_queue', 'patient_orders', 'rx_entry', 'patient_selection', 'facility_selection', 'admit_patient', 'order_selection', 'change_patient', 'generic_substitution', 'biosimilar_substitution', 'house_stock'].includes(raw.view) ? raw.view : 'unknown';
-  const wizardButtonInversion = view === 'work_queue' ? fields.backButtonText === '_Process Denial' ? 'PROCESS_DENIAL' : fields.backButtonText === '_Process Request' && fields.nextButtonText === '_Refuse Request' ? 'PROCESS_BACK_REFUSE_NEXT' : 'UNVERIFIED' : undefined;
+  const folder = view === 'work_queue' ? queueScope(raw, 'workQueueFolder', workQueueFolders) : undefined;
+  const messageType = view === 'work_queue' ? queueScope(raw, 'workQueueMessageType', workQueueMessageTypes) : undefined;
+  const wizardButtonInversion = view === 'work_queue' ? messageType === 'Denial' || fields.backButtonText === '_Process Denial' ? 'PROCESS_DENIAL' : fields.backButtonText === '_Process Request' && fields.nextButtonText === '_Refuse Request' ? 'PROCESS_BACK_REFUSE_NEXT' : 'UNVERIFIED' : undefined;
   const reasons = new Set(['AMBIGUOUS_CONTROLS', 'TEXT_OR_LINEAGE_UNAVAILABLE']);
   const unavailableReasons = Object.fromEntries(Object.entries(raw.unavailableReasons ?? {}).filter(([role, reason]) => observationRoles.has(role) && reasons.has(reason)));
   return { ok: true, code: 'OK', view, pon, fields, unavailable: Array.isArray(raw.unavailable) ? [...new Set(raw.unavailable.filter(role => observationRoles.has(role)))] : [],
     ...previewFields,
     ...(wizardButtonInversion ? { wizardButtonInversion, wizardNavigationBlocked: true } : {}),
+    ...(folder !== undefined ? { workQueueFolder: folder } : {}), ...(messageType !== undefined ? { workQueueMessageType: messageType } : {}),
     ...(Object.keys(unavailableReasons).length ? { unavailableReasons } : {}),
     ...(Number.isSafeInteger(raw.aliasesCollapsed) && raw.aliasesCollapsed >= 0 ? { aliasesCollapsed: Math.min(640, raw.aliasesCollapsed) } : {}),
     sigMode: ['message', 'linked', 'default', 'structured', 'order'].includes(raw.sigMode) ? raw.sigMode : null, association: pon ? 'pon_observed' : 'unpaired', partial: false };
@@ -336,7 +357,7 @@ export function createDesktopSession({ run = runDesktopHelper, now = Date.now } 
         if (!entryWindow) return { ok: false, code: 'SELECTION_REQUIRED' };
         const scanOffset = observationScanOffset;
         observationScanOffset = (observationScanOffset + 173) % 1600;
-        try { const result = await run({ action: 'observe', entryWindow, key: body.key, scanOffset }); passiveOutcome(result?.code === 'FRAMEWORK_NOT_RESPONDING'); return result; }
+        try { const result = await run({ action: 'observe', entryWindow, key: body.key, scanOffset }); passiveOutcome(result?.code === 'FRAMEWORK_NOT_RESPONDING'); return normalizeFocusSeedStatus(result); }
         catch (error) {
           passiveOutcome(error?.failureReason === 'HELPER_TIMEOUT');
           const result = { ok: false, code: 'OBSERVATION_FAILED', failureReason: failureReasons.has(error?.failureReason) ? error.failureReason : 'UNKNOWN_FAILURE' };

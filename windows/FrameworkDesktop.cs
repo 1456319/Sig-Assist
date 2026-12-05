@@ -1505,6 +1505,7 @@ public static class FrameworkDesktop {
         var labels = new HashSet<string>(("sig|prescription sig|sig code|order sig|linked sig|directions|structured sig|preview sig|quantity|qty|days supply|days' supply|times/day|times per day|administration times|admin times|start date|delivery date|dispensed date|dispense date|effective date|expire date|status date|package type|profile only|cycle fill|unit dose|partial tablet|delivery id|rx batch|batch|product|drug|drug name|patient|patient id|facility|facility id|patient profile reviewed|allergies|no known allergies|allergy/adverse event information|refills|next|back|finish|cancel|ok|yes|no|save|continue saving|select compound/iv|search|accept|close|pon|prescriber order number").Split('|'));
         scanOffset = Math.Max(0, Math.Min(1599, scanOffset));
         var controls = new List<Dictionary<string, object>>(); int errors = 0, visited = 0, cacheReads = 0, prioritySeeds = 0;
+        string focusSeedStatus = "unavailable";
         bool limited = false; var watch = Stopwatch.StartNew(); var pending = new Stack<ObservationNode>();
         var seen = new HashSet<string>(); var expanded = new HashSet<string>(); var identityRequest = ObservationIdentityRequest();
         var views = new HashSet<string>(("RxEntryViewControl RxEntryView DirectionsView PrescriptionTabDirectionsView ERxWorkQueueWizardView ERxWorkQueueDirectionsView ERxWorkQueueView ERxTriageManagerView PatientOrdersView ProductSelectionView WorkQueueView PatientSelectionView FacilitySelectionView AdmitPatientView OrderSelectionView ChangePatientView GenericSubstitutionView GenericSubstitutionHL7View BiosimilarSubstitutionView HouseStockView").Split(' '));
@@ -1512,6 +1513,8 @@ public static class FrameworkDesktop {
             Func<string, string> hash = value => BitConverter.ToString(hmac.ComputeHash(Encoding.UTF8.GetBytes(value ?? ""))).Replace("-", "").ToLowerInvariant().Substring(0, 32);
             try {
                 root = root.GetUpdatedCache(identityRequest); cacheReads++;
+                var focusWatch = Stopwatch.StartNew();
+                Func<bool> focusBudget = () => focusWatch.ElapsedMilliseconds < 250 && watch.ElapsedMilliseconds < 1200;
                 pending.Push(new ObservationNode { element = root, parentId = "", depth = 0 });
                 // Establish ancestry first. Focus in another window must never
                 // seed a read, even when it belongs to the same process.
@@ -1519,18 +1522,20 @@ public static class FrameworkDesktop {
                 var lineage = new List<AutomationElement>(); bool inside = false;
                 if (focused != null && Object.Equals(focused.GetCurrentPropertyValue(AutomationElement.ProcessIdProperty), entry.pid)) {
                     var cursor = focused;
-                    for (int depth = 0; cursor != null && depth <= 24 && watch.ElapsedMilliseconds < 250; depth++) {
+                    for (int depth = 0; cursor != null && depth <= 24 && focusBudget(); depth++) {
                         if (Id(cursor) == entry.id) { inside = true; break; }
                         lineage.Add(cursor); cursor = TreeWalker.RawViewWalker.GetParent(cursor);
                     }
                 }
-                if (inside) {
+                focusSeedStatus = !focusBudget() ? "budget_expired" : focused == null ? "unavailable" : inside ? "unavailable" : "outside_window";
+                if (inside && focusBudget()) {
                     var cachedLineage = new List<AutomationElement>();
                     foreach (var element in lineage) {
-                        if (watch.ElapsedMilliseconds >= 250) break;
+                        if (!focusBudget()) break;
                         cachedLineage.Add(element.GetUpdatedCache(identityRequest)); cacheReads++;
                     }
-                    if (cachedLineage.Count == lineage.Count && !cachedLineage.Any(e => ObservationBoolean(e, AutomationElement.IsPasswordProperty))) {
+                    if (!focusBudget()) focusSeedStatus = "budget_expired";
+                    if (focusBudget() && cachedLineage.Count == lineage.Count && !cachedLineage.Any(e => ObservationBoolean(e, AutomationElement.IsPasswordProperty))) {
                         var seeds = new HashSet<int>();
                         for (int i = 0; i < cachedLineage.Count; i++) {
                             var element = cachedLineage[i];
@@ -1543,6 +1548,7 @@ public static class FrameworkDesktop {
                                 parentId = hash("control:" + (i + 1 < cachedLineage.Count ? ObservationId(cachedLineage[i + 1]) : entry.id)),
                                 priority = i > 0, deferChildren = i == 0 }); prioritySeeds++;
                         }
+                        if (prioritySeeds > 0) focusSeedStatus = "seeded";
                     }
                 }
             } catch { errors++; }
@@ -1659,7 +1665,7 @@ public static class FrameworkDesktop {
                 } catch { errors++; }
             }
         }
-        return new { ok = true, code = "OK", controls, nodeCount = controls.Count, visitedCount = visited, errors, scanOffset, cacheReads, prioritySeeds,
+        return new { ok = true, code = "OK", controls, nodeCount = controls.Count, visitedCount = visited, errors, scanOffset, cacheReads, prioritySeeds, focusSeedStatus,
             elapsedMs = watch.ElapsedMilliseconds, partial = limited || errors > 0 || pending.Count > 0 };
     }
     // Read-only automatic workflow capture. Names below come from the shipped

@@ -7,7 +7,7 @@ export const workflowReportPages = ["rx_entry","modal","unknown","work_queue","p
 type ReportPage = typeof workflowReportPages[number];
 type Outcome = 'inspect_manually' | 'abandon' | 'request_fresh_read' | 'dismissed';
 type Reason = 'INVALID_PLAN' | 'IDENTITY_CHANGED' | 'UNSUPPORTED_PAGE' | 'FOCUS_OR_MODAL' |
-  'FIELD_CHANGED' | 'READ_FAILED' | 'WRITE_UNCERTAIN' | 'READBACK_FAILED' | 'BUDGET_EXPIRED' | 'CUTOFF_POLICY_UNKNOWN' | 'ORDER_CLASS_REVIEW_REQUIRED' | 'STICKY_BATCH_CARRYOVER' | 'BATCH_MISMATCH' | 'WIZARD_BUTTON_UNVERIFIED' | 'WIZARD_DENIAL_BLOCKED';
+  'FIELD_CHANGED' | 'READ_FAILED' | 'WRITE_UNCERTAIN' | 'READBACK_FAILED' | 'BUDGET_EXPIRED' | 'CUTOFF_POLICY_UNKNOWN' | 'ORDER_CLASS_REVIEW_REQUIRED' | 'STICKY_BATCH_CARRYOVER' | 'BATCH_MISMATCH' | 'WIZARD_BUTTON_UNVERIFIED' | 'WIZARD_DENIAL_BLOCKED' | 'WORK_QUEUE_SCOPE_BLOCKED';
 type Phase = 'observe' | 'preflight' | 'write' | 'readback' | 'final';
 type Fields = Partial<Record<SyntheticDraftRole, string>>;
 export interface SyntheticSnapshot {

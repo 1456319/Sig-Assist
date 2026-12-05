@@ -11,6 +11,7 @@ export const gapExplanations = [
   ['order_class_review', 'Order classification or required evidence needs review'],
   ['sticky_batch_review', 'Batch selection differs from the expected fixture batch'],
   ['wizard_button_review', 'Wizard button meaning or enabled state is unverified'],
+  ['work_queue_scope_review', 'Queue folder or selected message type needs review'],
   ['other_or_unsure', 'Other / not sure'],
 ] as const;
 export type GapExplanation = typeof gapExplanations[number][0];
@@ -20,7 +21,7 @@ export type GapReport = Omit<UnexpectedStateReport, 'journalStatus'> & {
 
 const enums = {
   phase: ['observe', 'preflight', 'write', 'readback', 'final'],
-  reason: ['INVALID_PLAN', 'IDENTITY_CHANGED', 'UNSUPPORTED_PAGE', 'FOCUS_OR_MODAL', 'FIELD_CHANGED', 'READ_FAILED', 'WRITE_UNCERTAIN', 'READBACK_FAILED', 'BUDGET_EXPIRED', 'CUTOFF_POLICY_UNKNOWN', 'ORDER_CLASS_REVIEW_REQUIRED', 'STICKY_BATCH_CARRYOVER', 'BATCH_MISMATCH', 'WIZARD_BUTTON_UNVERIFIED', 'WIZARD_DENIAL_BLOCKED'],
+  reason: ['INVALID_PLAN', 'IDENTITY_CHANGED', 'UNSUPPORTED_PAGE', 'FOCUS_OR_MODAL', 'FIELD_CHANGED', 'READ_FAILED', 'WRITE_UNCERTAIN', 'READBACK_FAILED', 'BUDGET_EXPIRED', 'CUTOFF_POLICY_UNKNOWN', 'ORDER_CLASS_REVIEW_REQUIRED', 'STICKY_BATCH_CARRYOVER', 'BATCH_MISMATCH', 'WIZARD_BUTTON_UNVERIFIED', 'WIZARD_DENIAL_BLOCKED', 'WORK_QUEUE_SCOPE_BLOCKED'],
   observedPage: workflowReportPages, lastVerifiedPage: workflowReportPages,
   identityStatus: ['verified', 'changed', 'unknown'],
   captureStatus: ['not_requested', 'unavailable', 'failed', 'captured_local'],
@@ -42,7 +43,7 @@ export function sanitizeGapReport(input: unknown): GapReport | undefined {
   const list = (v: unknown): v is string[] => Array.isArray(v) && v.length <= roles.length && v.every(role => roles.includes(role));
   if (!list(r.verifiedRoles) || !list(r.pendingRoles) || r.verifiedRoles.some(role => (r.pendingRoles as string[]).includes(role))) return undefined;
   const dryRunTrace = r.dryRunTrace === undefined ? undefined : sanitizeDryRunTrace(r.dryRunTrace);
-  if (r.dryRunTrace !== undefined && (!dryRunTrace || dryRunTrace.state !== 'held' || dryRunTrace.reason !== r.reason || r.writeAttempted !== false)) return undefined;
+  if (r.dryRunTrace !== undefined && (!dryRunTrace || dryRunTrace.state !== 'held' || dryRunTrace.reason !== r.reason || r.writeAttempted !== false || r.writeUncertain !== false)) return undefined;
   return { schemaVersion: 1, synthetic: true, ...(dryRunTrace ? { dryRunTrace } : {}), incidentId: r.incidentId, appVersion: r.appVersion, buildId: r.buildId,
     expectedPage: 'rx_entry', captureKind: r.captureStatus === 'captured_local' ? 'synthetic_fixture_render' : 'none', ...Object.fromEntries(Object.keys(enums).map(key => [key, r[key]])), ...(dryRunTrace ? dryRunPageSummary(dryRunTrace) : {}),
     elapsedMs: Math.min(60000, Math.round(r.elapsedMs)), budgetMs: Math.round(r.budgetMs),

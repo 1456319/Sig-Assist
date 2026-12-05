@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { probeAdvancementIdentity } from '../src/lib/frameworkDesktop';
 // @ts-expect-error Native Node module is deliberately dependency-free.
-import { createDesktopSession, executeDesktopHelper, runDesktopHelper, createHelperArtifactPin, runPinnedFixtureCapture } from '../scripts/framework-desktop.mjs';
+import { createDesktopSession, executeDesktopHelper, runDesktopHelper, createHelperArtifactPin, runPinnedFixtureCapture, normalizeFocusSeedStatus } from '../scripts/framework-desktop.mjs';
 
 const detection = () => ({ ok: true, pon: 'SYNTHETIC-PON', pons: ['SYNTHETIC-PON'], fields: { sig: { id: 'edit-1', value: 'OLD', label: 'SIG' }, times: { id: 'edit-2', value: '0800', label: 'Administration times' } }, binding: { pid: 7, started: '123', window: 'window-1', pon: 'SYNTHETIC-PON' } });
 describe('synthetic capture artifact pin', () => {
@@ -29,6 +29,19 @@ describe('synthetic capture artifact pin', () => {
     expect(await runPinnedFixtureCapture({ expected: a, readDigest, execute })).toBeNull();
     expect(execute).toHaveBeenCalledTimes(1);
     expect(await runPinnedFixtureCapture({ expected: a, readDigest: async () => a, execute })).toEqual({ ok: true, png: 'synthetic' });
+  });
+});
+describe('focus seed diagnostics', () => {
+  it('retains only four fixed focus seed statuses and preserves legacy output', async () => {
+    for (const focusSeedStatus of ['seeded','outside_window','budget_expired','unavailable']) {
+      const observed = { ok: true, code: 'OK', controls: [], focusSeedStatus };
+      expect(normalizeFocusSeedStatus(observed)).toEqual(observed);
+      expect(await runDesktopHelper({ action: 'observe' }, { getExecutable: async () => 'synthetic-helper', execute: async () => JSON.stringify(observed) })).toEqual(observed);
+    }
+    const observed = { ok: true, code: 'OK', controls: [] };
+    expect(normalizeFocusSeedStatus(observed)).toEqual(observed);
+    expect(normalizeFocusSeedStatus({ ...observed, focusSeedStatus: 'PRIVATE-CANARY' })).toEqual(observed);
+    expect(await runDesktopHelper({ action: 'observe' }, { getExecutable: async () => 'synthetic-helper', execute: async () => JSON.stringify({ ...observed, focusSeedStatus: 'PRIVATE-CANARY' }) })).toEqual(observed);
   });
 });
 describe('desktop helper failure origins', () => {

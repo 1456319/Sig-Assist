@@ -117,7 +117,6 @@ public static class FrameworkDesktopFixture {
                 if (command.ContainsKey("changePonOnSigWrite")) changePonOnSigWrite = command["changePonOnSigWrite"] == "true";
                 if (command.ContainsKey("sig")) sig.Text = command["sig"];
                 if (command.ContainsKey("patient")) patient.Text = command["patient"];
-                if (command.ContainsKey("focus")) { form.Activate(); if (command["focus"] == "quantity") quantity.Focus(); else sig.Focus(); }
                 if (command.ContainsKey("recalculateDays")) recalculateDays = command["recalculateDays"] == "true";
                 if (command.ContainsKey("quantity")) quantity.Text = command["quantity"];
                 if (command.ContainsKey("quantityAliases")) {
@@ -147,6 +146,7 @@ public static class FrameworkDesktopFixture {
                         decorations.ResumeLayout(); form.Controls.Add(decorations);
                     } else if (command["wide"] != "true" && decorations != null) { form.Controls.Remove(decorations); decorations.Dispose(); decorations = null; }
                 }
+                if (command.ContainsKey("focus")) { form.Activate(); if (command["focus"] == "quantity") quantity.Focus(); else sig.Focus(); }
                 if (command.ContainsKey("sigLabel")) sig.AccessibleName = command["sigLabel"];
                 if (command.ContainsKey("readonly")) sig.ReadOnly = command["readonly"] == "true";
                 if (command.ContainsKey("duplicate")) second.Visible = command["duplicate"] == "true";

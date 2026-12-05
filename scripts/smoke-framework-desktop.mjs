@@ -375,9 +375,23 @@ try {
   assert.equal((await run({ action: 'observe', key })).code, 'SELECTION_REQUIRED');
   await command({ wide: 'true', focus: 'quantity', snapshot: 'true' });
   assert.deepEqual(JSON.parse(await readFile(path.join(folder, 'state.json'), 'utf8')), { focus: 'quantity', decorativeControls: 1000 });
-  const observed = await run({ action: 'observe', key, entryWindow: entry.entryWindow, scanOffset: 0 });
-  assert.equal(observed.ok, true, JSON.stringify(observed)); assert.ok(observed.controls.length > 0);
-  assert.ok(observed.cacheReads > 0); assert.ok(observed.prioritySeeds > 0);
+  const focusDiagnostics = snapshot => ({
+    ...Object.fromEntries(['elapsedMs','cacheReads','prioritySeeds','errors','visitedCount'].filter(key => Number.isSafeInteger(snapshot[key]) && snapshot[key] >= 0).map(key => [key, snapshot[key]])),
+    focusSeedStatus: ['seeded','outside_window','budget_expired','unavailable'].includes(snapshot.focusSeedStatus) ? snapshot.focusSeedStatus : 'unavailable',
+  });
+  let observed = await run({ action: 'observe', key, entryWindow: entry.entryWindow, scanOffset: 0 });
+  const seedAttempts = [focusDiagnostics(observed)];
+  // One retry only for the positive owned synthetic fixture when focus is lost.
+  // Budget expiration, failed reads and the cross-window negative never retry.
+  if (observed.ok && observed.prioritySeeds === 0 && ['outside_window','unavailable'].includes(observed.focusSeedStatus)) {
+    await command({ focus: 'quantity', snapshot: 'true' });
+    assert.deepEqual(JSON.parse(await readFile(path.join(folder, 'state.json'), 'utf8')), { focus: 'quantity', decorativeControls: 1000 });
+    observed = await run({ action: 'observe', key, entryWindow: entry.entryWindow, scanOffset: 0 });
+    seedAttempts.push(focusDiagnostics(observed));
+  }
+  assert.equal(observed.ok, true, JSON.stringify(focusDiagnostics(observed))); assert.ok(observed.controls.length > 0);
+  assert.ok(observed.cacheReads > 0); assert.ok(observed.prioritySeeds > 0, JSON.stringify(seedAttempts));
+  assert.equal(observed.focusSeedStatus, 'seeded');
   assert.equal(observed.scanOffset, 0);
   const stable = await run({ action: 'observe', key, entryWindow: entry.entryWindow, scanOffset: 173 });
   const reached = new Set([...observed.controls, ...stable.controls].map(c => c.label));
@@ -386,7 +400,7 @@ try {
   const reachDiagnostics = [observed, stable].map(snapshot => ({
     scanOffset: snapshot.scanOffset, elapsedMs: snapshot.elapsedMs, nodeCount: snapshot.nodeCount,
     visitedCount: snapshot.visitedCount, cacheReads: snapshot.cacheReads, prioritySeeds: snapshot.prioritySeeds,
-    errors: snapshot.errors, partial: snapshot.partial,
+    errors: snapshot.errors, partial: snapshot.partial, focusSeedStatus: focusDiagnostics(snapshot).focusSeedStatus,
     labels: snapshot.controls.filter(c => c.label).map(c => c.label),
   }));
   for (const label of ['quantity', 'days supply', 'package type', 'start date']) assert.ok(reached.has(label), `Wide fixture did not reach ${label}: ${JSON.stringify(reachDiagnostics)}`);

@@ -228,3 +228,18 @@ it('recognizes a documented denial selection without permitting a wizard action'
   expect(result.fields.backButtonText).toBe('_Process Denial');
   expect(result).toMatchObject({ wizardButtonInversion: 'PROCESS_DENIAL', wizardNavigationBlocked: true });
 });
+
+
+it('normalizes only fixed work queue folder and message type enums, preserving absent scope', () => {
+  const raw = { ...snapshot(), view: 'work_queue' };
+  for (const workQueueFolder of ["All","Inbound","Refills","Change","Cancel","Processed","Problem","Pending","WaitingForClarification","unknown"]) expect(normalizeWorkflowSnapshot({ ...raw, workQueueFolder }).workQueueFolder).toBe(workQueueFolder);
+  for (const workQueueMessageType of ["NewRx","RenewalRequest","ChangeRx","CancelRx","Denial","unknown"]) expect(normalizeWorkflowSnapshot({ ...raw, workQueueMessageType }).workQueueMessageType).toBe(workQueueMessageType);
+  expect(normalizeWorkflowSnapshot(raw)).not.toHaveProperty('workQueueFolder');
+  expect(normalizeWorkflowSnapshot(raw)).not.toHaveProperty('workQueueMessageType');
+  const unknown = normalizeWorkflowSnapshot({ ...raw, workQueueFolder: 'PRIVATE-CANARY', workQueueMessageType: 'PRIVATE-CANARY', fields: { workQueueFolder: 'PRIVATE-CANARY' } });
+  expect(unknown).toMatchObject({ workQueueFolder: 'unknown', workQueueMessageType: 'unknown', wizardNavigationBlocked: true });
+  expect(JSON.stringify(unknown)).not.toContain('PRIVATE-CANARY');
+  expect(normalizeWorkflowSnapshot({ ...raw, workQueueFolder: 'Inbound', unavailable: ['workQueueFolder'] }).workQueueFolder).toBe('unknown');
+  expect(normalizeWorkflowSnapshot({ ...raw, workQueueFolder: 'Inbound', fields: { workQueueFolder: 'Refills' } }).workQueueFolder).toBe('unknown');
+  expect(normalizeWorkflowSnapshot({ ...raw, workQueueMessageType: 'Denial' })).toMatchObject({ wizardButtonInversion: 'PROCESS_DENIAL', wizardNavigationBlocked: true });
+});

@@ -6,7 +6,7 @@ import { inflateRawSync } from 'node:zlib';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawn } from 'node:child_process';
-import { createDesktopSession, desktopBuildId, advancementHelperId, captureSyntheticIncidentImage, normalizeWorkflowSnapshot } from './framework-desktop.mjs';
+import { createDesktopSession, desktopBuildId, advancementHelperId, captureSyntheticIncidentImage, normalizeWorkflowSnapshot, workQueueFolders, workQueueMessageTypes } from './framework-desktop.mjs';
 import { createPilotJournal } from './pilot-journal.mjs';
 import { createWorkflowObserver } from './framework-observer.mjs';
 
@@ -241,12 +241,18 @@ const fixtureFaults = ['none', 'unknown_screen', 'modal', 'order_changed', 'miss
 const fixtureViews = ['directions', 'product_selection', 'rx_entry'];
 const newRxBranches = ['direct', 'patient_selection', 'patient_orders', 'patient_both'];
 const newRxSubstitutions = ['none', 'generic_substitution', 'biosimilar_substitution', 'house_stock'];
+const priorBatchLabels = ['fixture_a', 'fixture_b'];
+const priorFacilityScopes = ['same_facility', 'cross_facility_shared_label'];
 const newRxBatchCases = ['matching', 'other_directions', 'other_rx_entry', 'blank_directions', 'blank_rx_entry', 'unavailable_directions', 'unavailable_rx_entry'];
 function newRxSequence(input) {
   const { patientBranch, substitution, expectedBatch, batchCase, wizardButtons } = input;
   if (input.sequence !== 'newrx' || !newRxBranches.includes(patientBranch) || !newRxSubstitutions.includes(substitution) ||
       ![null, 'fixture_a', 'fixture_b'].includes(expectedBatch) || !newRxBatchCases.includes(batchCase) ||
       !['inverted', 'unverified', 'denial'].includes(wizardButtons)) return null;
+  if (input.priorSessionBatch !== undefined && !priorBatchLabels.includes(input.priorSessionBatch) ||
+      input.priorFacilityScope !== undefined && (!priorFacilityScopes.includes(input.priorFacilityScope) || input.priorSessionBatch === undefined) ||
+      input.workQueueFolder !== undefined && !workQueueFolders.includes(input.workQueueFolder) ||
+      input.workQueueMessageType !== undefined && !workQueueMessageTypes.includes(input.workQueueMessageType)) return null;
   const pages = ['work_queue'];
   if (patientBranch === 'patient_selection' || patientBranch === 'patient_both') pages.push('patient_selection');
   if (patientBranch === 'patient_orders' || patientBranch === 'patient_both') pages.push('patient_orders');
@@ -587,7 +593,9 @@ export function inspectSyntheticWorkflow(raw, expectedPon, expectedView, options
   const buttons = snapshot.fields || {};
   const buttonRoles = ['backButtonText','nextButtonText','cancelButtonText','backButtonEnabled','nextButtonEnabled','cancelButtonEnabled'];
   const buttonReadBlocked = buttonRoles.some(role => snapshot.unavailable?.includes(role) || snapshot.unavailableReasons?.[role]);
-  const wizardGuard = checkingWizard ? buttons.backButtonText === '_Process Denial' && !snapshot.unavailable?.includes('backButtonText') && !snapshot.unavailableReasons?.backButtonText ? 'denial_blocked' : !buttonReadBlocked && buttons.backButtonText === '_Process Request' && buttons.nextButtonText === '_Refuse Request' &&
+  const scopeEvaluated = checkingWizard && (options.evaluateQueueScope === true || snapshot.workQueueFolder !== undefined || snapshot.workQueueMessageType !== undefined);
+  const scope = scopeEvaluated ? { workQueueFolder: snapshot.workQueueFolder ?? 'unknown', workQueueMessageType: snapshot.workQueueMessageType ?? 'unknown' } : undefined;
+  const wizardGuard = checkingWizard ? scope?.workQueueMessageType === 'Denial' || buttons.backButtonText === '_Process Denial' && !snapshot.unavailable?.includes('backButtonText') && !snapshot.unavailableReasons?.backButtonText ? 'denial_blocked' : !buttonReadBlocked && buttons.backButtonText === '_Process Request' && buttons.nextButtonText === '_Refuse Request' &&
     buttons.cancelButtonText === '_Quit' && buttons.backButtonEnabled === 'true' &&
     ['true','false'].includes(buttons.nextButtonEnabled) && ['true','false'].includes(buttons.cancelButtonEnabled)
       ? 'process_back_refuse_next_blocked' : 'unverified_blocked' : undefined;
@@ -596,11 +604,12 @@ export function inspectSyntheticWorkflow(raw, expectedPon, expectedView, options
     : preview !== 'none' ? 'FOCUS_OR_MODAL' : view !== expectedView ? 'UNSUPPORTED_PAGE'
     : wizardGuard === 'denial_blocked' ? 'WIZARD_DENIAL_BLOCKED'
     : wizardGuard === 'unverified_blocked' ? 'WIZARD_BUTTON_UNVERIFIED'
+    : scope && (scope.workQueueFolder !== 'Inbound' || scope.workQueueMessageType !== 'NewRx') ? 'WORK_QUEUE_SCOPE_BLOCKED'
     : batchComparison === 'sticky_carryover' ? 'STICKY_BATCH_CARRYOVER'
     : batchComparison === 'mismatch' || batchComparison === 'unavailable' ? 'BATCH_MISMATCH'
     : required.some(role => !roles.includes(role) || unavailable.includes(role)) ? 'FIELD_CHANGED' : 'OK';
   return { expectedView, observedView: view, snapshotCode: snapshot.code, identity, preview, roles, unavailable, reason,
-    ...(batchComparison ? { batchComparison } : {}), ...(wizardGuard ? { wizardGuard } : {}) };
+    ...(batchComparison ? { batchComparison } : {}), ...(wizardGuard ? { wizardGuard } : {}), ...(scope ?? {}) };
 }
 export function evaluateFixtureRoute(route, clock, policy) {
   if (!fixtureRoutes.includes(route) || !fixtureClock.includes(clock) || !fixturePolicies.includes(policy)) return 'unknown';
@@ -613,12 +622,26 @@ export function runFullAutoFixtureDryRun(input) {
   const sequence = input?.sequence === undefined ? fixtureViews : newRxSequence(input);
   if (!sequence) return null;
   const newRx = input?.sequence === 'newrx';
+  const extensionKeys = ['priorSessionBatch','priorFacilityScope','workQueueFolder','workQueueMessageType'];
+  if (!newRx && extensionKeys.some(key => input?.[key] !== undefined)) return null;
+  const extension = Object.fromEntries(extensionKeys.filter(key => input?.[key] !== undefined).map(key => [key, input[key]]));
+  const evaluateQueueScope = input?.workQueueFolder !== undefined || input?.workQueueMessageType !== undefined;
   const classification = orderClass === undefined ? undefined : classifyFixtureOrder(orderClass);
   if (orderClass !== undefined && !classification) return null;
   if (!fixtureRoutes.includes(route) || !fixtureClock.includes(clock) || !fixturePolicies.includes(policy) || !fixtureFaults.includes(fault)) return null;
   const started = performance.now();
+  // Order 1 is a separate scripted, fictional eligible fixture observation.
+  // Its expected batch is independent of Order 2. No native state is read or set.
+  let sessionBatch;
+  if (input.priorSessionBatch !== undefined) {
+    const prior = runFullAutoFixtureDryRun({ route, clock: 'before', policy: 'inclusive', fault: 'none', sequence: 'newrx',
+      patientBranch: 'direct', substitution: 'none', expectedBatch: input.priorSessionBatch, batchCase: 'matching', wizardButtons: 'inverted',
+      workQueueFolder: 'Inbound', workQueueMessageType: 'NewRx' });
+    if (prior?.state !== 'ready_for_review') return null;
+    sessionBatch = input.priorSessionBatch;
+  }
   const trace = { schemaVersion: 1, synthetic: true, route, clock, policy, fault, policyOutcome: 'not_evaluated', frames: [], ...(classification ? { orderClass, classification } : {}),
-    ...(newRx ? { sequence: 'newrx', patientBranch: input.patientBranch, substitution: input.substitution, expectedBatch: input.expectedBatch, batchCase: input.batchCase, wizardButtons: input.wizardButtons } : {}) };
+    ...(newRx ? { sequence: 'newrx', patientBranch: input.patientBranch, substitution: input.substitution, expectedBatch: input.expectedBatch, batchCase: input.batchCase, wizardButtons: input.wizardButtons, ...extension } : {}) };
   const finish = reason => ({ ...trace, state: reason === 'OK' ? 'ready_for_review' : 'held', reason,
     elapsedMs: Math.round(performance.now() - started), writeAttempted: false, writeUncertain: false });
   const expectedPon = 'SYNTHETIC-DRYRUN';
@@ -626,11 +649,15 @@ export function runFullAutoFixtureDryRun(input) {
     let raw = { ok: true, code: 'OK', view: expectedView, pon: expectedPon, partial: false,
       fields: Object.fromEntries((fixtureRequired[expectedView] ?? []).map(role => [role, 'fixture-value'])), unavailable: [], preview: { code: 'NONE' } };
     if (newRx && expectedView === 'work_queue') {
+      if (evaluateQueueScope) {
+        if (input.workQueueFolder !== undefined) raw.workQueueFolder = input.workQueueFolder;
+        if (input.workQueueMessageType !== undefined) raw.workQueueMessageType = input.workQueueMessageType;
+      }
       raw.fields = input.wizardButtons !== 'unverified' ? { backButtonText: input.wizardButtons === 'denial' ? '_Process Denial' : '_Process Request', nextButtonText: '_Refuse Request',
         cancelButtonText: '_Quit', backButtonEnabled: 'true', nextButtonEnabled: 'true', cancelButtonEnabled: 'true' } : {};
     }
     if (newRx && ['directions', 'rx_entry'].includes(expectedView)) {
-      raw.fields.batch = input.expectedBatch ?? '';
+      raw.fields.batch = sessionBatch ?? input.expectedBatch ?? '';
       if (input.batchCase === 'other_' + expectedView) raw.fields.batch = input.expectedBatch === 'fixture_b' ? 'fixture_a' : 'fixture_b';
       if (input.batchCase === 'blank_' + expectedView) raw.fields.batch = '';
       if (input.batchCase === 'unavailable_' + expectedView) { delete raw.fields.batch; raw.unavailable.push('batch'); }
@@ -642,7 +669,7 @@ export function runFullAutoFixtureDryRun(input) {
       if (fault === 'read_limit') raw = { ok: false, code: 'READ_LIMIT', partial: true };
     }
     if (expectedView === 'rx_entry' && fault === 'missing_field') { delete raw.fields.batch; raw.unavailable = ['batch']; }
-    const frame = inspectSyntheticWorkflow(raw, expectedPon, expectedView, { newRx, expectedBatch: input.expectedBatch });
+    const frame = inspectSyntheticWorkflow(raw, expectedPon, expectedView, { newRx, expectedBatch: input.expectedBatch, evaluateQueueScope });
     // Generic scripted observation can pass, but newly documented order classes
     // cannot claim the required fields/validity were observed. Stop before review-ready.
     if (classification && expectedView === 'rx_entry' && frame.reason === 'OK') frame.reason = 'ORDER_CLASS_REVIEW_REQUIRED';
@@ -663,12 +690,12 @@ export function sanitizeFullAutoGap(raw) {
   const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i;
   const choices = {
     phase: ['observe', 'preflight', 'write', 'readback', 'final'],
-    reason: ['INVALID_PLAN', 'IDENTITY_CHANGED', 'UNSUPPORTED_PAGE', 'FOCUS_OR_MODAL', 'FIELD_CHANGED', 'READ_FAILED', 'WRITE_UNCERTAIN', 'READBACK_FAILED', 'BUDGET_EXPIRED', 'CUTOFF_POLICY_UNKNOWN', 'ORDER_CLASS_REVIEW_REQUIRED', 'STICKY_BATCH_CARRYOVER', 'BATCH_MISMATCH', 'WIZARD_BUTTON_UNVERIFIED', 'WIZARD_DENIAL_BLOCKED'],
+    reason: ['INVALID_PLAN', 'IDENTITY_CHANGED', 'UNSUPPORTED_PAGE', 'FOCUS_OR_MODAL', 'FIELD_CHANGED', 'READ_FAILED', 'WRITE_UNCERTAIN', 'READBACK_FAILED', 'BUDGET_EXPIRED', 'CUTOFF_POLICY_UNKNOWN', 'ORDER_CLASS_REVIEW_REQUIRED', 'STICKY_BATCH_CARRYOVER', 'BATCH_MISMATCH', 'WIZARD_BUTTON_UNVERIFIED', 'WIZARD_DENIAL_BLOCKED', 'WORK_QUEUE_SCOPE_BLOCKED'],
     observedPage: ["rx_entry","modal","unknown","work_queue","patient_selection","patient_orders","facility_selection","admit_patient","order_selection","change_patient","product_selection","generic_substitution","biosimilar_substitution","house_stock","directions"], lastVerifiedPage: ["rx_entry","modal","unknown","work_queue","patient_selection","patient_orders","facility_selection","admit_patient","order_selection","change_patient","product_selection","generic_substitution","biosimilar_substitution","house_stock","directions"],
     identityStatus: ['verified', 'changed', 'unknown'],
     captureStatus: ['not_requested', 'unavailable', 'failed', 'captured_local'],
     technicianOutcome: ['inspect_manually', 'abandon', 'request_fresh_read', 'dismissed'],
-    explanation: ['unmapped_screen', 'unexpected_modal', 'route_policy_unknown', 'focus_changed', 'field_recalculated', 'write_uncertain', 'order_class_review', 'sticky_batch_review', 'wizard_button_review', 'other_or_unsure'],
+    explanation: ['unmapped_screen', 'unexpected_modal', 'route_policy_unknown', 'focus_changed', 'field_recalculated', 'write_uncertain', 'order_class_review', 'sticky_batch_review', 'wizard_button_review', 'work_queue_scope_review', 'other_or_unsure'],
     rereadStatus: ['not_requested', 'observed', 'unavailable'],
   };
   if (!raw || raw.schemaVersion !== 1 || raw.synthetic !== true || typeof raw.incidentId !== 'string' || !uuid.test(raw.incidentId) ||
@@ -684,7 +711,7 @@ export function sanitizeFullAutoGap(raw) {
   if (raw.dryRunTrace !== undefined) {
     const candidate = raw.dryRunTrace;
     const expected = runFullAutoFixtureDryRun(candidate);
-    if (!expected || candidate.synthetic !== true || candidate.schemaVersion !== 1 || candidate.state !== 'held' || candidate.reason !== raw.reason || raw.writeAttempted !== false ||
+    if (!expected || candidate.synthetic !== true || candidate.schemaVersion !== 1 || candidate.state !== 'held' || candidate.reason !== raw.reason || raw.writeAttempted !== false || raw.writeUncertain !== false ||
         candidate.writeAttempted !== false || candidate.writeUncertain !== false || expected.reason !== candidate.reason || expected.policyOutcome !== candidate.policyOutcome ||
         JSON.stringify(candidate.frames) !== JSON.stringify(expected.frames) ||
         JSON.stringify(candidate.classification) !== JSON.stringify(expected.classification) || !Number.isFinite(candidate.elapsedMs) || candidate.elapsedMs < 0) return null;
