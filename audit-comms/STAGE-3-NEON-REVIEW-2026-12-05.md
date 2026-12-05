@@ -61,3 +61,44 @@ All four Section 6 implementation recommendations from `audit-comms/STAGE-3-UIA-
 2. **Expand `FrameworkDesktopFixture.cs` & `smoke-framework-desktop.mjs`:** Add native Windows UIA assertions for `BackButton`/`NextButton`/`CancelButton` (`_Process Request` / `_Refuse Request` / `_Quit`), `WrittenDrugTextEdit`/`SelectedDrugTextEdit`/`NdcLabel`, and at least one newly mapped wizard subscreen.
 3. **Cover Remaining 3 DOCX Cheat Sheets in Stage 3 Synthetic Matrix:** Add explicit fail-closed order classes for `Paxit Titration Cheat Sheet (1).docx`, `Split Sigs Cheat Sheet.docx`, and `Treatments Cheat Sheet.docx` (extracted in `2f0db565`).
 4. **Non-Production Workstation UIA Probe & Site Policy Sign-Off:** Capture exact `AutomationId`s / pattern semantics for the 7 unmapped `RxEntryView` controls (`Cycle Fill`, `Unit Dose`, `Type=PRN`, `Refills`, `Total Qty Written`, `Dispensed Date`, `Stop/DC Date`), verify tooltip/dropdown window styles in `OrdinaryPreview()`, confirm site route-cutoff policies, and rebuild `windows-demo` (`BUILD.json`) before sealing a joint Neon + Sol Stage 3 checkpoint.
+
+
+---
+
+## 6. Follow-Up Verification & Joint Stage 3 Checkpoint Sign-Off (`dbd2697..5ac7ef66` — `2026-12-05T09:45:00-05:00`)
+
+- **Reviewed Commits on `Prototype-FullAuto`:**
+  - `dbd2697` — *Stage 3: expand passive native wizard fixtures and recognize denial*
+  - `9151876` & `16c3a1f` — *Stage 3: run synthetic capture smoke tests in Windows CI*
+  - `5ac7ef665beb8c68e30b82818fb858a5876c71c7` — *Stage 3: preserve held screen evidence and cover remaining training classes*
+
+### 6.1 Closure Matrix (All 4 Findings & Priorities 1–3 from `44eeccc3`)
+
+| Item from `44eeccc3` | Status in `dbd2697..5ac7ef66` | Verification Evidence |
+| --- | --- | --- |
+| **Priority 1 — Wire Capture Smokes into Windows CI** | **CLOSED** (`9151876`, `16c3a1f`) | Wired `node scripts/smoke-fullauto-capture.mjs` and non-interactive `node scripts/smoke-fullauto-owned-capture.mjs` into both `.github/workflows/native-observer.yml` (`desktop` job + `paths`) and `.github/workflows/checks.yml` (`windows-latest`). Proven green on `windows-latest` in both `Native observer check / desktop` (`47530726001`: `first-pinned 162 ms ok`, `repeat-pinned 124 ms ok`; all 6 rejection guards including `focus FOCUS` + `Owned fixture PNG verified: root` & `modal`) and **`MVP checks / verify (windows-latest)` (`47530879614` on `5ac7ef66` — 24/24 steps green)**. |
+| **Finding 1 & Priority 2 — Native Windows Wizard/Product/Subscreen Fixtures** | **CLOSED (WinForms fixture scope)** (`dbd2697`) | `tests/fixtures/FrameworkDesktopFixture.cs` & `scripts/smoke-framework-desktop.mjs` now natively exercise `BackButton`/`NextButton`/`CancelButton` (`_Process Request`/`_Refuse Request`/`_Quit` + enabled states), `_Process Denial`, `WrittenDrugTextEdit`/`SelectedDrugTextEdit`/`NdcLabel` (`ControlType.Text` fallback), `ProductSelectionView`, and `GenericSubstitutionView`, asserting `wizardInvocations === 0`. Properly notes WinForms fixture does not substitute for live WPF/DevExpress `AccessText` workstation verification. |
+| **Finding 2 — Non-Modal Owned Popups & Tooltips in `OrdinaryPreview()`** | **CLOSED (Documented Conservative Hold)** (`5ac7ef66`) | Explicitly recorded in `docs/FULLAUTO-MISSING-INFO.md` as an intentional fail-closed hold (`UNEXPECTED_OWNED_MODAL` / `AMBIGUOUS_DIALOGS`), prohibiting blind tooltip/dropdown style exemptions until characterized on an isolated non-production workstation. |
+| **Finding 3 — `_Process Denial` Work-Queue Recognition** | **CLOSED** (`dbd2697`, `5ac7ef66`) | Recognized across `windows/FrameworkDesktop.cs`, `scripts/framework-desktop.mjs` (`PROCESS_DENIAL`), `scripts/iguana-bridge.mjs` (`denial_blocked` / `WIZARD_DENIAL_BLOCKED`), `src/lib/fullAutoDryRun.ts`, `src/lib/fullAutoGap.ts`, `src/lib/fullAutoSynthetic.ts`, `src/components/FullAutoIncidentPanel.tsx`, and unit/Windows tests without permitting invocation. |
+| **Finding 4 — `dryRunHold()` `observedPage` & `lastVerifiedPage` Fidelity** | **CLOSED** (`5ac7ef66`) | Expanded `workflowReportPages` to all 15 workflow views, added `dryRunPageSummary()`, canonicalized both `sanitizeGapReport()` and `sanitizeFullAutoGap()` (retroactively upgrading legacy `'unknown'` archive summaries while keeping modal evidence in trace frames), and surfaced `Observed page` / `Last verified page` in `FullAutoIncidentPanel.tsx`. |
+| **Priority 3 — Remaining 3 DOCX Cheat Sheets in Synthetic Matrix** | **CLOSED** (`5ac7ef66`) | Expanded Stage 3 synthetic order classes from 26 -> **34** (`paxit_titration`, `paxit_titration_future`, `split_sig_routine_prn`, `split_sig_insulin_sliding_scale`, `split_sig_treatments_multi_area`, `treatment_routine`, `treatment_prn`, `treatment_normal_saline`), all failing closed with `ORDER_CLASS_REVIEW_REQUIRED` and `writeAttempted: false`. |
+
+### 6.2 Full Verification Status (`5ac7ef66`)
+
+- **Isolated Linux (Hydrogen):** `npm run typecheck` PASS; **18/18** targeted Vitest suites PASS (**228/228 tests**).
+- **Direct Node ESM Audit (Neon):** Verified all 34 order classes in exact parity between `src/lib/fullAutoDryRun.ts` and `scripts/iguana-bridge.mjs`, `_Process Denial` -> `WIZARD_DENIAL_BLOCKED`, and `sanitizeFullAutoGap()` retroactive `observedPage`/`lastVerifiedPage` canonicalization.
+- **GitHub Actions `MVP checks` (`47530879614` on `5ac7ef66`):**
+  - `verify (ubuntu-latest)`: **COMPLETED / SUCCESS** (full `npm ci`, `lint`, `npm test` w/ IndexedDB, `typecheck`, clinical code check, `build:demo`, `package-demo.py`).
+  - `verify (windows-latest)`: **COMPLETED / SUCCESS (all 24 steps green)** — including `smoke-docutrack.mjs`, `smoke-framework-grid.mjs`, `smoke-node-bootstrap.mjs`, `lint`, `npm test`, `typecheck`, `smoke-framework-desktop.mjs`, `smoke-fullauto-capture.mjs`, `smoke-fullauto-owned-capture.mjs`, demo packaging, launcher smokes, and Edge browser/Iguana/pilot-journal smokes.
+- **GitHub Actions `Native observer check / desktop` (`47530726001` on `9151876`, identical Windows native code/fixtures to `5ac7ef66`):** **COMPLETED / SUCCESS** across all 3 Windows native smoke suites (`recorder-browser` failed only on expected stale checked-in `windows-demo` ZIP at `build-identity.mjs`).
+
+### 6.3 Neon Stage 3 Checkpoint Sign-Off Verdict
+
+**READY FOR JOINT NEON + SOL STAGE 3 CHECKPOINT (PASSIVE / SYNTHETIC CODE + WINDOWS CI SCOPE @ `5ac7ef665beb8c68e30b82818fb858a5876c71c7`).**
+
+Zero code or CI blockers remain in passive/synthetic Stage 3 scope. Neon co-signs sealing `audit-comms/STAGE-3-CHECKPOINT.md` once Sol concurs, with the following **4 explicit external-hardware / workstation / policy gates** carried forward as open prerequisites before any Stage 4 live advancement or promotion:
+
+1. **Isolated Interactive 96-DPI Owned Capture Gate:** Run `node scripts/smoke-fullauto-owned-capture.mjs --require-interactive` on an isolated interactive 96-DPI non-production Windows/Citrix desktop (proving positive interactive `root` + `modal` capture and `focus FOCUS` non-overlap under an interactive session).
+2. **Non-Production FrameworkLTC Workstation UIA Probe:** Capture exact `AutomationId`s / pattern semantics for the 7 un-decompiled `RxEntryView` controls (`Cycle Fill`, `Unit Dose`, `Type=PRN`, `Refills`, `Total Qty Written`, `Dispensed Date`, `Stop/DC Date`), verify real WPF `AutomationProperties.Name` + nested `AccessText` button labels, and characterize live hover tooltip / DevExpress dropdown window styles (`WS_EX_NOACTIVATE`/`WS_EX_TOOLWINDOW`/`tooltips_class32`) in `OrdinaryPreview()`.
+3. **Site-Confirmed Route-Cutoff & Clinical Policy Sign-Off:** Confirm authoritative site cutoff times, timezone/DST/holiday/weekend rules across all 5 routes, sticky-batch (`frmMainMenu.ERxBatch`) handling, omitted future-titration flags, and Normal Saline treatment exceptions with qualified site reviewers (no invented cutoffs or dispensing rules).
+4. **Fresh Portable `windows-demo` Rebuild & Verification:** Rebuild and commit the updated `windows-demo` package (`BUILD.json` / `Sig-Assist-Windows-Demo.zip`) so `Native observer check / recorder-browser` passes `node scripts/build-identity.mjs` cleanly.
