@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
-import { helperExecutable } from './framework-desktop.mjs';
+import { helperExecutable, normalizeWorkflowSnapshot } from './framework-desktop.mjs';
 import { inspectSyntheticWorkflow } from './iguana-bridge.mjs';
 const exec = promisify(execFile);
 if (process.platform !== 'win32') throw new Error('This smoke test needs Windows UI Automation.');
@@ -76,6 +76,39 @@ try {
   assert.equal(workflowObserved.fields.profileOnly, 'On');
   assert.doesNotMatch(JSON.stringify(workflowObserved), /PAT-1|FAC-1|PASSWORD PRIVATE VALUE|HIDDEN PRIVATE VALUE/);
   assert.equal(workflowObserved.preview.code, 'NONE');
+  await command({ wizardFixture: 'queue' });
+  const queue = normalizeWorkflowSnapshot(await workflow());
+  assert.equal(queue.ok, true, JSON.stringify(queue));
+  assert.equal(queue.view, 'work_queue');
+  assert.equal(queue.pon, 'SYNTHETIC-1');
+  assert.equal(queue.fields.backButtonText, '_Process Request');
+  assert.equal(queue.fields.nextButtonText, '_Refuse Request');
+  assert.equal(queue.fields.cancelButtonText, '_Quit');
+  assert.equal(queue.fields.backButtonEnabled, 'true');
+  assert.equal(queue.fields.nextButtonEnabled, 'false');
+  assert.equal(queue.fields.cancelButtonEnabled, 'true');
+  assert.equal(queue.wizardButtonInversion, 'PROCESS_BACK_REFUSE_NEXT');
+  assert.equal(queue.wizardNavigationBlocked, true);
+  await command({ wizardFixture: 'denial' });
+  const denial = normalizeWorkflowSnapshot(await workflow());
+  assert.equal(denial.fields.backButtonText, '_Process Denial');
+  assert.equal(denial.wizardButtonInversion, 'PROCESS_DENIAL');
+  assert.equal(denial.wizardNavigationBlocked, true);
+  for (const [mode, view] of [['product', 'product_selection'], ['substitution', 'generic_substitution']]) {
+    await command({ wizardFixture: mode });
+    const observed = normalizeWorkflowSnapshot(await workflow());
+    assert.equal(observed.ok, true, JSON.stringify(observed));
+    assert.equal(observed.view, view);
+    assert.equal(observed.fields.writtenDrug, 'SYNTHETIC WRITTEN');
+    assert.equal(observed.fields.selectedDrug, 'SYNTHETIC SELECTED');
+    assert.equal(observed.fields.ndc, 'SYNTHETIC NDC');
+    assert.equal(observed.fields.backButtonText, '_Back');
+    assert.equal(observed.fields.nextButtonText, '_Next');
+    assert.equal(observed.fields.cancelButtonText, '_Cancel');
+  }
+  await command({ wizardFixture: 'closed', wizardState: 'true' });
+  assert.equal(JSON.parse(await readFile(path.join(folder, 'wizard-state.json'), 'utf8')).invocations, 0);
+  assert.equal((await workflow()).view, 'rx_entry');
   // Run the actual controlled Windows fixture's passive snapshot through the
   // same metadata gate as the dry-run. No simulated step dispatches UIA writes.
   const passiveGate = inspectSyntheticWorkflow(workflowObserved, 'SYNTHETIC-1', 'directions');

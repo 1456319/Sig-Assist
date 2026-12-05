@@ -167,13 +167,13 @@ export function normalizeWorkflowSnapshot(raw) {
   }
   const fields = Object.fromEntries(Object.entries(raw.fields ?? {}).filter(([role, value]) => observationRoles.has(role) && typeof value === 'string' && value.length <= 4000 && !/[\x00-\x08\x0b\x0c\x0e-\x1f]/.test(value)));
   // Fixed button labels and toggle states only; never expose arbitrary captions.
-  const labels = ['_Process Request', '_Refuse Request', '_Quit', '_Back', '_Next', '_Cancel', '_Finish'];
+  const labels = ['_Process Request', '_Process Denial', '_Refuse Request', '_Quit', '_Back', '_Next', '_Cancel', '_Finish'];
   for (const role of ['backButtonText', 'nextButtonText', 'cancelButtonText']) if (!labels.includes(fields[role])) delete fields[role];
   for (const role of ['backButtonEnabled', 'nextButtonEnabled', 'cancelButtonEnabled']) if (!['true', 'false'].includes(fields[role])) delete fields[role];
   if (!['On', 'Off', 'Indeterminate'].includes(fields.profileOnly)) delete fields.profileOnly;
   const pon = typeof raw.pon === 'string' && /^[A-Za-z0-9][A-Za-z0-9_.:/-]{0,99}$/.test(raw.pon) && raw.pon !== 'PON' ? raw.pon : null;
   const view = ['directions', 'product_selection', 'work_queue', 'patient_orders', 'rx_entry', 'patient_selection', 'facility_selection', 'admit_patient', 'order_selection', 'change_patient', 'generic_substitution', 'biosimilar_substitution', 'house_stock'].includes(raw.view) ? raw.view : 'unknown';
-  const wizardButtonInversion = view === 'work_queue' ? fields.backButtonText === '_Process Request' && fields.nextButtonText === '_Refuse Request' ? 'PROCESS_BACK_REFUSE_NEXT' : 'UNVERIFIED' : undefined;
+  const wizardButtonInversion = view === 'work_queue' ? fields.backButtonText === '_Process Denial' ? 'PROCESS_DENIAL' : fields.backButtonText === '_Process Request' && fields.nextButtonText === '_Refuse Request' ? 'PROCESS_BACK_REFUSE_NEXT' : 'UNVERIFIED' : undefined;
   const reasons = new Set(['AMBIGUOUS_CONTROLS', 'TEXT_OR_LINEAGE_UNAVAILABLE']);
   const unavailableReasons = Object.fromEntries(Object.entries(raw.unavailableReasons ?? {}).filter(([role, reason]) => observationRoles.has(role) && reasons.has(reason)));
   return { ok: true, code: 'OK', view, pon, fields, unavailable: Array.isArray(raw.unavailable) ? [...new Set(raw.unavailable.filter(role => observationRoles.has(role)))] : [],

@@ -219,3 +219,12 @@ it('preserves read-only wizard pages, fixed labels and toggle states without tre
     profileOnly: 'On', writtenDrug: 'FIXTURE-A', selectedDrug: 'FIXTURE-B', ndc: 'FIXTURE-NDC' });
   expect(normalizeWorkflowSnapshot({ ...snapshot(), fields: { nextButtonText: 'PRIVATE-CANARY', nextButtonEnabled: 'PRIVATE-CANARY', profileOnly: 'PRIVATE-CANARY' } }).fields).toEqual({});
 });
+
+
+it('recognizes a documented denial selection without permitting a wizard action', () => {
+  const result = normalizeWorkflowSnapshot({ ...snapshot(), view: 'work_queue', fields: {
+    backButtonText: '_Process Denial', backButtonEnabled: 'true', nextButtonText: '_Refuse Request',
+    nextButtonEnabled: 'false', cancelButtonText: '_Quit', cancelButtonEnabled: 'true' } });
+  expect(result.fields.backButtonText).toBe('_Process Denial');
+  expect(result).toMatchObject({ wizardButtonInversion: 'PROCESS_DENIAL', wizardNavigationBlocked: true });
+});

@@ -1705,8 +1705,8 @@ public static class FrameworkDesktop {
         }
         return false;
     }
-    static readonly string[] WizardLabels = { "_Process Request", "_Refuse Request", "_Quit", "_Back", "_Next", "_Cancel", "_Finish",
-        "Process Request", "Refuse Request", "Quit", "Back", "Next", "Cancel", "Finish" };
+    static readonly string[] WizardLabels = { "_Process Request", "_Process Denial", "_Refuse Request", "_Quit", "_Back", "_Next", "_Cancel", "_Finish",
+        "Process Request", "Process Denial", "Refuse Request", "Quit", "Back", "Next", "Cancel", "Finish" };
     static string WizardButtonText(AutomationElement button, EntryWindow entry) {
         // WPF AutomationProperties.Name can mask the dynamic Content string.
         // Read only fixed known labels from this button or its own descendants.
