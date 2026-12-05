@@ -16,7 +16,7 @@ Use one dummy NewRx for each route and one pair of consecutive dummy orders that
 
 - [ ] For each row, document eligible facility, pharmacy, route and order type, source of policy and version, batch ID and label, delivery ID and label, availability and duplicate options, selection priority, and what happens when the expected batch is closed, missing, or already selected.
 - [ ] For each row, record the governing timezone, wall clock, cutoff inclusivity, controlling timestamp, weekends/holidays, DST and midnight handling, future effective dates, reroutes, permissions, and who can override. Replay immediately before, at, and after the cutoff with a test clock.
-- [ ] For each row, capture the expected and observed dispensed, start, effective, stop and delivery dates and date coupling. Record quantity, units, package or formulation, days' supply, SIG and administration times before entry, after focus loss, and when re-reading the final draft. Annotate which values were supplied, derived by Framework, or decided by the technician.
+- [ ] For each row, capture the expected and observed dispensed, start, effective, stop and delivery dates and date coupling. Record quantity, units, package or formulation, days' supply, SIG and administration times before entry, after focus loss, and when re-reading the final draft. Annotate which values were supplied, lerived by Framework, or decided by the technician.
 
 ## Evidence requirements across all routes
 
@@ -130,3 +130,26 @@ See [STAGE-3-PHARMACY-RULES.md](STAGE-3-PHARMACY-RULES.md) for source-by-source 
 | Bulk, insulin and injections | Product package, concentration, dose-count and chart evidence; breakability, labels, admin-site/units, readback of dependent fields, product and packaging prompts; no inferred strengths or dispensing quantity. |
 
 Remaining questions: actual before/at/after site cutoffs and time authority for all five routes, timezone/DST/weekend/holiday, treatment of overlapping Paxit/PRN/partial/future classes, source version/site confirmation, exact UIA IDs for the new controls, product/route/profile intermediate screens, general modal detection and sticky field resets. Record missing information rather than use training examples as executable rules. Windows smoke and packaging gates from the joint checkpoint remain unchanged.
+
+
+---
+
+## Stage 3 Read-Only UIA Control, Screen-Transition, Sticky-Batch & Blocking-Modal Inventory Cross-Reference (`2026-12-05`)
+
+Cross-referenced in full in `audit-comms/STAGE-3-UIA-MODAL-INVENTORY-2026-12-05.md` (decompiled FrameworkLTC 3.3.363 `54492b1d148ae844aa6442c98480e029ba3a57de` vs. `windows/FrameworkDesktop.cs` @ `2f0db565`):
+
+1. **Wizard Bottom-Button Label Inversion (`ERxWorkQueueWizardView.xaml` & `ERxWorkQueueViewModel.cs:1218–1224`):**
+   - `BackButton` (`AutomationProperties.Name="BackButton"`, `BackCommand`) is labeled **`_Process Request`** on `ShowWorkQueueScreen` (`work_queue`) and **`_Back`** on subscreens.
+   - `NextButton` (`AutomationProperties.Name="NextButton"`, `NextCommand`) is labeled **`_Refuse Request`** on `ShowWorkQueueScreen` (`work_queue`) and **`_Next`** on subscreens.
+   - `CancelButton` (`AutomationProperties.Name="CancelButton"`, `CancelCommand`) is labeled **`_Quit`** on `ShowWorkQueueScreen` and **`_Cancel`** on subscreens.
+   - **Action item:** Expose `BackCommandText`, `NextCommandText`, `CancelCommandText`, and `IsEnabled` in `WorkflowSnapshot`, and never click `NextButton` on `work_queue` (which invokes `RefuseERxRequest()`).
+2. **Actual `NewRx` Screen-Transition Order (`ERxWorkQueueViewModel.cs:860–875, 1110–1163` & `ERxWorkQueueDirectionsViewModel.cs:454–508`):**
+   - Live FrameworkLTC 3.3.363 transitions `ShowWorkQueueScreen` -> (`ShowPatientSelectionScreen` if unresolved) -> (`ShowPatientOrdersScreen` if enabled) -> `ShowProductSelectionScreen` / `ShowProductSelectionScreenHL7` (plus optional `ShowGenericSubstitution` / `ShowGenericSubstitutionHL7` / `ShowBiosimilarSubstitution` / `ShowHouseStock`, stored in `ProcessModel.ScreenBeforeDirections`) -> `ShowDirections` (`ERxWorkQueueDirectionsView`) -> `RxEntryView`.
+   - **Action item:** Add the 8 unmapped wizard subscreen views (`PatientSelectionView`, `FacilitySelectionView`, `AdmitPatientView`, `OrderSelectionView`, `ChangePatientView`, `GenericSubstitutionView`/`GenericSubstitutionHL7View`, `BiosimilarSubstitutionView`, `HouseStockView`) to `known` and `WorkflowPage()` in `windows/FrameworkDesktop.cs`.
+3. **Sticky Batch Carry-Over (`frmMainMenu.ERxBatch` -> `ERxBatchIfInList`):**
+   - `ERxWorkQueueDirectionsViewModel.GetNextScreen()` (`line 493`) saves `_wizardViewModel.ERxBatch = SelectedBatchId` onto the parent VB6 form `frmMainMenu.ERxBatch` (`ERxWorkQueueWizardViewModel.cs:193–213`).
+   - On the next order, `FillBatchList()` (`ERxWorkQueueDirectionsViewModel.cs:698–707`) pre-populates `SelectedBatchId = _wizardViewModel.ERxBatchIfInList(list)` (`ERxWorkQueueWizardViewModel.cs:359–367`).
+   - **Action item:** Treat any non-empty `batch` in `NewBatchLookupEdit` (`WorkflowSnapshot.fields["batch"]`) that mismatches `expectedBatch` (or appears when `expectedBatch === null` on profile-only/held orders) as an active sticky-batch carry-over mismatch (`BATCH_MISMATCH` / `STICKY_BATCH_CARRYOVER`).
+4. **Owned / Blocking Modals Beyond `"Expanded Sig Text"` (`OrdinaryPreview()` in `windows/FrameworkDesktop.cs:1714–1728`):**
+   - Decompiled 3.3.363 triggers 13 additional blocking modals/MessageBoxes across E-Rx processing (`"Error"` validation/zoning/parsing/renewal-in-progress MessageBoxes, `StructuredSigModalView`, `CreatePrescriptionBatchView`, `SelectGenericWindow`, `ConfirmPrinterView`, `ERxRefuseRequestView` + `"Confirmation"`, `"D/C Order"`, `ERxSelectFolderModalView`, `"Abort Processing"`, `"Processing Time Expired"`, and `FrameworkEcmPopup` / RxEntry clinical modals).
+   - **Action item:** Update `OrdinaryPreview()` so any owned modal dialog (`owned.Count > 0`) fails closed (`previewBlocked = true`, specific modal code or `UNEXPECTED_OWNED_MODAL`) rather than returning `preview.code = "NONE"`.
