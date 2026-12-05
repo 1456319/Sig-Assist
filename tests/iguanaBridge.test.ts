@@ -6,7 +6,7 @@ import { mkdtemp, writeFile, readFile, rm, copyFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { sanitizeDryRunTrace, dryRunOrderClasses } from '../src/lib/fullAutoDryRun';
+import { sanitizeDryRunTrace, dryRunOrderClasses, dryRunPageSummary } from '../src/lib/fullAutoDryRun';
 // Runtime script deliberately uses no package dependencies.
 // @ts-expect-error JavaScript bridge is tested in its native Node runtime.
 import { createBridge, makeQuery, startBridge, defaultHtmlPath, credentialsFromLoginPage, runFullAutoFixtureDryRun, evaluateFixtureRoute, classifyFixtureOrder, compareFixtureBatch } from '../scripts/iguana-bridge.mjs';
@@ -72,8 +72,35 @@ describe('local read-only bridge', () => {
     expect(sanitizeDryRunTrace(blocked)).toEqual(blocked);
     expect(runFullAutoFixtureDryRun({ ...input, expectedBatch: 'PRIVATE-CANARY' })).toBeNull();
   });
+  it('recognizes denial and preserves exact held and last-verified pages across old archives and bridge responses', async () => {
+    const desktop = vi.fn(async () => { throw Error('must not dispatch'); });
+    const bridge = await listen(createBridge({ desktop }));
+    const post = async (endpoint: string, body: object) => fetch(bridge + endpoint, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    const input = { route: 'morning', clock: 'before', policy: 'inclusive', fault: 'none', sequence: 'newrx',
+      patientBranch: 'direct', substitution: 'none', expectedBatch: null, batchCase: 'matching', wizardButtons: 'inverted' };
+    const cases = [
+      [{ ...input, wizardButtons: 'denial' }, 'WIZARD_DENIAL_BLOCKED', 'work_queue', 'unknown'],
+      [{ ...input, wizardButtons: 'unverified' }, 'WIZARD_BUTTON_UNVERIFIED', 'work_queue', 'unknown'],
+      [{ ...input, batchCase: 'other_directions' }, 'STICKY_BATCH_CARRYOVER', 'directions', 'product_selection'],
+      [{ ...input, expectedBatch: 'fixture_a', batchCase: 'other_rx_entry' }, 'BATCH_MISMATCH', 'rx_entry', 'directions'],
+    ] as const;
+    for (const [fixture, reason, observedPage, lastVerifiedPage] of cases) {
+      const trace = runFullAutoFixtureDryRun(fixture);
+      expect(trace).toMatchObject({ state: 'held', reason, writeAttempted: false });
+      expect(sanitizeDryRunTrace(trace)).toEqual(trace);
+      expect(dryRunPageSummary(trace)).toEqual({ observedPage, lastVerifiedPage });
+      if (reason === 'WIZARD_DENIAL_BLOCKED') expect(trace.frames[0].wizardGuard).toBe('denial_blocked');
+      const report = { schemaVersion: 1, synthetic: true, incidentId: '77777777-7777-4777-8777-777777777777',
+        appVersion: '0.1.42', buildId: 'a'.repeat(64), phase: 'observe', reason, observedPage: 'unknown',
+        lastVerifiedPage: 'unknown', identityStatus: 'verified', captureStatus: 'not_requested', technicianOutcome: 'dismissed',
+        explanation: 'other_or_unsure', rereadStatus: 'not_requested', writeAttempted: false, writeUncertain: false,
+        elapsedMs: 2, budgetMs: 3000, verifiedRoles: [], pendingRoles: [], dryRunTrace: trace };
+      expect(await (await post('/connector/fullauto/gaps', { report })).json()).toMatchObject({ ok: true, report: { observedPage, lastVerifiedPage, dryRunTrace: trace } });
+    }
+    expect(desktop).not.toHaveBeenCalled();
+  });
   it('crosses documented fixture order classes with every fictional route/cutoff combination without issuing a decision', () => {
-    const classes = ["unknown","paxit_profile_snf","paxit_profile_alf_valid","paxit_profile_alf_nonvalid","paxit_today","paxit_tomorrow","paxit_next_day","paxit_future","paxit_prn","paxit_partial","alf_fax","bulk_eye_ear","bulk_inhaler","bulk_liquid","bulk_nebulizer","bulk_nasal","bulk_patch","insulin_routine","insulin_prn","insulin_sliding_scale","injection_routine","injection_prn","weekday_schedule","monthly_schedule","every_n_days","duration_stop"];
+    const classes = ["unknown","paxit_profile_snf","paxit_profile_alf_valid","paxit_profile_alf_nonvalid","paxit_today","paxit_tomorrow","paxit_next_day","paxit_future","paxit_prn","paxit_partial","alf_fax","bulk_eye_ear","bulk_inhaler","bulk_liquid","bulk_nebulizer","bulk_nasal","bulk_patch","insulin_routine","insulin_prn","insulin_sliding_scale","injection_routine","injection_prn","weekday_schedule","monthly_schedule","every_n_days","duration_stop","paxit_titration","paxit_titration_future","split_sig_routine_prn","split_sig_insulin_sliding_scale","split_sig_treatments_multi_area","treatment_routine","treatment_prn","treatment_normal_saline"];
     expect(classes).toEqual(Array.from(dryRunOrderClasses));
     for (const orderClass of classes) {
       const classification = classifyFixtureOrder(orderClass);
@@ -94,6 +121,9 @@ describe('local read-only bridge', () => {
     }
     expect(classifyFixtureOrder('paxit_profile_alf_valid').requiredEvidence).toEqual(expect.arrayContaining(['refills', 'total_qty_written', 'order_validity']));
     expect(classifyFixtureOrder('paxit_future').requiredEvidence).toEqual(expect.arrayContaining(['cycle_fill', 'unit_dose', 'profile_only', 'package_type', 'paxit_window']));
+    expect(classifyFixtureOrder('paxit_titration_future').requiredEvidence).toEqual(expect.arrayContaining(['titration_steps', 'separate_prescriptions', 'dc_time_policy', 'site_policy_reconciliation']));
+    expect(classifyFixtureOrder('split_sig_insulin_sliding_scale').requiredEvidence).toEqual(expect.arrayContaining(['bulk_only', 'routine_quantity_basis', 'combined_days_supply_basis', 'split_ui_behavior']));
+    expect(classifyFixtureOrder('treatment_normal_saline').requiredEvidence).toEqual(expect.arrayContaining(['normal_saline_exception', 'application_order', 'site_policy_reconciliation']));
     expect(classifyFixtureOrder('alf_fax').requiredEvidence).toEqual(expect.arrayContaining(['pharmacy_site', 'signature_evidence', 'agent_agreement']));
     expect(runFullAutoFixtureDryRun({ route: 'morning', clock: 'before', policy: 'inclusive', fault: 'none', orderClass: 'PRIVATE-CANARY' })).toBeNull();
     expect(classifyFixtureOrder('__proto__')).toBeNull();

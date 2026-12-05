@@ -1,5 +1,5 @@
-import type { UnexpectedStateReport } from './fullAutoSynthetic';
-import { sanitizeDryRunTrace, type DryRunTrace } from './fullAutoDryRun';
+import { workflowReportPages, type UnexpectedStateReport } from './fullAutoSynthetic';
+import { sanitizeDryRunTrace, dryRunPageSummary, type DryRunTrace } from './fullAutoDryRun';
 
 export const gapExplanations = [
   ['unmapped_screen', 'An unmapped screen appeared'],
@@ -20,8 +20,8 @@ export type GapReport = Omit<UnexpectedStateReport, 'journalStatus'> & {
 
 const enums = {
   phase: ['observe', 'preflight', 'write', 'readback', 'final'],
-  reason: ['INVALID_PLAN', 'IDENTITY_CHANGED', 'UNSUPPORTED_PAGE', 'FOCUS_OR_MODAL', 'FIELD_CHANGED', 'READ_FAILED', 'WRITE_UNCERTAIN', 'READBACK_FAILED', 'BUDGET_EXPIRED', 'CUTOFF_POLICY_UNKNOWN', 'ORDER_CLASS_REVIEW_REQUIRED', 'STICKY_BATCH_CARRYOVER', 'BATCH_MISMATCH', 'WIZARD_BUTTON_UNVERIFIED'],
-  observedPage: ['rx_entry', 'modal', 'unknown'], lastVerifiedPage: ['rx_entry', 'modal', 'unknown'],
+  reason: ['INVALID_PLAN', 'IDENTITY_CHANGED', 'UNSUPPORTED_PAGE', 'FOCUS_OR_MODAL', 'FIELD_CHANGED', 'READ_FAILED', 'WRITE_UNCERTAIN', 'READBACK_FAILED', 'BUDGET_EXPIRED', 'CUTOFF_POLICY_UNKNOWN', 'ORDER_CLASS_REVIEW_REQUIRED', 'STICKY_BATCH_CARRYOVER', 'BATCH_MISMATCH', 'WIZARD_BUTTON_UNVERIFIED', 'WIZARD_DENIAL_BLOCKED'],
+  observedPage: workflowReportPages, lastVerifiedPage: workflowReportPages,
   identityStatus: ['verified', 'changed', 'unknown'],
   captureStatus: ['not_requested', 'unavailable', 'failed', 'captured_local'],
   technicianOutcome: ['inspect_manually', 'abandon', 'request_fresh_read', 'dismissed'],
@@ -44,7 +44,7 @@ export function sanitizeGapReport(input: unknown): GapReport | undefined {
   const dryRunTrace = r.dryRunTrace === undefined ? undefined : sanitizeDryRunTrace(r.dryRunTrace);
   if (r.dryRunTrace !== undefined && (!dryRunTrace || dryRunTrace.state !== 'held' || dryRunTrace.reason !== r.reason || r.writeAttempted !== false)) return undefined;
   return { schemaVersion: 1, synthetic: true, ...(dryRunTrace ? { dryRunTrace } : {}), incidentId: r.incidentId, appVersion: r.appVersion, buildId: r.buildId,
-    expectedPage: 'rx_entry', captureKind: r.captureStatus === 'captured_local' ? 'synthetic_fixture_render' : 'none', ...Object.fromEntries(Object.keys(enums).map(key => [key, r[key]])),
+    expectedPage: 'rx_entry', captureKind: r.captureStatus === 'captured_local' ? 'synthetic_fixture_render' : 'none', ...Object.fromEntries(Object.keys(enums).map(key => [key, r[key]])), ...(dryRunTrace ? dryRunPageSummary(dryRunTrace) : {}),
     elapsedMs: Math.min(60000, Math.round(r.elapsedMs)), budgetMs: Math.round(r.budgetMs),
     verifiedRoles: [...new Set(r.verifiedRoles)], pendingRoles: [...new Set(r.pendingRoles)],
     writeAttempted: r.writeAttempted, writeUncertain: r.writeUncertain } as GapReport;

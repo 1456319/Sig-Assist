@@ -4,8 +4,8 @@ export const dryRunRoutes = ['morning', 'evening', 'sweeper', 'next_day_morning'
 export const dryRunClocks = ['before', 'at', 'after'] as const;
 export const dryRunPolicies = ['unknown', 'inclusive', 'exclusive'] as const;
 export const dryRunFaults = ['none', 'unknown_screen', 'modal', 'order_changed', 'missing_field', 'read_limit'] as const;
-export const dryRunOrderClasses = ["unknown","paxit_profile_snf","paxit_profile_alf_valid","paxit_profile_alf_nonvalid","paxit_today","paxit_tomorrow","paxit_next_day","paxit_future","paxit_prn","paxit_partial","alf_fax","bulk_eye_ear","bulk_inhaler","bulk_liquid","bulk_nebulizer","bulk_nasal","bulk_patch","insulin_routine","insulin_prn","insulin_sliding_scale","injection_routine","injection_prn","weekday_schedule","monthly_schedule","every_n_days","duration_stop"] as const;
-const classificationEvidence = ["order_class","facility_class","product_identity","cycle_fill","unit_dose","profile_only","package_type","quantity","days_supply","pharmacy_site","order_validity","total_qty_written","refills","start_date","paxit_window","route_policy","facility_send_intent","order_type","strength","tablet_fraction","split_order","signature_evidence","agent_agreement","package_size","dose_count","breakable_package","label_count","concentration","admin_site","days_supply_chart","sliding_scale","schedule_pattern","admin_times","interval_anchor","stop_date","duration","inclusive_day_policy"] as const;
+export const dryRunOrderClasses = ["unknown","paxit_profile_snf","paxit_profile_alf_valid","paxit_profile_alf_nonvalid","paxit_today","paxit_tomorrow","paxit_next_day","paxit_future","paxit_prn","paxit_partial","alf_fax","bulk_eye_ear","bulk_inhaler","bulk_liquid","bulk_nebulizer","bulk_nasal","bulk_patch","insulin_routine","insulin_prn","insulin_sliding_scale","injection_routine","injection_prn","weekday_schedule","monthly_schedule","every_n_days","duration_stop","paxit_titration","paxit_titration_future","split_sig_routine_prn","split_sig_insulin_sliding_scale","split_sig_treatments_multi_area","treatment_routine","treatment_prn","treatment_normal_saline"] as const;
+const classificationEvidence = ["order_class","facility_class","product_identity","cycle_fill","unit_dose","profile_only","package_type","quantity","days_supply","pharmacy_site","order_validity","total_qty_written","refills","start_date","paxit_window","route_policy","facility_send_intent","order_type","strength","tablet_fraction","split_order","signature_evidence","agent_agreement","package_size","dose_count","breakable_package","label_count","concentration","admin_site","days_supply_chart","sliding_scale","schedule_pattern","admin_times","interval_anchor","stop_date","duration","inclusive_day_policy","titration_steps","separate_prescriptions","dc_time_policy","timezone","site_policy_reconciliation","bulk_only","split_sig_parts","routine_quantity_basis","combined_days_supply_basis","split_ui_behavior","treatment_area","application_order","frequency","diagnosis","treatment_code","normal_saline_exception"] as const;
 type ClassificationEvidence = typeof classificationEvidence[number];
 // Mirror of the bridge's fixed evidence contract, checked against every class
 // in the regression suite. Only exact class evidence lists are accepted.
@@ -202,6 +202,107 @@ const expectedEvidence: Record<typeof dryRunOrderClasses[number], readonly Class
     "stop_date",
     "duration",
     "inclusive_day_policy"
+  ],
+  "paxit_titration": [
+    "product_identity",
+    "strength",
+    "titration_steps",
+    "separate_prescriptions",
+    "start_date",
+    "duration",
+    "admin_times",
+    "stop_date",
+    "dc_time_policy",
+    "paxit_window",
+    "timezone"
+  ],
+  "paxit_titration_future": [
+    "product_identity",
+    "strength",
+    "titration_steps",
+    "separate_prescriptions",
+    "start_date",
+    "duration",
+    "admin_times",
+    "stop_date",
+    "dc_time_policy",
+    "paxit_window",
+    "timezone",
+    "quantity",
+    "days_supply",
+    "profile_only",
+    "cycle_fill",
+    "unit_dose",
+    "package_type",
+    "site_policy_reconciliation"
+  ],
+  "split_sig_routine_prn": [
+    "product_identity",
+    "bulk_only",
+    "split_sig_parts",
+    "order_type",
+    "routine_quantity_basis",
+    "combined_days_supply_basis",
+    "schedule_pattern",
+    "split_ui_behavior"
+  ],
+  "split_sig_insulin_sliding_scale": [
+    "product_identity",
+    "bulk_only",
+    "split_sig_parts",
+    "concentration",
+    "sliding_scale",
+    "routine_quantity_basis",
+    "combined_days_supply_basis",
+    "admin_times",
+    "admin_site",
+    "split_ui_behavior"
+  ],
+  "split_sig_treatments_multi_area": [
+    "product_identity",
+    "bulk_only",
+    "split_sig_parts",
+    "treatment_area",
+    "routine_quantity_basis",
+    "combined_days_supply_basis",
+    "split_ui_behavior"
+  ],
+  "treatment_routine": [
+    "product_identity",
+    "package_size",
+    "quantity",
+    "order_type",
+    "application_order",
+    "treatment_area",
+    "frequency",
+    "diagnosis",
+    "treatment_code",
+    "normal_saline_exception"
+  ],
+  "treatment_prn": [
+    "product_identity",
+    "package_size",
+    "quantity",
+    "order_type",
+    "application_order",
+    "treatment_area",
+    "frequency",
+    "diagnosis",
+    "treatment_code",
+    "normal_saline_exception"
+  ],
+  "treatment_normal_saline": [
+    "product_identity",
+    "package_size",
+    "quantity",
+    "order_type",
+    "application_order",
+    "treatment_area",
+    "frequency",
+    "diagnosis",
+    "treatment_code",
+    "normal_saline_exception",
+    "site_policy_reconciliation"
   ]
 };
 export const dryRunPatientBranches = ['direct', 'patient_selection', 'patient_orders', 'patient_both'] as const;
@@ -211,16 +312,16 @@ export interface DryRunInput {
   route: typeof dryRunRoutes[number]; clock: typeof dryRunClocks[number];
   policy: typeof dryRunPolicies[number]; fault: typeof dryRunFaults[number]; orderClass?: typeof dryRunOrderClasses[number];
   sequence?: 'newrx'; patientBranch?: typeof dryRunPatientBranches[number]; substitution?: typeof dryRunSubstitutions[number];
-  expectedBatch?: 'fixture_a' | 'fixture_b' | null; batchCase?: typeof dryRunBatchCases[number]; wizardButtons?: 'inverted' | 'unverified';
+  expectedBatch?: 'fixture_a' | 'fixture_b' | null; batchCase?: typeof dryRunBatchCases[number]; wizardButtons?: 'inverted' | 'unverified' | 'denial';
 }
 const legacyViews = ['directions', 'product_selection', 'rx_entry'] as const;
 const views = [...legacyViews, 'work_queue', 'patient_selection', 'patient_orders', 'facility_selection', 'admit_patient', 'order_selection', 'change_patient', 'generic_substitution', 'biosimilar_substitution', 'house_stock'] as const;
-const reasons = ['OK', 'READ_FAILED', 'IDENTITY_CHANGED', 'FOCUS_OR_MODAL', 'UNSUPPORTED_PAGE', 'FIELD_CHANGED', 'CUTOFF_POLICY_UNKNOWN', 'ORDER_CLASS_REVIEW_REQUIRED', 'STICKY_BATCH_CARRYOVER', 'BATCH_MISMATCH', 'WIZARD_BUTTON_UNVERIFIED'] as const;
+const reasons = ['OK', 'READ_FAILED', 'IDENTITY_CHANGED', 'FOCUS_OR_MODAL', 'UNSUPPORTED_PAGE', 'FIELD_CHANGED', 'CUTOFF_POLICY_UNKNOWN', 'ORDER_CLASS_REVIEW_REQUIRED', 'STICKY_BATCH_CARRYOVER', 'BATCH_MISMATCH', 'WIZARD_BUTTON_UNVERIFIED', 'WIZARD_DENIAL_BLOCKED'] as const;
 const codes = ['OK', 'SELECTION_REQUIRED', 'BUSY', 'PASSIVE_PAUSED', 'READ_TIMEOUT', 'WINDOW_UNAVAILABLE', 'FRAMEWORK_NOT_RESPONDING', 'CURRENT_ORDER_UNAVAILABLE', 'CURRENT_ORDER_AMBIGUOUS', 'PON_AMBIGUOUS', 'ORDER_CHANGED', 'READ_LIMIT', 'WORKFLOW_SNAPSHOT_FAILED'] as const;
 const roles = ['draft_sig', 'drug', 'quantity', 'days_supply', 'start_date', 'delivery_date', 'batch', 'delivery_id'] as const;
 type Frame = {
   batchComparison?: 'matching' | 'sticky_carryover' | 'mismatch' | 'unavailable';
-  wizardGuard?: 'process_back_refuse_next_blocked' | 'unverified_blocked';
+  wizardGuard?: 'process_back_refuse_next_blocked' | 'unverified_blocked' | 'denial_blocked';
   expectedView: typeof views[number]; observedView: typeof views[number] | 'unknown';
   snapshotCode: typeof codes[number]; identity: 'verified' | 'changed' | 'unknown';
   preview: 'none' | 'present_or_unavailable' | 'unknown';
@@ -263,7 +364,7 @@ export function sanitizeDryRunTrace(value: unknown): DryRunTrace | undefined {
   if (r.sequence !== undefined) {
     if (r.sequence !== 'newrx' || !oneOf(r.patientBranch, dryRunPatientBranches) || !oneOf(r.substitution, dryRunSubstitutions) ||
         !(r.expectedBatch === null || r.expectedBatch === 'fixture_a' || r.expectedBatch === 'fixture_b') ||
-        !oneOf(r.batchCase, dryRunBatchCases) || !oneOf(r.wizardButtons, ['inverted', 'unverified'] as const)) return undefined;
+        !oneOf(r.batchCase, dryRunBatchCases) || !oneOf(r.wizardButtons, ['inverted', 'unverified', 'denial'] as const)) return undefined;
     sequenceFields = { sequence: 'newrx', patientBranch: r.patientBranch, substitution: r.substitution, expectedBatch: r.expectedBatch, batchCase: r.batchCase, wizardButtons: r.wizardButtons };
     sequence = ['work_queue'];
     if (r.patientBranch === 'patient_selection' || r.patientBranch === 'patient_both') sequence.push('patient_selection');
@@ -283,11 +384,13 @@ export function sanitizeDryRunTrace(value: unknown): DryRunTrace | undefined {
     const checkBatch = r.sequence === 'newrx' && ['directions','rx_entry'].includes(sequence[i]);
     const checkWizard = r.sequence === 'newrx' && sequence[i] === 'work_queue';
     if (checkBatch ? !oneOf(f.batchComparison, ['matching', 'sticky_carryover', 'mismatch', 'unavailable'] as const) : f.batchComparison !== undefined) return undefined;
-    if (checkWizard ? !oneOf(f.wizardGuard, ['process_back_refuse_next_blocked', 'unverified_blocked'] as const) : f.wizardGuard !== undefined) return undefined;
+    if (checkWizard ? !oneOf(f.wizardGuard, ['process_back_refuse_next_blocked', 'unverified_blocked', 'denial_blocked'] as const) : f.wizardGuard !== undefined) return undefined;
     if (f.reason === 'OK' && (checkBatch && f.batchComparison !== 'matching' || checkWizard && f.wizardGuard !== 'process_back_refuse_next_blocked')) return undefined;
     if (f.reason === 'STICKY_BATCH_CARRYOVER' && (!checkBatch || f.batchComparison !== 'sticky_carryover' || r.expectedBatch !== null)) return undefined;
     if (f.reason === 'BATCH_MISMATCH' && (!checkBatch || !['mismatch','unavailable'].includes(f.batchComparison))) return undefined;
     if (f.reason === 'WIZARD_BUTTON_UNVERIFIED' && (!checkWizard || f.wizardGuard !== 'unverified_blocked')) return undefined;
+    if (f.reason === 'WIZARD_DENIAL_BLOCKED' && (!checkWizard || f.wizardGuard !== 'denial_blocked' || r.wizardButtons !== 'denial')) return undefined;
+    if (checkWizard && f.wizardGuard === 'denial_blocked' && r.wizardButtons !== 'denial') return undefined;
     frames.push({ expectedView: sequence[i], observedView: f.observedView, snapshotCode: f.snapshotCode,
       identity: f.identity, preview: f.preview, roles: Array.from(new Set<Frame['roles'][number]>(f.roles)), unavailable: Array.from(new Set<Frame['unavailable'][number]>(f.unavailable)), reason: f.reason,
       ...(checkBatch ? { batchComparison: f.batchComparison as Frame['batchComparison'] } : {}), ...(checkWizard ? { wizardGuard: f.wizardGuard as Frame['wizardGuard'] } : {}) });
@@ -314,12 +417,20 @@ export async function runFixtureDryRun(input: DryRunInput): Promise<DryRunTrace 
   } catch { return undefined; }
 }
 
+// The final frame is authoritative for the actual page at the hold. Old
+// summaries may have used unknown or modal even when the frame knew the page.
+export function dryRunPageSummary(trace: DryRunTrace | undefined): Pick<UnexpectedStateReport, 'observedPage' | 'lastVerifiedPage'> {
+  const frame = trace?.frames[trace.frames.length - 1];
+  const lastVerified = trace?.frames.slice().reverse().find(f => f.reason === 'OK');
+  return { observedPage: frame && frame.observedView !== 'unknown' ? frame.observedView : frame?.preview === 'present_or_unavailable' ? 'modal' : 'unknown',
+    lastVerifiedPage: lastVerified?.observedView ?? 'unknown' };
+}
+
 export function dryRunHold(trace: DryRunTrace | undefined): UnexpectedStateReport {
   const frame = trace?.frames[trace.frames.length - 1];
   return { schemaVersion: 1, incidentId: crypto.randomUUID(), appVersion: __SIG_ASSIST_VERSION__, buildId: __SIG_ASSIST_BUILD__,
     phase: 'observe', reason: trace && trace.reason !== 'OK' ? trace.reason : 'READ_FAILED', expectedPage: 'rx_entry',
-    observedPage: frame?.preview === 'present_or_unavailable' ? 'modal' : frame?.observedView === 'rx_entry' ? 'rx_entry' : 'unknown',
-    lastVerifiedPage: trace?.frames.some(f => f.observedView === 'rx_entry' && f.reason === 'OK') ? 'rx_entry' : 'unknown',
+    ...dryRunPageSummary(trace),
     elapsedMs: trace?.elapsedMs ?? 0, budgetMs: 3000, identityStatus: frame?.identity ?? 'unknown',
     verifiedRoles: [], pendingRoles: [], writeAttempted: false, writeUncertain: false,
     captureStatus: 'not_requested', technicianOutcome: 'dismissed', journalStatus: 'not_requested' };

@@ -209,7 +209,8 @@ describe('FullAuto synthetic incident panel', () => {
     fireEvent.change(screen.getByLabelText('Gap explanation'), { target: { value: 'sticky_batch_review' } });
     fireEvent.click(screen.getByRole('button', { name: 'Stop and save gap' }));
     await screen.findByText(/Connector recorded the gap/);
-    expect(readGapArchive()[0]).toMatchObject({ reason: 'STICKY_BATCH_CARRYOVER', technicianOutcome: 'abandon', writeAttempted: false });
+    expect(readGapArchive()[0]).toMatchObject({ reason: 'STICKY_BATCH_CARRYOVER', observedPage: 'directions', lastVerifiedPage: 'product_selection', technicianOutcome: 'abandon', writeAttempted: false });
+    expect(sanitizeGapReport({ ...readGapArchive()[0], observedPage: 'unknown', lastVerifiedPage: 'unknown' })).toMatchObject({ observedPage: 'directions', lastVerifiedPage: 'product_selection' });
     expect(meaningfulCalls(fetcher.mock.calls).map(([url]) => url)).toEqual(['/connector/fullauto/dry-run', '/connector/fullauto/gaps', '/connector/fullauto/gap']);
   });
 });

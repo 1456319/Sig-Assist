@@ -246,7 +246,7 @@ function newRxSequence(input) {
   const { patientBranch, substitution, expectedBatch, batchCase, wizardButtons } = input;
   if (input.sequence !== 'newrx' || !newRxBranches.includes(patientBranch) || !newRxSubstitutions.includes(substitution) ||
       ![null, 'fixture_a', 'fixture_b'].includes(expectedBatch) || !newRxBatchCases.includes(batchCase) ||
-      !['inverted', 'unverified'].includes(wizardButtons)) return null;
+      !['inverted', 'unverified', 'denial'].includes(wizardButtons)) return null;
   const pages = ['work_queue'];
   if (patientBranch === 'patient_selection' || patientBranch === 'patient_both') pages.push('patient_selection');
   if (patientBranch === 'patient_orders' || patientBranch === 'patient_both') pages.push('patient_orders');
@@ -462,6 +462,107 @@ const fixtureOrderEvidence = Object.freeze({
     "stop_date",
     "duration",
     "inclusive_day_policy"
+  ],
+  "paxit_titration": [
+    "product_identity",
+    "strength",
+    "titration_steps",
+    "separate_prescriptions",
+    "start_date",
+    "duration",
+    "admin_times",
+    "stop_date",
+    "dc_time_policy",
+    "paxit_window",
+    "timezone"
+  ],
+  "paxit_titration_future": [
+    "product_identity",
+    "strength",
+    "titration_steps",
+    "separate_prescriptions",
+    "start_date",
+    "duration",
+    "admin_times",
+    "stop_date",
+    "dc_time_policy",
+    "paxit_window",
+    "timezone",
+    "quantity",
+    "days_supply",
+    "profile_only",
+    "cycle_fill",
+    "unit_dose",
+    "package_type",
+    "site_policy_reconciliation"
+  ],
+  "split_sig_routine_prn": [
+    "product_identity",
+    "bulk_only",
+    "split_sig_parts",
+    "order_type",
+    "routine_quantity_basis",
+    "combined_days_supply_basis",
+    "schedule_pattern",
+    "split_ui_behavior"
+  ],
+  "split_sig_insulin_sliding_scale": [
+    "product_identity",
+    "bulk_only",
+    "split_sig_parts",
+    "concentration",
+    "sliding_scale",
+    "routine_quantity_basis",
+    "combined_days_supply_basis",
+    "admin_times",
+    "admin_site",
+    "split_ui_behavior"
+  ],
+  "split_sig_treatments_multi_area": [
+    "product_identity",
+    "bulk_only",
+    "split_sig_parts",
+    "treatment_area",
+    "routine_quantity_basis",
+    "combined_days_supply_basis",
+    "split_ui_behavior"
+  ],
+  "treatment_routine": [
+    "product_identity",
+    "package_size",
+    "quantity",
+    "order_type",
+    "application_order",
+    "treatment_area",
+    "frequency",
+    "diagnosis",
+    "treatment_code",
+    "normal_saline_exception"
+  ],
+  "treatment_prn": [
+    "product_identity",
+    "package_size",
+    "quantity",
+    "order_type",
+    "application_order",
+    "treatment_area",
+    "frequency",
+    "diagnosis",
+    "treatment_code",
+    "normal_saline_exception"
+  ],
+  "treatment_normal_saline": [
+    "product_identity",
+    "package_size",
+    "quantity",
+    "order_type",
+    "application_order",
+    "treatment_area",
+    "frequency",
+    "diagnosis",
+    "treatment_code",
+    "normal_saline_exception",
+    "site_policy_reconciliation"
   ]
 });
 export function classifyFixtureOrder(orderClass) {
@@ -486,13 +587,14 @@ export function inspectSyntheticWorkflow(raw, expectedPon, expectedView, options
   const buttons = snapshot.fields || {};
   const buttonRoles = ['backButtonText','nextButtonText','cancelButtonText','backButtonEnabled','nextButtonEnabled','cancelButtonEnabled'];
   const buttonReadBlocked = buttonRoles.some(role => snapshot.unavailable?.includes(role) || snapshot.unavailableReasons?.[role]);
-  const wizardGuard = checkingWizard ? !buttonReadBlocked && buttons.backButtonText === '_Process Request' && buttons.nextButtonText === '_Refuse Request' &&
+  const wizardGuard = checkingWizard ? buttons.backButtonText === '_Process Denial' && !snapshot.unavailable?.includes('backButtonText') && !snapshot.unavailableReasons?.backButtonText ? 'denial_blocked' : !buttonReadBlocked && buttons.backButtonText === '_Process Request' && buttons.nextButtonText === '_Refuse Request' &&
     buttons.cancelButtonText === '_Quit' && buttons.backButtonEnabled === 'true' &&
     ['true','false'].includes(buttons.nextButtonEnabled) && ['true','false'].includes(buttons.cancelButtonEnabled)
       ? 'process_back_refuse_next_blocked' : 'unverified_blocked' : undefined;
   const required = (fixtureRequired[expectedView] ?? []).filter(role => !(checkingBatch && role === 'batch'));
   const reason = !snapshot.ok ? 'READ_FAILED' : identity !== 'verified' ? 'IDENTITY_CHANGED'
     : preview !== 'none' ? 'FOCUS_OR_MODAL' : view !== expectedView ? 'UNSUPPORTED_PAGE'
+    : wizardGuard === 'denial_blocked' ? 'WIZARD_DENIAL_BLOCKED'
     : wizardGuard === 'unverified_blocked' ? 'WIZARD_BUTTON_UNVERIFIED'
     : batchComparison === 'sticky_carryover' ? 'STICKY_BATCH_CARRYOVER'
     : batchComparison === 'mismatch' || batchComparison === 'unavailable' ? 'BATCH_MISMATCH'
@@ -524,7 +626,7 @@ export function runFullAutoFixtureDryRun(input) {
     let raw = { ok: true, code: 'OK', view: expectedView, pon: expectedPon, partial: false,
       fields: Object.fromEntries((fixtureRequired[expectedView] ?? []).map(role => [role, 'fixture-value'])), unavailable: [], preview: { code: 'NONE' } };
     if (newRx && expectedView === 'work_queue') {
-      raw.fields = input.wizardButtons === 'inverted' ? { backButtonText: '_Process Request', nextButtonText: '_Refuse Request',
+      raw.fields = input.wizardButtons !== 'unverified' ? { backButtonText: input.wizardButtons === 'denial' ? '_Process Denial' : '_Process Request', nextButtonText: '_Refuse Request',
         cancelButtonText: '_Quit', backButtonEnabled: 'true', nextButtonEnabled: 'true', cancelButtonEnabled: 'true' } : {};
     }
     if (newRx && ['directions', 'rx_entry'].includes(expectedView)) {
@@ -561,8 +663,8 @@ export function sanitizeFullAutoGap(raw) {
   const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i;
   const choices = {
     phase: ['observe', 'preflight', 'write', 'readback', 'final'],
-    reason: ['INVALID_PLAN', 'IDENTITY_CHANGED', 'UNSUPPORTED_PAGE', 'FOCUS_OR_MODAL', 'FIELD_CHANGED', 'READ_FAILED', 'WRITE_UNCERTAIN', 'READBACK_FAILED', 'BUDGET_EXPIRED', 'CUTOFF_POLICY_UNKNOWN', 'ORDER_CLASS_REVIEW_REQUIRED', 'STICKY_BATCH_CARRYOVER', 'BATCH_MISMATCH', 'WIZARD_BUTTON_UNVERIFIED'],
-    observedPage: ['rx_entry', 'modal', 'unknown'], lastVerifiedPage: ['rx_entry', 'modal', 'unknown'],
+    reason: ['INVALID_PLAN', 'IDENTITY_CHANGED', 'UNSUPPORTED_PAGE', 'FOCUS_OR_MODAL', 'FIELD_CHANGED', 'READ_FAILED', 'WRITE_UNCERTAIN', 'READBACK_FAILED', 'BUDGET_EXPIRED', 'CUTOFF_POLICY_UNKNOWN', 'ORDER_CLASS_REVIEW_REQUIRED', 'STICKY_BATCH_CARRYOVER', 'BATCH_MISMATCH', 'WIZARD_BUTTON_UNVERIFIED', 'WIZARD_DENIAL_BLOCKED'],
+    observedPage: ["rx_entry","modal","unknown","work_queue","patient_selection","patient_orders","facility_selection","admit_patient","order_selection","change_patient","product_selection","generic_substitution","biosimilar_substitution","house_stock","directions"], lastVerifiedPage: ["rx_entry","modal","unknown","work_queue","patient_selection","patient_orders","facility_selection","admit_patient","order_selection","change_patient","product_selection","generic_substitution","biosimilar_substitution","house_stock","directions"],
     identityStatus: ['verified', 'changed', 'unknown'],
     captureStatus: ['not_requested', 'unavailable', 'failed', 'captured_local'],
     technicianOutcome: ['inspect_manually', 'abandon', 'request_fresh_read', 'dismissed'],
@@ -590,8 +692,14 @@ export function sanitizeFullAutoGap(raw) {
     // deterministic fields. Never reconstruct evidence for an actual incident.
     dryRunTrace = { ...expected, elapsedMs: Math.min(60000, Math.round(candidate.elapsedMs)) };
   }
+  // Canonicalize summaries from the validated trace. This also upgrades old
+  // archives that used unknown for a known screen. Modal detail remains in trace.
+  const heldFrame = dryRunTrace?.frames[dryRunTrace.frames.length - 1];
+  const lastVerified = dryRunTrace?.frames.slice().reverse().find(frame => frame.reason === 'OK');
+  const pageSummary = heldFrame ? { observedPage: heldFrame.observedView !== 'unknown' ? heldFrame.observedView : heldFrame.preview === 'present_or_unavailable' ? 'modal' : 'unknown',
+    lastVerifiedPage: lastVerified?.observedView ?? 'unknown' } : {};
   return { schemaVersion: 1, synthetic: true, ...(dryRunTrace ? { dryRunTrace } : {}), incidentId: raw.incidentId, appVersion: raw.appVersion, buildId: raw.buildId,
-    expectedPage: 'rx_entry', captureKind: raw.captureStatus === 'captured_local' ? 'synthetic_fixture_render' : 'none', ...Object.fromEntries(Object.keys(choices).map(key => [key, raw[key]])),
+    expectedPage: 'rx_entry', captureKind: raw.captureStatus === 'captured_local' ? 'synthetic_fixture_render' : 'none', ...Object.fromEntries(Object.keys(choices).map(key => [key, raw[key]])), ...pageSummary,
     elapsedMs: Math.min(60000, Math.round(raw.elapsedMs)), budgetMs: Math.round(raw.budgetMs),
     verifiedRoles: [...new Set(raw.verifiedRoles)], pendingRoles: [...new Set(raw.pendingRoles)],
     writeAttempted: raw.writeAttempted, writeUncertain: raw.writeUncertain };

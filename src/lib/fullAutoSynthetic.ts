@@ -3,9 +3,11 @@
 export const syntheticDraftRoles = ['quantity', 'daysSupply', 'startDate', 'deliveryDate'] as const;
 export type SyntheticDraftRole = typeof syntheticDraftRoles[number];
 type Page = 'rx_entry' | 'modal' | 'unknown';
+export const workflowReportPages = ["rx_entry","modal","unknown","work_queue","patient_selection","patient_orders","facility_selection","admit_patient","order_selection","change_patient","product_selection","generic_substitution","biosimilar_substitution","house_stock","directions"] as const;
+type ReportPage = typeof workflowReportPages[number];
 type Outcome = 'inspect_manually' | 'abandon' | 'request_fresh_read' | 'dismissed';
 type Reason = 'INVALID_PLAN' | 'IDENTITY_CHANGED' | 'UNSUPPORTED_PAGE' | 'FOCUS_OR_MODAL' |
-  'FIELD_CHANGED' | 'READ_FAILED' | 'WRITE_UNCERTAIN' | 'READBACK_FAILED' | 'BUDGET_EXPIRED' | 'CUTOFF_POLICY_UNKNOWN' | 'ORDER_CLASS_REVIEW_REQUIRED' | 'STICKY_BATCH_CARRYOVER' | 'BATCH_MISMATCH' | 'WIZARD_BUTTON_UNVERIFIED';
+  'FIELD_CHANGED' | 'READ_FAILED' | 'WRITE_UNCERTAIN' | 'READBACK_FAILED' | 'BUDGET_EXPIRED' | 'CUTOFF_POLICY_UNKNOWN' | 'ORDER_CLASS_REVIEW_REQUIRED' | 'STICKY_BATCH_CARRYOVER' | 'BATCH_MISMATCH' | 'WIZARD_BUTTON_UNVERIFIED' | 'WIZARD_DENIAL_BLOCKED';
 type Phase = 'observe' | 'preflight' | 'write' | 'readback' | 'final';
 type Fields = Partial<Record<SyntheticDraftRole, string>>;
 export interface SyntheticSnapshot {
@@ -15,8 +17,8 @@ export interface SyntheticSnapshot {
 }
 export interface UnexpectedStateReport {
   schemaVersion: 1; incidentId: string; appVersion: string; buildId: string;
-  phase: Phase; reason: Reason; expectedPage: 'rx_entry'; observedPage: Page;
-  lastVerifiedPage: Page; elapsedMs: number; budgetMs: number;
+  phase: Phase; reason: Reason; expectedPage: 'rx_entry'; observedPage: ReportPage;
+  lastVerifiedPage: ReportPage; elapsedMs: number; budgetMs: number;
   identityStatus: 'verified' | 'changed' | 'unknown';
   verifiedRoles: SyntheticDraftRole[]; pendingRoles: SyntheticDraftRole[];
   writeAttempted: boolean; writeUncertain: boolean;
