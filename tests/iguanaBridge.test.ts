@@ -70,6 +70,10 @@ describe('local read-only bridge', () => {
             expect(sanitizeGapReport({ ...report, dryRunTrace: tampered })).toBeUndefined();
             expect((await post('/connector/fullauto/gap', { ...report, dryRunTrace: tampered })).status).toBe(400);
             expect(sanitizeGapReport({ ...report, writeUncertain: true })).toBeUndefined();
+            const falsePage = { ...trace, frames: trace.frames.map((frame: { expectedView: string }) => ({ ...frame, ...(frame.expectedView === 'directions' ? { observedView: 'rx_entry' } : {}) })) };
+            expect(sanitizeDryRunTrace(falsePage)).toBeUndefined();
+            expect(sanitizeGapReport({ ...report, dryRunTrace: falsePage })).toBeUndefined();
+            expect((await post('/connector/fullauto/gap', { ...report, dryRunTrace: falsePage })).status).toBe(400);
           }
         }
     expect(runFullAutoFixtureDryRun({ ...input, priorFacilityScope: 'same_facility' })).toBeNull();

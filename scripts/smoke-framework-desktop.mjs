@@ -137,6 +137,13 @@ try {
   await until(() => readFile(path.join(foreignFolder, 'ready')));
   await command({ preview: 'owned', previewText: 'FOREIGN PROCESS PREVIEW' }, foreignFolder);
   assert.deepEqual((await workflow()).preview, ownedPreview.preview, 'Another process with the exact same dialog title must be ignored.');
+  // The other synthetic process owns focus. Observe the remembered original
+  // root without re-focusing or retrying; external focus must never seed it.
+  await command({ preview: 'closed', focus: 'quantity', snapshot: 'true' }, foreignFolder);
+  assert.equal(JSON.parse(await readFile(path.join(foreignFolder, 'state.json'), 'utf8')).focus, 'quantity');
+  const externalFocus = await run({ action: 'observe', key: '34'.repeat(32), entryWindow: entry.entryWindow, scanOffset: 0 });
+  assert.equal(externalFocus.ok, true);
+  assert.equal(externalFocus.prioritySeeds, 0, JSON.stringify({ focusSeedStatus: ['seeded','outside_window','budget_expired','unavailable'].includes(externalFocus.focusSeedStatus) ? externalFocus.focusSeedStatus : 'unavailable', prioritySeeds: externalFocus.prioritySeeds }));
   foreignApp.kill(); foreignApp = undefined;
   await command({ pon: 'SYNTHETIC-NEXT' });
   const stalePreview = await workflow();

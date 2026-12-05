@@ -401,6 +401,13 @@ export function sanitizeDryRunTrace(value: unknown): DryRunTrace | undefined {
   const evaluateScope = r.workQueueFolder !== undefined || r.workQueueMessageType !== undefined;
   if (r.frames.length > sequence.length) return undefined;
   const frames: Frame[] = [];
+  // Extended Pass B traces have deterministic scripted evidence. Check every
+  // frame's metadata as well as guard precedence; older v1 archives retain
+  // their existing validation contract.
+  const fixtureRequired: Partial<Record<typeof views[number], readonly typeof roles[number][]>> = {
+    directions: ['draft_sig'], product_selection: ['drug'],
+    rx_entry: ['quantity', 'days_supply', 'start_date', 'delivery_date', 'batch', 'delivery_id'],
+  };
   for (let i = 0; i < r.frames.length; i++) {
     const f = r.frames[i];
     if (!f || f.expectedView !== sequence[i] || !oneOf(f.observedView, [...views, 'unknown'] as const) ||
@@ -430,6 +437,9 @@ export function sanitizeDryRunTrace(value: unknown): DryRunTrace | undefined {
       const reason = denial ? 'WIZARD_DENIAL_BLOCKED' : guard === 'unverified_blocked' ? 'WIZARD_BUTTON_UNVERIFIED' : scopeBlocked ? 'WORK_QUEUE_SCOPE_BLOCKED' : 'OK';
       if (f.wizardGuard !== guard || f.reason !== reason) return undefined;
     }
+    let expectedBatchComparison: Frame['batchComparison'];
+    let expectedBatchPresent = false;
+    let expectedBatchUnavailable = false;
     if (extensionPresent && checkBatch) {
       const page = sequence[i];
       let actual = sequenceFields.priorSessionBatch ?? sequenceFields.expectedBatch ?? '';
@@ -438,10 +448,33 @@ export function sanitizeDryRunTrace(value: unknown): DryRunTrace | undefined {
       if (sequenceFields.batchCase === 'other_' + page) actual = sequenceFields.expectedBatch === 'fixture_b' ? 'fixture_a' : 'fixture_b';
       if (sequenceFields.batchCase === 'blank_' + page) actual = '';
       if (sequenceFields.batchCase === 'unavailable_' + page || page === 'rx_entry' && r.fault === 'missing_field') unreadable = true;
+      expectedBatchPresent = !unreadable && actual !== '';
+      expectedBatchUnavailable = unreadable;
       const expected = sequenceFields.expectedBatch ?? '';
       const comparison = unreadable ? 'unavailable' : actual === expected ? 'matching' : actual && !expected ? 'sticky_carryover' : 'mismatch';
       const reason = comparison === 'sticky_carryover' ? 'STICKY_BATCH_CARRYOVER' : comparison !== 'matching' ? 'BATCH_MISMATCH' : page === 'rx_entry' && classification ? 'ORDER_CLASS_REVIEW_REQUIRED' : 'OK';
       if (f.batchComparison !== comparison || f.reason !== reason) return undefined;
+      expectedBatchComparison = comparison;
+    }
+    if (extensionPresent) {
+      const page = sequence[i];
+      const productFault = page === 'product_selection' ? r.fault : 'none';
+      const readFailed = productFault === 'read_limit';
+      const observedView = readFailed || productFault === 'unknown_screen' ? 'unknown' : page;
+      const identity = readFailed ? 'unknown' : productFault === 'order_changed' ? 'changed' : 'verified';
+      const preview = readFailed ? 'unknown' : productFault === 'modal' ? 'present_or_unavailable' : 'none';
+      const expectedRoles = readFailed ? [] : roles.filter(role => role === 'batch' && checkBatch
+        ? expectedBatchPresent : (fixtureRequired[page] ?? []).includes(role));
+      const expectedUnavailable = expectedBatchUnavailable ? ['batch'] : [];
+      const expectedReason = readFailed ? 'READ_FAILED' : productFault === 'order_changed' ? 'IDENTITY_CHANGED'
+        : productFault === 'modal' ? 'FOCUS_OR_MODAL' : productFault === 'unknown_screen' ? 'UNSUPPORTED_PAGE'
+        : checkWizard ? denial ? 'WIZARD_DENIAL_BLOCKED' : r.wizardButtons === 'unverified' ? 'WIZARD_BUTTON_UNVERIFIED' : scopeBlocked ? 'WORK_QUEUE_SCOPE_BLOCKED' : 'OK'
+        : expectedBatchComparison === 'sticky_carryover' ? 'STICKY_BATCH_CARRYOVER'
+        : expectedBatchComparison === 'mismatch' || expectedBatchComparison === 'unavailable' ? 'BATCH_MISMATCH'
+        : page === 'rx_entry' && classification ? 'ORDER_CLASS_REVIEW_REQUIRED' : 'OK';
+      if (f.observedView !== observedView || f.identity !== identity || f.preview !== preview ||
+          f.snapshotCode !== (readFailed ? 'READ_LIMIT' : 'OK') || f.reason !== expectedReason ||
+          JSON.stringify(f.roles) !== JSON.stringify(expectedRoles) || JSON.stringify(f.unavailable) !== JSON.stringify(expectedUnavailable)) return undefined;
     }
     frames.push({ expectedView: sequence[i], observedView: f.observedView, snapshotCode: f.snapshotCode,
       identity: f.identity, preview: f.preview, roles: Array.from(new Set<Frame['roles'][number]>(f.roles)), unavailable: Array.from(new Set<Frame['unavailable'][number]>(f.unavailable)), reason: f.reason,
@@ -449,6 +482,11 @@ export function sanitizeDryRunTrace(value: unknown): DryRunTrace | undefined {
       ...(scopeChecked ? { workQueueFolder: expectedFolder, workQueueMessageType: expectedType } : {}) });
   }
   const final = frames[frames.length - 1];
+  if (extensionPresent) {
+    const outcome = frames[0].reason !== 'OK' ? 'not_evaluated' : r.policy === 'unknown' ? 'unknown'
+      : r.clock === 'before' || r.clock === 'at' && r.policy === 'inclusive' ? 'eligible' : 'cutoff_review';
+    if (r.policyOutcome !== outcome || outcome !== 'eligible' && frames.length !== 1) return undefined;
+  }
   if (r.reason === 'ORDER_CLASS_REVIEW_REQUIRED' && (!classification || frames.length !== sequence.length || r.policyOutcome !== 'eligible')) return undefined;
   if (r.state === 'ready_for_review' && (r.reason !== 'OK' || r.policyOutcome !== 'eligible' || frames.length !== sequence.length || frames.some(f => f.reason !== 'OK'))) return undefined;
   if (r.state === 'held' && (r.reason === 'OK' || (r.reason === 'CUTOFF_POLICY_UNKNOWN'
