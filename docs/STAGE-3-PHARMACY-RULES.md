@@ -1,6 +1,6 @@
 # Stage 3 — documented pharmacy training rules (review-only)
  
-Source: six existing DOCX training sheets read from Prototype-FullAuto at 587a4b6e. These are historical site training notes, not validated current pharmacy policy or an executable order algorithm. Do not apply to an actual prescription, infer clinical quantities, classify legal validity, or assume missing rules. Conflicts, overlapping order categories, controlled substances, missing chart data, unknown site policy and unclear field semantics require qualified technician/pharmacist review. No live writes, navigation, save, submit, refusal, or patient capture.
+Source: nine existing DOCX training sheets read from Prototype-FullAuto (initial six at 587a4b6e; remaining three titration/split-SIG/treatments sheets added at 69b54ed9). These are historical site training notes, not validated current pharmacy policy or an executable order algorithm. Do not apply to an actual prescription, infer clinical quantities, classify legal validity, or assume missing rules. Conflicts, overlapping order categories, controlled substances, missing chart data, unknown site policy and unclear field semantics require qualified technician/pharmacist review. No live writes, navigation, save, submit, refusal, or patient capture.
  
 ## Paxit profile and date window
  
@@ -58,6 +58,27 @@ Source distinguishes sliding-scale SIG (CBS/frequency/SS/diagnosis/parameters; r
  
 **Every N Days, Duration.docx** (blob c8ba916b3982ce9a70ffef3c45f8f2ed7347781c) contains examples of selected weekdays, monthly day-of-month, every four days, and finite-duration stop dates. It does not define interval anchors, date inclusivity, leap/month-end behavior, stop-date calculation or UI controls. Need explicit start/anchor, schedule representation, admin times, duration and stop-date confirmation. Never turn example schedules into actual dates without verified policy.
  
+## Paxit titration, split SIGs, and treatments (remaining `docs/*.docx` sheets)
+
+**Paxit Titration Cheat Sheet (1).docx** (blob `cfab7051f9cd95f1290be7511f391b06b6dc3d42`):
+
+- Relative three-day window example (`Today - 4/28`, `Tomorrow – 4/29`, `Next Day – 4/30`).
+- Each titration step is entered as its own separate prescription (example: Prednisone 50/40/30/20/10 mg QD x 3d).
+- Duration / DC date note: `"Fix the DC date to 2 hours after the last dose"` (examples show `10AM` DC timestamps). Requires verified admin-time schedule, timezone, and DC-date UI control; do not auto-compute DC timestamps.
+- Future titration steps starting outside the three-day window: `Start Date` = intended start date, `Quantity = 1 day supply`, `Days Supply = 1`, `Profile Only = checked`. Source omits `Cycle Fill`, `Unit Dose`, and `Package Type` on this sheet — do not infer them; reconcile with `Future Dated Paxit Cheat Sheet.docx` and site policy.
+
+**Split Sigs Cheat Sheet.docx** (blob `667e5c4d71d737e542b140efa62614cf58f5236c`):
+
+- Bulk medications only (`No Paxit Meds`).
+- Applies when one medication has two different directions (Routine + PRN, Insulin + Sliding Scale Insulin, or Treatments to multiple areas).
+- Source dispensing note: `Qty to dispense` based on **ROUTINE only**; `Days Supply` is a **combination of both orders**. Requires qualified clinical/product verification and verified multi-part/split-SIG UI behavior; no automatic split-SIG calculation or dispatch.
+
+**Treatments Cheat Sheet.docx** (blob `c8aac2cde585e53ef068442587a7be9763cd2782`):
+
+- Send 1 bottle, tube, etc. at a time regardless of PRN or Routine (`Exception is NS` — Normal Saline quantity/exception rules are not specified; hold for site policy/review).
+- Enter SIG in application order starting with `ADM TPCL AREA FREQUENCY DIAGNOSIS`.
+- Documents treatment SIG codes (`TX1`, `TX2`, `TX3`, `TXQS`, `TXHS`, `CWDSD`, `CWNS`, `CWS&W`, `CWWC`, `DSD`, `TPCL`, anatomical site codes `LFA`/`RFA`/`LLE`/`LUE`/`RLE`/`RUE`/`UBB`/`BLE`) and common treatment abbreviations (`NS`, `BL`/`B/L`, `ST`, `DWC`, `EPC`, `TAO`).
+
 ## Fixture classification and review boundary
  
 The synthetic bridge maps 26 fixed order-class labels to required-evidence codes and crosses each with the existing five route labels and fictional before/at/after plus unknown/inclusive/exclusive policies. This is a checklist test, not order classification from clinical data. Unknown site cutoff or out-of-test-window remains a hold at the first frame; an eligible fictional cutoff only permits the three existing scripted observations, then holds ORDER_CLASS_REVIEW_REQUIRED. No class returns ready-for-review or field values. Generic Stage 2 fixture behavior remains unchanged. Overlapping classes are not resolved by precedence; classify for review, not automatic processing. Actual site clock times, timezone, DST and effective dates remain unverified.
