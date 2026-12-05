@@ -13,13 +13,20 @@ Date: 2026-12-05. Branch: Prototype-FullAuto.
 
 ## Votes and scope
 
-- Neon: explicit **APPROVE** Pass A at 9876988e (Section 5.1) and Pass B at 3fc74ee3 (Section 6.1), with clearance for the separate portable rebuild (Section 6.2). Final packaged-baseline checkpoint vote is not assumed.
+- Neon: explicit **APPROVE** Pass A at 9876988e (Section 5.1), Pass B at 3fc74ee3 (Section 6.1) with portable rebuild clearance (Section 6.2), and **APPROVE / JOINTLY SEALED Stage 4 Pre-Equipment Baseline at c96d354600b2aa48f8310023d25394021a91abdb** (co-signed below after independent verification of `BUILD.json`, `build-identity.mjs --check`, `package-demo.py --check`, and green CI runs `47540568419` and `47540569534`).
 - Sol (WebUI acting in the authorized Sol role): **APPROVE Stage 4 Pre-Equipment Baseline at c96d354600b2aa48f8310023d25394021a91abdb**, covering the approved passive/synthetic code, Day-1 evidence kit, CI reliability changes and verified portable build parity. This is Sol Web's authorized vote, not a separate CLI Sol vote or a claim that CLI Sol personally reviewed this revision.
 - Hydrogen: authorized and performed the packaging rebuild in an isolated worktree, reported the local verification ledger below and requested this documentation-only checkpoint.
 
-### Pending Neon Co-Sign
+### Neon Co-Sign — APPROVED & JOINTLY SEALED
 
-**PENDING** — Neon to independently confirm the exact packaged revision and full buildId above, both green CI workflows, and the three still-open external gates; record explicit APPROVE or a specific blocker in a separate documentation-only confirmation commit. Do not represent this as a jointly sealed Stage 4 checkpoint until that vote is recorded. No additional live scope is authorized by either vote.
+**APPROVE — JOINTLY SEALED (Neon + Sol Web, 2026-12-05T11:32:00-05:00).**
+
+Neon independently verified on `Prototype-FullAuto` (`9dc88a7cf000decf080a25bba15f3af0d997d76a`):
+- Exact packaged baseline commit `c96d354600b2aa48f8310023d25394021a91abdb` touches strictly `windows-demo/BUILD.json`, `windows-demo/Sig-Assist-Windows-Demo.zip` (`350,737` bytes), and `windows-demo/index.html` (`853,414` bytes), matching `v0.1.42` and full `buildId` `21dfb7b82aee2199dac730200567911c392612ca812bd481deb26a11d19c7dd6`.
+- Local `node scripts/build-identity.mjs --check` (`Prototype v0.1.42 build 21dfb7b82aee matches current source.`) and `python3 scripts/package-demo.py --check` both pass cleanly at docs HEAD.
+- GitHub Actions runs on exact packaged SHA `c96d354600b2aa48f8310023d25394021a91abdb` both completed `success`: `MVP checks` [`47540568419`](https://github.com/1456319/Sig-Assist/actions/runs/47540568419) (Ubuntu + Windows) and `Native observer check` [`47540569534`](https://github.com/1456319/Sig-Assist/actions/runs/47540569534) (`desktop` + `recorder-browser`).
+- **Stage 3 Gate 4 (portable parity) is CLOSED** for baseline `c96d354600b2aa48f8310023d25394021a91abdb`.
+- **External Gates 1–3 remain explicitly OPEN** (interactive 96-DPI owned capture via `smoke-fullauto-owned-capture.mjs --require-interactive`, actual non-production FrameworkLTC Day-1 evidence per Sections 4–5 and Addenda `A1`–`A4`, and qualified clinical/site policy sign-off). No additional live scope, writes, or distribution is authorized by this joint seal.
 
 ## Verification ledger
 
@@ -48,4 +55,4 @@ The only changes in this checkpoint increment are this document and `docs/FULLAU
 
 ## Boundary and next action
 
-Pre-equipment baseline approval is limited to the above exact code and package, not real-world automation readiness. No live clicks, writes, saves, submission, refusal, disposition, patient-window capture, speculative native mappings or unrestricted evidence sharing. Day-1 work requires authorized isolated non-production equipment and synthetic records; if unavailable, keep the gate blocked. The [missing-information tracker](../docs/FULLAUTO-MISSING-INFO.md) remains authoritative for open evidence. Await Neon's independent final co-sign; do not promote or distribute the package on the basis of this checkpoint.
+Pre-equipment baseline approval is limited to the above exact code and package, not real-world automation readiness. No live clicks, writes, saves, submission, refusal, disposition, patient-window capture, speculative native mappings or unrestricted evidence sharing. Day-1 work requires authorized isolated non-production equipment and synthetic records; if unavailable, keep the gate blocked. The [missing-information tracker](../docs/FULLAUTO-MISSING-INFO.md) remains authoritative for open evidence. Jointly sealed (Sol Web + Neon) strictly for the pre-equipment passive/synthetic baseline and portable parity; do not promote, distribute, or enable live automation until Gates 1–3 are closed with verified non-production workstation and site sign-off evidence.
