@@ -196,3 +196,26 @@ it('preserves a new owned preview across read limits without duplicating it on o
   observer.request(); await vi.advanceTimersByTimeAsync(1000);
   expect(records.at(-1)).toMatchObject({ previewChanged: true, preview: { text: 'UPDATED PREVIEW' } });
 });
+
+
+it('classifies owned blocking dialogs without leaking captions or body text, preserving legacy expanded preview', () => {
+  for (const code of ['BLOCKING_ERROR_MODAL', 'DC_ORDER_CONFIRMATION_MODAL', 'ABORT_PROCESSING_MODAL', 'SESSION_TIMEOUT_MODAL', 'CONFIRMATION_MODAL', 'UNEXPECTED_OWNED_MODAL', 'EXPANDED_SIG_TEXT']) {
+    const result = normalizeWorkflowSnapshot({ ...snapshot(), preview: { code, text: 'PRIVATE-CANARY', caption: 'PRIVATE-CANARY' } });
+    expect(result.preview).toEqual({ code });
+    expect(result.previewBlocked).toBe(true);
+    expect(JSON.stringify(result)).not.toContain('PRIVATE-CANARY');
+  }
+  expect(normalizeWorkflowSnapshot({ ...snapshot(), preview: { code: 'NONE' } }).previewBlocked).toBe(false);
+  expect(normalizeWorkflowSnapshot({ ...snapshot(), preview: { code: 'FUTURE' } })).toMatchObject({ preview: { code: 'TEXT_UNAVAILABLE' }, previewBlocked: true });
+});
+it('preserves read-only wizard pages, fixed labels and toggle states without treating a button as an action', () => {
+  for (const view of ['patient_selection', 'facility_selection', 'admit_patient', 'order_selection', 'change_patient', 'generic_substitution', 'biosimilar_substitution', 'house_stock']) {
+    expect(normalizeWorkflowSnapshot({ ...snapshot(), view }).view).toBe(view);
+  }
+  const result = normalizeWorkflowSnapshot({ ...snapshot(), view: 'work_queue', fields: { backButtonText: '_Process Request', nextButtonText: '_Refuse Request',
+    cancelButtonText: '_Quit', backButtonEnabled: 'true', nextButtonEnabled: 'false', cancelButtonEnabled: 'true',
+    profileOnly: 'On', writtenDrug: 'FIXTURE-A', selectedDrug: 'FIXTURE-B', ndc: 'FIXTURE-NDC' } });
+  expect(result.fields).toMatchObject({ backButtonText: '_Process Request', nextButtonText: '_Refuse Request', nextButtonEnabled: 'false',
+    profileOnly: 'On', writtenDrug: 'FIXTURE-A', selectedDrug: 'FIXTURE-B', ndc: 'FIXTURE-NDC' });
+  expect(normalizeWorkflowSnapshot({ ...snapshot(), fields: { nextButtonText: 'PRIVATE-CANARY', nextButtonEnabled: 'PRIVATE-CANARY', profileOnly: 'PRIVATE-CANARY' } }).fields).toEqual({});
+});

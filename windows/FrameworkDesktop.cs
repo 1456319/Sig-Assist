@@ -1500,14 +1500,14 @@ public static class FrameworkDesktop {
         AutomationElement root;
         try { root = RememberedRoot(entry, testProcess); }
         catch { return new { ok = false, code = "WINDOW_UNAVAILABLE" }; }
-        var known = new HashSet<string>(("ERxQueueButton ERxGrid ERxPatientOrderGrid FolderGridControl DirectionsView paneRichEdit RxEntryViewControl RxEntryPrescription_QtyEdit RxEntryPrescription_DaysSupplyEdit RxEntryPrescription_ProfileOnly ProductSelectionView CompoundAutoSuggestEdit RxBatch MoveRxBatchUserControl PatientViewControl chkPatientProfileReviewed WorkQueueView PART_Editor PART_OkButton PART_YesButton PART_NoButton PART_Item PART_GridControl PART_Content PART_DockLayoutManager Name Value Display Title CloseButton CancelButton OrderSigTextBox LinkedSigTextBox ERxWorkQueueWizardView ERxWorkQueueDirectionsView PrescriptionTabDirectionsView ERxWorkQueueView RxEntryView ERxTriageManagerView PatientOrdersView FrameworkEcmPopup").Split(' '));
+        var known = new HashSet<string>(("ERxQueueButton ERxGrid ERxPatientOrderGrid FolderGridControl DirectionsView paneRichEdit RxEntryViewControl RxEntryPrescription_QtyEdit RxEntryPrescription_DaysSupplyEdit RxEntryPrescription_ProfileOnly ProductSelectionView CompoundAutoSuggestEdit RxBatch MoveRxBatchUserControl PatientViewControl chkPatientProfileReviewed WorkQueueView PART_Editor PART_OkButton PART_YesButton PART_NoButton PART_Item PART_GridControl PART_Content PART_DockLayoutManager Name Value Display Title CloseButton CancelButton OrderSigTextBox LinkedSigTextBox ERxWorkQueueWizardView ERxWorkQueueDirectionsView PrescriptionTabDirectionsView ERxWorkQueueView RxEntryView ERxTriageManagerView PatientOrdersView FrameworkEcmPopup PatientSelectionView FacilitySelectionView AdmitPatientView OrderSelectionView ChangePatientView GenericSubstitutionView GenericSubstitutionHL7View BiosimilarSubstitutionView HouseStockView EditButton BackButton NextButton WrittenDrugTextEdit SelectedDrugTextEdit NdcLabel").Split(' '));
         byte[] key = Enumerable.Range(0, 32).Select(i => Convert.ToByte(secret.Substring(i * 2, 2), 16)).ToArray();
         var labels = new HashSet<string>(("sig|prescription sig|sig code|order sig|linked sig|directions|structured sig|preview sig|quantity|qty|days supply|days' supply|times/day|times per day|administration times|admin times|start date|delivery date|dispensed date|dispense date|effective date|expire date|status date|package type|profile only|cycle fill|unit dose|partial tablet|delivery id|rx batch|batch|product|drug|drug name|patient|patient id|facility|facility id|patient profile reviewed|allergies|no known allergies|allergy/adverse event information|refills|next|back|finish|cancel|ok|yes|no|save|continue saving|select compound/iv|search|accept|close|pon|prescriber order number").Split('|'));
         scanOffset = Math.Max(0, Math.Min(1599, scanOffset));
         var controls = new List<Dictionary<string, object>>(); int errors = 0, visited = 0, cacheReads = 0, prioritySeeds = 0;
         bool limited = false; var watch = Stopwatch.StartNew(); var pending = new Stack<ObservationNode>();
         var seen = new HashSet<string>(); var expanded = new HashSet<string>(); var identityRequest = ObservationIdentityRequest();
-        var views = new HashSet<string>(("RxEntryViewControl RxEntryView DirectionsView PrescriptionTabDirectionsView ERxWorkQueueWizardView ERxWorkQueueDirectionsView ERxWorkQueueView ERxTriageManagerView PatientOrdersView ProductSelectionView WorkQueueView").Split(' '));
+        var views = new HashSet<string>(("RxEntryViewControl RxEntryView DirectionsView PrescriptionTabDirectionsView ERxWorkQueueWizardView ERxWorkQueueDirectionsView ERxWorkQueueView ERxTriageManagerView PatientOrdersView ProductSelectionView WorkQueueView PatientSelectionView FacilitySelectionView AdmitPatientView OrderSelectionView ChangePatientView GenericSubstitutionView GenericSubstitutionHL7View BiosimilarSubstitutionView HouseStockView").Split(' '));
         using (var hmac = new HMACSHA256(key)) {
             Func<string, string> hash = value => BitConverter.ToString(hmac.ComputeHash(Encoding.UTF8.GetBytes(value ?? ""))).Replace("-", "").ToLowerInvariant().Substring(0, 32);
             try {
@@ -1672,7 +1672,10 @@ public static class FrameworkDesktop {
         { "RxEntryStartDate", "start_date" }, { "RxEntry_StartDate", "start_date" },
         { "RxEntryPrescription_DeliveryDate", "delivery_date" }, { "RxEntryPrescription_DeliveryId", "delivery_id" },
         { "NewBatchLookupEdit", "batch" }, { "RxBatch", "batch" }, { "DrugInfoTextEdit", "drug" },
-        { "RxEntryPrescription_PackageType", "package_type" }
+        { "RxEntryPrescription_PackageType", "package_type" },
+        { "RxEntryPrescription_ProfileOnly", "profileOnly" },
+        { "WrittenDrugTextEdit", "writtenDrug" }, { "SelectedDrugTextEdit", "selectedDrug" }, { "NdcLabel", "ndc" },
+        { "BackButton", "backButtonText" }, { "NextButton", "nextButtonText" }, { "CancelButton", "cancelButtonText" }
     };
     static string WorkflowPage(string id, string name, string cls) {
         foreach (string value in new[] { id, name, cls }) {
@@ -1681,6 +1684,14 @@ public static class FrameworkDesktop {
             if (value == "ERxWorkQueueView" || value == "WorkQueueView") return "work_queue";
             if (value == "PatientOrdersView" || value == "ERxWorkQueuePatientOrdersView") return "patient_orders";
             if (value == "RxEntryViewControl" || value == "RxEntryView") return "rx_entry";
+            if (value == "PatientSelectionView") return "patient_selection";
+            if (value == "FacilitySelectionView") return "facility_selection";
+            if (value == "AdmitPatientView") return "admit_patient";
+            if (value == "OrderSelectionView") return "order_selection";
+            if (value == "ChangePatientView") return "change_patient";
+            if (value == "GenericSubstitutionView" || value == "GenericSubstitutionHL7View") return "generic_substitution";
+            if (value == "BiosimilarSubstitutionView") return "biosimilar_substitution";
+            if (value == "HouseStockView") return "house_stock";
         }
         return "";
     }
@@ -1694,9 +1705,35 @@ public static class FrameworkDesktop {
         }
         return false;
     }
-    static string WorkflowText(AutomationElement element, DatasetScope scope, EntryWindow entry) {
+    static readonly string[] WizardLabels = { "_Process Request", "_Refuse Request", "_Quit", "_Back", "_Next", "_Cancel", "_Finish",
+        "Process Request", "Refuse Request", "Quit", "Back", "Next", "Cancel", "Finish" };
+    static string WizardButtonText(AutomationElement button, EntryWindow entry) {
+        // WPF AutomationProperties.Name can mask the dynamic Content string.
+        // Read only fixed known labels from this button or its own descendants.
+        var watch = Stopwatch.StartNew(); var pending = new Stack<AutomationElement>();
+        var labels = new HashSet<string>(); pending.Push(button); int visited = 0;
+        while (pending.Count > 0) {
+            if (++visited > 32 || watch.ElapsedMilliseconds > 200) throw new InvalidOperationException();
+            var element = pending.Pop();
+            if (!WorkflowWithin(element, Id(button), entry)) continue;
+            var current = element.Current;
+            string label = (current.Name ?? "").Trim();
+            if (WizardLabels.Contains(label)) labels.Add(label.StartsWith("_") ? label : "_" + label);
+            var child = TreeWalker.RawViewWalker.GetFirstChild(element); int siblings = 0;
+            while (child != null) {
+                if (++siblings > 32 || watch.ElapsedMilliseconds > 200) throw new InvalidOperationException();
+                pending.Push(child); child = TreeWalker.RawViewWalker.GetNextSibling(child);
+            }
+        }
+        if (labels.Count != 1) throw new InvalidOperationException();
+        return labels.First();
+    }
+    static string WorkflowText(AutomationElement element, DatasetScope scope, EntryWindow entry, string role = null) {
         if (!WorkflowWithin(element, scope.id, entry)) throw new InvalidOperationException();
         object pattern;
+        if (role == "backButtonText" || role == "nextButtonText" || role == "cancelButtonText") return WizardButtonText(element, entry);
+        if (element.TryGetCurrentPattern(TogglePattern.Pattern, out pattern))
+            return ((TogglePattern)pattern).Current.ToggleState.ToString();
         if (element.TryGetCurrentPattern(ValuePattern.Pattern, out pattern)) {
             string value = ((ValuePattern)pattern).Current.Value;
             if (value == null || value.Length > 4000) throw new InvalidOperationException();
@@ -1707,9 +1744,15 @@ public static class FrameworkDesktop {
             return value;
         }
         if (element.TryGetCurrentPattern(TextPattern.Pattern, out pattern)) return DatasetDocumentText((TextPattern)pattern, 4000, false);
+        if (role == "ndc" && element.Current.ControlType == ControlType.Text) {
+            string text = element.Current.Name;
+            if (text != null && text.Length <= 128) return text;
+        }
         throw new InvalidOperationException();
     }
-    // Only the ordinary preview title is established by the installer caller.
+    // Owned window titles are classified only into fixed codes; unknown titles
+    // and other modal text are never returned. Ordinary expanded text retains
+    // the existing OK/unpaired observation contract.
     // Ownership proves the displayed window, never which order produced its text.
     static object OrdinaryPreview(EntryWindow entry) {
         var clock = Stopwatch.StartNew();
@@ -1719,14 +1762,26 @@ public static class FrameworkDesktop {
                 if (++windows > 1024 || clock.ElapsedMilliseconds > 1000) { limited = true; return false; }
                 uint pid; GetWindowThreadProcessId(handle, out pid);
                 if (pid != entry.pid || handle.ToInt64() == entry.handle || !IsWindowVisible(handle) || !WatchOwned(handle, entry)) return true;
-                var title = new StringBuilder(80); GetWindowText(handle, title, title.Capacity);
-                if (title.ToString() == "Expanded Sig Text") dialogs.Add(handle);
+                dialogs.Add(handle);
                 return dialogs.Count < 2;
             }, IntPtr.Zero);
             if (limited) return new { code = "READ_LIMIT" };
             if (dialogs.Count == 0) return new { code = "NONE" };
             if (dialogs.Count != 1) return new { code = "AMBIGUOUS_DIALOGS" };
-            var handleFound = dialogs[0]; var root = AutomationElement.FromHandle(handleFound);
+            var handleFound = dialogs[0];
+            var caption = new StringBuilder(80); GetWindowText(handleFound, caption, caption.Capacity);
+            string modalCode;
+            switch (caption.ToString()) {
+                case "Expanded Sig Text": modalCode = "EXPANDED_SIG_TEXT"; break;
+                case "Error": modalCode = "BLOCKING_ERROR_MODAL"; break;
+                case "D/C Order": modalCode = "DC_ORDER_CONFIRMATION_MODAL"; break;
+                case "Abort Processing": modalCode = "ABORT_PROCESSING_MODAL"; break;
+                case "Processing Time Expired": modalCode = "SESSION_TIMEOUT_MODAL"; break;
+                case "Confirmation": modalCode = "CONFIRMATION_MODAL"; break;
+                default: modalCode = "UNEXPECTED_OWNED_MODAL"; break;
+            }
+            if (modalCode != "EXPANDED_SIG_TEXT") return new { code = modalCode };
+            var root = AutomationElement.FromHandle(handleFound);
             string rootId = Id(root);
             var pending = new Stack<KeyValuePair<AutomationElement, int>>();
             pending.Push(new KeyValuePair<AutomationElement, int>(root, 0));
@@ -1763,7 +1818,7 @@ public static class FrameworkDesktop {
             var finalTitle = new StringBuilder(80); GetWindowText(handleFound, finalTitle, finalTitle.Capacity);
             if (text != again || finalTitle.ToString() != "Expanded Sig Text" || !IsWindowVisible(handleFound) || !WatchOwned(handleFound, entry)
                 || Id(AutomationElement.FromHandle(handleFound)) != rootId || !PreviewWithin(selected.Key, rootId, entry.pid, clock)) return new { code = "WINDOW_CHANGED" };
-            return new { code = "OK", dialogId = rootId, text, association = "unpaired", evidence = "owned_dialog_text" };
+            return new { code = "OK", modalKind = "EXPANDED_SIG_TEXT", dialogId = rootId, text, association = "unpaired", evidence = "owned_dialog_text" };
         } catch (TimeoutException) { return new { code = "READ_LIMIT" }; }
         catch { return new { code = "TEXT_UNAVAILABLE" }; }
     }
@@ -1804,7 +1859,7 @@ public static class FrameworkDesktop {
                 var nextScope = discovery.Pop(); var candidate = nextScope.Key;
                 if (ObservationBoolean(candidate, AutomationElement.IsPasswordProperty) || !Object.Equals(Cached(candidate, AutomationElement.ProcessIdProperty), entry.pid)) continue;
                 string candidateId = Text(Cached(candidate, AutomationElement.AutomationIdProperty)), candidateClass = Text(Cached(candidate, AutomationElement.ClassNameProperty));
-                bool isScope = DatasetView(candidateId) || DatasetView(candidateClass);
+                bool isScope = DatasetView(candidateId) || DatasetView(candidateClass) || WorkflowPage(candidateId, "", candidateClass) != "";
                 if (isScope) {
                     if (WorkflowWithin(candidate, entry.id, entry)) candidates.Add(candidate);
                     if (candidates.Count > 32) return WorkflowFailure("READ_LIMIT", preview, readPhase, true);
@@ -1894,9 +1949,14 @@ public static class FrameworkDesktop {
                 if (editors.Length != 1) { unavailable.Add(pair.Key); unavailableReasons[pair.Key] = "AMBIGUOUS_CONTROLS"; continue; }
                 try {
                     if (watch.ElapsedMilliseconds > 3000) return WorkflowFailure("READ_LIMIT", preview, readPhase, true);
-                    string value = WorkflowText(editors[0], scope, entry);
-                    if (value != WorkflowText(editors[0], scope, entry)) return WorkflowFailure("ORDER_CHANGED", preview, readPhase);
+                    bool wizardButton = pair.Key == "backButtonText" || pair.Key == "nextButtonText" || pair.Key == "cancelButtonText";
+                    string enabledRole = wizardButton ? pair.Key.Replace("Text", "Enabled") : null;
+                    bool enabledBefore = wizardButton && editors[0].Current.IsEnabled;
+                    string value = WorkflowText(editors[0], scope, entry, pair.Key);
+                    if (value != WorkflowText(editors[0], scope, entry, pair.Key) ||
+                        wizardButton && enabledBefore != editors[0].Current.IsEnabled) return WorkflowFailure("ORDER_CHANGED", preview, readPhase);
                     values[pair.Key] = value;
+                    if (wizardButton) values[enabledRole] = enabledBefore ? "true" : "false";
                 } catch { unavailable.Add(pair.Key); unavailableReasons[pair.Key] = "TEXT_OR_LINEAGE_UNAVAILABLE"; }
             }
             readPhase = "order_identity";
@@ -1954,7 +2014,7 @@ public static class FrameworkDesktop {
                             var element = (AutomationElement)sender; var c = element.Cached;
                             if (c.ProcessId != entry.pid || c.IsPassword) return;
                             string name = c.AutomationId, value = (c.Name ?? "").Replace("&", "").Replace("_", "").Trim();
-                            var known = new[] { "BackButton", "NextButton", "CancelButton", "PreviewSigButton", "PreviewLinkedSigButton", "AddSplitButton", "RemoveSplitButton", "NewBatchButton" };
+                            var known = new[] { "BackButton", "NextButton", "CancelButton", "PreviewSigButton", "PreviewLinkedSigButton", "AddSplitButton", "RemoveSplitButton", "NewBatchButton", "EditButton" };
                             if (!known.Contains(name)) name = known.Contains(c.Name) ? c.Name :
                                 Regex.IsMatch(value, @"^(?:Save|Done|Save and Close|Process Request|Refuse Request|Preview Sig|Quit|Cancel|Next|Back)$", RegexOptions.IgnoreCase) ? value.ToLowerInvariant() : "button";
                             emit("invoked", name);

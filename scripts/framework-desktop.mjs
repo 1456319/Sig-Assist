@@ -147,10 +147,10 @@ export async function runDesktopHelper(input, { getExecutable = helperExecutable
 // Bindings stay in this process, expire and are consumed before a write. The page
 // receives an opaque token, never a client-editable process/control selector.
 const rxEntryFields = new Set(['quantity', 'daysSupply', 'startDate', 'deliveryDate']);
-export const observationRoles = new Set(['order_sig', 'message_sig', 'draft_sig', 'linked_sig', 'default_sig', 'structured_sig', 'quantity', 'days_supply', 'start_date', 'delivery_date', 'delivery_id', 'batch', 'drug', 'package_type', 'admin_times']);
+export const observationRoles = new Set(['order_sig', 'message_sig', 'draft_sig', 'linked_sig', 'default_sig', 'structured_sig', 'quantity', 'days_supply', 'start_date', 'delivery_date', 'delivery_id', 'batch', 'drug', 'package_type', 'admin_times', 'profileOnly', 'writtenDrug', 'selectedDrug', 'ndc', 'backButtonText', 'nextButtonText', 'cancelButtonText', 'backButtonEnabled', 'nextButtonEnabled', 'cancelButtonEnabled']);
 function normalizeOrdinaryPreview(raw) {
   if (!raw || typeof raw !== 'object') return undefined;
-  if (['NONE', 'AMBIGUOUS_DIALOGS', 'TEXT_UNAVAILABLE', 'READ_LIMIT', 'WINDOW_CHANGED'].includes(raw.code)) return { code: raw.code };
+  if (['NONE', 'AMBIGUOUS_DIALOGS', 'TEXT_UNAVAILABLE', 'READ_LIMIT', 'WINDOW_CHANGED', 'EXPANDED_SIG_TEXT', 'BLOCKING_ERROR_MODAL', 'DC_ORDER_CONFIRMATION_MODAL', 'ABORT_PROCESSING_MODAL', 'SESSION_TIMEOUT_MODAL', 'CONFIRMATION_MODAL', 'UNEXPECTED_OWNED_MODAL'].includes(raw.code)) return { code: raw.code };
   if (raw.code !== 'OK' || typeof raw.text !== 'string' || !raw.text.trim() || raw.text.length > 4000
     || /[\x00-\x08\x0b\x0c\x0e-\x1f]/.test(raw.text) || typeof raw.dialogId !== 'string' || !raw.dialogId || raw.dialogId.length > 300) return { code: 'TEXT_UNAVAILABLE' };
   return { code: 'OK', text: raw.text, dialogId: raw.dialogId, association: 'unpaired', evidence: 'owned_dialog_text' };
@@ -159,15 +159,20 @@ export function normalizeWorkflowSnapshot(raw) {
   const codes = new Set(['OK', 'SELECTION_REQUIRED', 'BUSY', 'PASSIVE_PAUSED', 'READ_TIMEOUT', 'WINDOW_UNAVAILABLE', 'FRAMEWORK_NOT_RESPONDING', 'CURRENT_ORDER_UNAVAILABLE', 'CURRENT_ORDER_AMBIGUOUS', 'PON_AMBIGUOUS', 'ORDER_CHANGED', 'READ_LIMIT', 'WORKFLOW_SNAPSHOT_FAILED']);
   const code = codes.has(raw?.code) ? raw.code : 'WORKFLOW_SNAPSHOT_FAILED';
   const preview = normalizeOrdinaryPreview(raw?.preview);
-  const previewFields = preview ? { preview, ...(raw.previewChanged === true ? { previewChanged: true } : {}) } : {};
+  const previewFields = preview ? { preview, previewBlocked: preview.code !== 'NONE', ...(preview.code === 'OK' ? { previewKind: 'EXPANDED_SIG_TEXT' } : {}), ...(raw.previewChanged === true ? { previewChanged: true } : {}) } : {};
   if (raw?.ok !== true || code !== 'OK' || raw.partial === true) {
     const readPhase = ['scope_discovery', 'field_traversal', 'field_read', 'order_identity'].includes(raw?.readPhase) ? raw.readPhase : undefined;
     return { ok: false, code: code === 'OK' ? 'READ_LIMIT' : code, ...previewFields, ...(readPhase ? { readPhase } : {}),
       ...(raw?.retryAfterMs > 0 ? { retryAfterMs: Math.min(60000, raw.retryAfterMs) } : {}) };
   }
   const fields = Object.fromEntries(Object.entries(raw.fields ?? {}).filter(([role, value]) => observationRoles.has(role) && typeof value === 'string' && value.length <= 4000 && !/[\x00-\x08\x0b\x0c\x0e-\x1f]/.test(value)));
+  // Fixed button labels and toggle states only; never expose arbitrary captions.
+  const labels = ['_Process Request', '_Refuse Request', '_Quit', '_Back', '_Next', '_Cancel', '_Finish'];
+  for (const role of ['backButtonText', 'nextButtonText', 'cancelButtonText']) if (!labels.includes(fields[role])) delete fields[role];
+  for (const role of ['backButtonEnabled', 'nextButtonEnabled', 'cancelButtonEnabled']) if (!['true', 'false'].includes(fields[role])) delete fields[role];
+  if (!['On', 'Off', 'Indeterminate'].includes(fields.profileOnly)) delete fields.profileOnly;
   const pon = typeof raw.pon === 'string' && /^[A-Za-z0-9][A-Za-z0-9_.:/-]{0,99}$/.test(raw.pon) && raw.pon !== 'PON' ? raw.pon : null;
-  const view = ['directions', 'product_selection', 'work_queue', 'patient_orders', 'rx_entry'].includes(raw.view) ? raw.view : 'unknown';
+  const view = ['directions', 'product_selection', 'work_queue', 'patient_orders', 'rx_entry', 'patient_selection', 'facility_selection', 'admit_patient', 'order_selection', 'change_patient', 'generic_substitution', 'biosimilar_substitution', 'house_stock'].includes(raw.view) ? raw.view : 'unknown';
   const reasons = new Set(['AMBIGUOUS_CONTROLS', 'TEXT_OR_LINEAGE_UNAVAILABLE']);
   const unavailableReasons = Object.fromEntries(Object.entries(raw.unavailableReasons ?? {}).filter(([role, reason]) => observationRoles.has(role) && reasons.has(reason)));
   return { ok: true, code: 'OK', view, pon, fields, unavailable: Array.isArray(raw.unavailable) ? [...new Set(raw.unavailable.filter(role => observationRoles.has(role)))] : [],
