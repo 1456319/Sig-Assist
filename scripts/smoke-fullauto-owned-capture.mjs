@@ -11,7 +11,10 @@ for (const mode of ['unowned', 'bounds', 'minimized', 'occluded', 'focus', 'inva
   assert.equal(result.ok, false, 'Unsafe fixture must not return pixels: ' + mode);
   assert.equal(result.code, 'CAPTURE_UNAVAILABLE');
   assert.equal(result.png, undefined);
-  assert.ok(guardReasons.includes(result.reason) || result.reason === 'INVALID_FIXTURE');
+  assert.ok(guardReasons.includes(result.reason) || result.reason === 'INVALID_FIXTURE' ||
+    (mode === 'focus' && result.reason === 'FIXTURE_LAYOUT_UNAVAILABLE'));
+  if (mode === 'focus' && requireInteractive) assert.equal(result.reason, 'FOCUS',
+    'Interactive focus proof requires a non-overlapping foreground blocker; use an adequate isolated monitor.');
   console.log('Owned fixture rejection:', mode, result.reason);
 }
 let successful = 0;

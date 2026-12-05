@@ -2112,9 +2112,30 @@ public static class FrameworkDesktop {
                             // gate when the fixture monitor has sufficient room.
                             blocker.Size = new System.Drawing.Size(100, 80);
                             var monitor = System.Windows.Forms.Screen.FromHandle(root.Handle).Bounds;
-                            blocker.Location = new System.Drawing.Point(monitor.Left, monitor.Top);
+                            FixtureRect rootBounds;
+                            if (!GetWindowRect(root.Handle, out rootBounds)) return FixtureCaptureUnavailable("FIXTURE_LAYOUT_UNAVAILABLE");
+                            var corners = new[] {
+                                new System.Drawing.Point(monitor.Left, monitor.Top),
+                                new System.Drawing.Point(monitor.Right - 100, monitor.Top),
+                                new System.Drawing.Point(monitor.Left, monitor.Bottom - 80),
+                                new System.Drawing.Point(monitor.Right - 100, monitor.Bottom - 80)
+                            };
+                            bool placed = false;
+                            foreach (var point in corners) {
+                                var candidate = new FixtureRect { left = point.X, top = point.Y, right = point.X + 100, bottom = point.Y + 80 };
+                                if (candidate.left >= monitor.Left && candidate.top >= monitor.Top && candidate.right <= monitor.Right &&
+                                    candidate.bottom <= monitor.Bottom && !FixtureIntersects(rootBounds, candidate)) {
+                                    blocker.Location = point; placed = true; break;
+                                }
+                            }
+                            if (!placed) return FixtureCaptureUnavailable("FIXTURE_LAYOUT_UNAVAILABLE");
                         }
                         blocker.Show(root); System.Windows.Forms.Application.DoEvents();
+                        if (mode == "focus") {
+                            FixtureRect actualRoot, actualBlocker;
+                            if (!GetWindowRect(root.Handle, out actualRoot) || !GetWindowRect(blocker.Handle, out actualBlocker) ||
+                                FixtureIntersects(actualRoot, actualBlocker)) return FixtureCaptureUnavailable("FIXTURE_LAYOUT_UNAVAILABLE");
+                        }
                         return CaptureOwnedFixtureSurface(root, root, false);
                     }
                 }
