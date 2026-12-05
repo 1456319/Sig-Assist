@@ -237,7 +237,34 @@ const fixtureRoutes = ['morning', 'evening', 'sweeper', 'next_day_morning', 'nex
 const fixtureClock = ['before', 'at', 'after'];
 const fixturePolicies = ['unknown', 'inclusive', 'exclusive'];
 const fixtureFaults = ['none', 'unknown_screen', 'modal', 'order_changed', 'missing_field', 'read_limit'];
+// Retain the versionless Stage 2 fixture for existing archives/tests.
 const fixtureViews = ['directions', 'product_selection', 'rx_entry'];
+const newRxBranches = ['direct', 'patient_selection', 'patient_orders', 'patient_both'];
+const newRxSubstitutions = ['none', 'generic_substitution', 'biosimilar_substitution', 'house_stock'];
+const newRxBatchCases = ['matching', 'other_directions', 'other_rx_entry', 'blank_directions', 'blank_rx_entry', 'unavailable_directions', 'unavailable_rx_entry'];
+function newRxSequence(input) {
+  const { patientBranch, substitution, expectedBatch, batchCase, wizardButtons } = input;
+  if (input.sequence !== 'newrx' || !newRxBranches.includes(patientBranch) || !newRxSubstitutions.includes(substitution) ||
+      ![null, 'fixture_a', 'fixture_b'].includes(expectedBatch) || !newRxBatchCases.includes(batchCase) ||
+      !['inverted', 'unverified'].includes(wizardButtons)) return null;
+  const pages = ['work_queue'];
+  if (patientBranch === 'patient_selection' || patientBranch === 'patient_both') pages.push('patient_selection');
+  if (patientBranch === 'patient_orders' || patientBranch === 'patient_both') pages.push('patient_orders');
+  pages.push('product_selection');
+  if (substitution !== 'none') pages.push(substitution);
+  pages.push('directions', 'rx_entry');
+  return pages;
+}
+const observedFixturePages = [...fixtureViews, 'work_queue', 'patient_selection', 'patient_orders', 'facility_selection', 'admit_patient', 'order_selection', 'change_patient', 'generic_substitution', 'biosimilar_substitution', 'house_stock'];
+// No inferred batch: explicit null means a verified blank expectation, while
+// undefined means no comparison was requested by the legacy fixture.
+export function compareFixtureBatch(fields, unavailable, expectedBatch) {
+  if (expectedBatch === undefined) return 'not_checked';
+  if (unavailable.includes('batch') || typeof fields?.batch !== 'string') return 'unavailable';
+  const actual = fields.batch.trim().toLowerCase();
+  const expected = expectedBatch === null ? '' : expectedBatch.trim().toLowerCase();
+  return actual === expected ? 'matching' : actual && !expected ? 'sticky_carryover' : 'mismatch';
+}
 // Documentation-derived evidence checklist, NOT a dispensing rules engine.
 // No quantities, medication values, signature judgments or real cutoff times
 // are generated. All classified fixtures require independent review.
@@ -442,20 +469,33 @@ export function classifyFixtureOrder(orderClass) {
 }
 const fixtureRoles = ['draft_sig', 'drug', 'quantity', 'days_supply', 'start_date', 'delivery_date', 'batch', 'delivery_id'];
 const fixtureRequired = { directions: ['draft_sig'], product_selection: ['drug'], rx_entry: ['quantity', 'days_supply', 'start_date', 'delivery_date', 'batch', 'delivery_id'] };
-export function inspectSyntheticWorkflow(raw, expectedPon, expectedView) {
+export function inspectSyntheticWorkflow(raw, expectedPon, expectedView, options = {}) {
   // Shared passive workflow-snapshot normalization. Only metadata is returned;
   // the caller must supply a trusted synthetic fixture, never a live snapshot.
   const snapshot = normalizeWorkflowSnapshot(raw);
   const identity = snapshot.ok && snapshot.pon === expectedPon && !!expectedPon ? 'verified'
     : snapshot.ok && snapshot.pon ? 'changed' : 'unknown';
-  const view = snapshot.ok && fixtureViews.includes(snapshot.view) ? snapshot.view : 'unknown';
+  const view = snapshot.ok && observedFixturePages.includes(snapshot.view) ? snapshot.view : 'unknown';
   const preview = snapshot.preview?.code === 'NONE' ? 'none' : snapshot.preview ? 'present_or_unavailable' : 'unknown';
   const roles = fixtureRoles.filter(role => typeof snapshot.fields?.[role] === 'string' && snapshot.fields[role].trim().length > 0);
   const unavailable = fixtureRoles.filter(role => snapshot.unavailable?.includes(role) || snapshot.unavailableReasons?.[role]);
+  const checkingBatch = options.newRx === true && ['directions', 'rx_entry'].includes(expectedView);
+  const batchComparison = checkingBatch ? compareFixtureBatch(snapshot.fields, unavailable, options.expectedBatch) : undefined;
+  const checkingWizard = options.newRx === true && expectedView === 'work_queue';
+  const buttons = snapshot.fields || {};
+  const wizardGuard = checkingWizard ? buttons.backButtonText === '_Process Request' && buttons.nextButtonText === '_Refuse Request' &&
+    buttons.cancelButtonText === '_Quit' && buttons.backButtonEnabled === 'true' &&
+    ['true','false'].includes(buttons.nextButtonEnabled) && ['true','false'].includes(buttons.cancelButtonEnabled)
+      ? 'process_back_refuse_next_blocked' : 'unverified_blocked' : undefined;
+  const required = (fixtureRequired[expectedView] ?? []).filter(role => !(checkingBatch && role === 'batch'));
   const reason = !snapshot.ok ? 'READ_FAILED' : identity !== 'verified' ? 'IDENTITY_CHANGED'
     : preview !== 'none' ? 'FOCUS_OR_MODAL' : view !== expectedView ? 'UNSUPPORTED_PAGE'
-    : (fixtureRequired[expectedView] ?? []).some(role => !roles.includes(role) || unavailable.includes(role)) ? 'FIELD_CHANGED' : 'OK';
-  return { expectedView, observedView: view, snapshotCode: snapshot.code, identity, preview, roles, unavailable, reason };
+    : wizardGuard === 'unverified_blocked' ? 'WIZARD_BUTTON_UNVERIFIED'
+    : batchComparison === 'sticky_carryover' ? 'STICKY_BATCH_CARRYOVER'
+    : batchComparison === 'mismatch' || batchComparison === 'unavailable' ? 'BATCH_MISMATCH'
+    : required.some(role => !roles.includes(role) || unavailable.includes(role)) ? 'FIELD_CHANGED' : 'OK';
+  return { expectedView, observedView: view, snapshotCode: snapshot.code, identity, preview, roles, unavailable, reason,
+    ...(batchComparison ? { batchComparison } : {}), ...(wizardGuard ? { wizardGuard } : {}) };
 }
 export function evaluateFixtureRoute(route, clock, policy) {
   if (!fixtureRoutes.includes(route) || !fixtureClock.includes(clock) || !fixturePolicies.includes(policy)) return 'unknown';
@@ -465,17 +505,31 @@ export function evaluateFixtureRoute(route, clock, policy) {
 }
 export function runFullAutoFixtureDryRun(input) {
   const { route, clock, policy, fault, orderClass } = input ?? {};
+  const sequence = input?.sequence === undefined ? fixtureViews : newRxSequence(input);
+  if (!sequence) return null;
+  const newRx = input?.sequence === 'newrx';
   const classification = orderClass === undefined ? undefined : classifyFixtureOrder(orderClass);
   if (orderClass !== undefined && !classification) return null;
   if (!fixtureRoutes.includes(route) || !fixtureClock.includes(clock) || !fixturePolicies.includes(policy) || !fixtureFaults.includes(fault)) return null;
   const started = performance.now();
-  const trace = { schemaVersion: 1, synthetic: true, route, clock, policy, fault, policyOutcome: 'not_evaluated', frames: [], ...(classification ? { orderClass, classification } : {}) };
+  const trace = { schemaVersion: 1, synthetic: true, route, clock, policy, fault, policyOutcome: 'not_evaluated', frames: [], ...(classification ? { orderClass, classification } : {}),
+    ...(newRx ? { sequence: 'newrx', patientBranch: input.patientBranch, substitution: input.substitution, expectedBatch: input.expectedBatch, batchCase: input.batchCase, wizardButtons: input.wizardButtons } : {}) };
   const finish = reason => ({ ...trace, state: reason === 'OK' ? 'ready_for_review' : 'held', reason,
     elapsedMs: Math.round(performance.now() - started), writeAttempted: false, writeUncertain: false });
   const expectedPon = 'SYNTHETIC-DRYRUN';
-  for (const expectedView of fixtureViews) {
+  for (const expectedView of sequence) {
     let raw = { ok: true, code: 'OK', view: expectedView, pon: expectedPon, partial: false,
-      fields: Object.fromEntries(fixtureRequired[expectedView].map(role => [role, 'fixture-value'])), unavailable: [], preview: { code: 'NONE' } };
+      fields: Object.fromEntries((fixtureRequired[expectedView] ?? []).map(role => [role, 'fixture-value'])), unavailable: [], preview: { code: 'NONE' } };
+    if (newRx && expectedView === 'work_queue') {
+      raw.fields = input.wizardButtons === 'inverted' ? { backButtonText: '_Process Request', nextButtonText: '_Refuse Request',
+        cancelButtonText: '_Quit', backButtonEnabled: 'true', nextButtonEnabled: 'true', cancelButtonEnabled: 'true' } : {};
+    }
+    if (newRx && ['directions', 'rx_entry'].includes(expectedView)) {
+      raw.fields.batch = input.expectedBatch ?? '';
+      if (input.batchCase === 'other_' + expectedView) raw.fields.batch = input.expectedBatch === 'fixture_b' ? 'fixture_a' : 'fixture_b';
+      if (input.batchCase === 'blank_' + expectedView) raw.fields.batch = '';
+      if (input.batchCase === 'unavailable_' + expectedView) { delete raw.fields.batch; raw.unavailable.push('batch'); }
+    }
     if (expectedView === 'product_selection') {
       if (fault === 'unknown_screen') raw.view = 'unknown';
       if (fault === 'modal') raw.preview = { code: 'AMBIGUOUS_DIALOGS' };
@@ -483,13 +537,14 @@ export function runFullAutoFixtureDryRun(input) {
       if (fault === 'read_limit') raw = { ok: false, code: 'READ_LIMIT', partial: true };
     }
     if (expectedView === 'rx_entry' && fault === 'missing_field') { delete raw.fields.batch; raw.unavailable = ['batch']; }
-    const frame = inspectSyntheticWorkflow(raw, expectedPon, expectedView);
+    const frame = inspectSyntheticWorkflow(raw, expectedPon, expectedView, { newRx, expectedBatch: input.expectedBatch });
     // Generic scripted observation can pass, but newly documented order classes
     // cannot claim the required fields/validity were observed. Stop before review-ready.
-    if (classification && expectedView === 'rx_entry' && frame.reason === 'OK') frame.reason = 'ORDER_CLASS_REVIEW_REQUIRED';
+    if (classification && expectedView === 'rx_entry' && frame.reason === 'OK') frame.reason = 'ORDER_CLASS_REVIEW_REQUIRED', 'STICKY_BATCH_CARRYOVER', 'BATCH_MISMATCH', 'WIZARD_BUTTON_UNVERIFIED';
     trace.frames.push(frame);
     if (frame.reason !== 'OK') return finish(frame.reason);
-    if (expectedView === 'directions') {
+    // Unknown cutoff remains a hold before the scripted product workflow.
+    if (expectedView === (newRx ? 'work_queue' : 'directions')) {
       trace.policyOutcome = evaluateFixtureRoute(route, clock, policy);
       if (trace.policyOutcome !== 'eligible') return finish('CUTOFF_POLICY_UNKNOWN');
     }
@@ -503,12 +558,12 @@ export function sanitizeFullAutoGap(raw) {
   const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i;
   const choices = {
     phase: ['observe', 'preflight', 'write', 'readback', 'final'],
-    reason: ['INVALID_PLAN', 'IDENTITY_CHANGED', 'UNSUPPORTED_PAGE', 'FOCUS_OR_MODAL', 'FIELD_CHANGED', 'READ_FAILED', 'WRITE_UNCERTAIN', 'READBACK_FAILED', 'BUDGET_EXPIRED', 'CUTOFF_POLICY_UNKNOWN', 'ORDER_CLASS_REVIEW_REQUIRED'],
+    reason: ['INVALID_PLAN', 'IDENTITY_CHANGED', 'UNSUPPORTED_PAGE', 'FOCUS_OR_MODAL', 'FIELD_CHANGED', 'READ_FAILED', 'WRITE_UNCERTAIN', 'READBACK_FAILED', 'BUDGET_EXPIRED', 'CUTOFF_POLICY_UNKNOWN', 'ORDER_CLASS_REVIEW_REQUIRED', 'STICKY_BATCH_CARRYOVER', 'BATCH_MISMATCH', 'WIZARD_BUTTON_UNVERIFIED'],
     observedPage: ['rx_entry', 'modal', 'unknown'], lastVerifiedPage: ['rx_entry', 'modal', 'unknown'],
     identityStatus: ['verified', 'changed', 'unknown'],
     captureStatus: ['not_requested', 'unavailable', 'failed', 'captured_local'],
     technicianOutcome: ['inspect_manually', 'abandon', 'request_fresh_read', 'dismissed'],
-    explanation: ['unmapped_screen', 'unexpected_modal', 'route_policy_unknown', 'focus_changed', 'field_recalculated', 'write_uncertain', 'order_class_review', 'other_or_unsure'],
+    explanation: ['unmapped_screen', 'unexpected_modal', 'route_policy_unknown', 'focus_changed', 'field_recalculated', 'write_uncertain', 'order_class_review', 'sticky_batch_review', 'wizard_button_review', 'other_or_unsure'],
     rereadStatus: ['not_requested', 'observed', 'unavailable'],
   };
   if (!raw || raw.schemaVersion !== 1 || raw.synthetic !== true || typeof raw.incidentId !== 'string' || !uuid.test(raw.incidentId) ||

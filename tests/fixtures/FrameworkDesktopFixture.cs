@@ -55,7 +55,10 @@ public static class FrameworkDesktopFixture {
                     string mode = command["preview"];
                     int count = mode == "twoOwned" ? 2 : mode == "closed" ? 0 : 1;
                     for (int i = 0; i < count; i++) {
-                        var dialog = new Form { Text = mode == "wrongTitle" ? "Other text" : "Expanded Sig Text", Width = 360, Height = 200,
+                        var titles = new Dictionary<string, string> { { "wrongTitle", "Other text" }, { "error", "Error" }, { "dc", "D/C Order" },
+                            { "abort", "Abort Processing" }, { "timeout", "Processing Time Expired" }, { "confirmation", "Confirmation" } };
+                        string title; if (!titles.TryGetValue(mode, out title)) title = "Expanded Sig Text";
+                        var dialog = new Form { Text = title, Width = 360, Height = 200,
                             StartPosition = FormStartPosition.Manual, Left = form.Left + 600 + i * 20, Top = form.Top + 150 + i * 20 };
                         previewText = new Label { Text = "SYNTHETIC EXPANDED PREVIEW", Left = 15, Top = 20, Width = 300, Height = 30 };
                         if (mode != "empty") dialog.Controls.Add(previewText);

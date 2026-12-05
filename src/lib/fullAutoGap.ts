@@ -9,6 +9,8 @@ export const gapExplanations = [
   ['field_recalculated', 'A field changed or recalculated'],
   ['write_uncertain', 'A write could not be confirmed'],
   ['order_class_review', 'Order classification or required evidence needs review'],
+  ['sticky_batch_review', 'Batch selection differs from the expected fixture batch'],
+  ['wizard_button_review', 'Wizard button meaning or enabled state is unverified'],
   ['other_or_unsure', 'Other / not sure'],
 ] as const;
 export type GapExplanation = typeof gapExplanations[number][0];
@@ -18,7 +20,7 @@ export type GapReport = Omit<UnexpectedStateReport, 'journalStatus'> & {
 
 const enums = {
   phase: ['observe', 'preflight', 'write', 'readback', 'final'],
-  reason: ['INVALID_PLAN', 'IDENTITY_CHANGED', 'UNSUPPORTED_PAGE', 'FOCUS_OR_MODAL', 'FIELD_CHANGED', 'READ_FAILED', 'WRITE_UNCERTAIN', 'READBACK_FAILED', 'BUDGET_EXPIRED', 'CUTOFF_POLICY_UNKNOWN', 'ORDER_CLASS_REVIEW_REQUIRED'],
+  reason: ['INVALID_PLAN', 'IDENTITY_CHANGED', 'UNSUPPORTED_PAGE', 'FOCUS_OR_MODAL', 'FIELD_CHANGED', 'READ_FAILED', 'WRITE_UNCERTAIN', 'READBACK_FAILED', 'BUDGET_EXPIRED', 'CUTOFF_POLICY_UNKNOWN', 'ORDER_CLASS_REVIEW_REQUIRED', 'STICKY_BATCH_CARRYOVER', 'BATCH_MISMATCH', 'WIZARD_BUTTON_UNVERIFIED'],
   observedPage: ['rx_entry', 'modal', 'unknown'], lastVerifiedPage: ['rx_entry', 'modal', 'unknown'],
   identityStatus: ['verified', 'changed', 'unknown'],
   captureStatus: ['not_requested', 'unavailable', 'failed', 'captured_local'],

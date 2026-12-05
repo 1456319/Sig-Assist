@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { sanitizeDryRunTrace, dryRunOrderClasses } from '../src/lib/fullAutoDryRun';
 // Runtime script deliberately uses no package dependencies.
 // @ts-expect-error JavaScript bridge is tested in its native Node runtime.
-import { createBridge, makeQuery, startBridge, defaultHtmlPath, credentialsFromLoginPage, runFullAutoFixtureDryRun, evaluateFixtureRoute, classifyFixtureOrder } from '../scripts/iguana-bridge.mjs';
+import { createBridge, makeQuery, startBridge, defaultHtmlPath, credentialsFromLoginPage, runFullAutoFixtureDryRun, evaluateFixtureRoute, classifyFixtureOrder, compareFixtureBatch } from '../scripts/iguana-bridge.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
@@ -32,6 +32,46 @@ async function start(options: Record<string, unknown> = {}) {
 }
 
 describe('local read-only bridge', () => {
+  it('models the documented NewRx order with optional branches, no actual dispatch, and fail-closed cutoffs', () => {
+    for (const patientBranch of ['direct','patient_selection','patient_orders','patient_both'])
+      for (const substitution of ['none','generic_substitution','biosimilar_substitution','house_stock']) {
+        const input = { route: 'morning', clock: 'before', policy: 'inclusive', fault: 'none', sequence: 'newrx',
+          patientBranch, substitution, expectedBatch: 'fixture_a', batchCase: 'matching', wizardButtons: 'inverted' };
+        const trace = runFullAutoFixtureDryRun(input);
+        const expected = ['work_queue', ...(patientBranch === 'patient_selection' || patientBranch === 'patient_both' ? ['patient_selection'] : []),
+          ...(patientBranch === 'patient_orders' || patientBranch === 'patient_both' ? ['patient_orders'] : []), 'product_selection',
+          ...(substitution === 'none' ? [] : [substitution]), 'directions','rx_entry'];
+        expect(trace.frames.map((frame: { expectedView: string }) => frame.expectedView)).toEqual(expected);
+        expect(trace.frames[0].wizardGuard).toBe('process_back_refuse_next_blocked');
+        expect(trace).toMatchObject({ state: 'ready_for_review', writeAttempted: false, writeUncertain: false });
+        expect(sanitizeDryRunTrace(trace)).toEqual(trace);
+        const held = runFullAutoFixtureDryRun({ ...input, policy: 'unknown' });
+        expect(held).toMatchObject({ state: 'held', reason: 'CUTOFF_POLICY_UNKNOWN' });
+        expect(held.frames).toHaveLength(1);
+      }
+  });
+  it('holds prepopulated and unreadable batches on both relevant pages, including explicit blank expectations', () => {
+    const input = { route: 'evening', clock: 'before', policy: 'inclusive', fault: 'none', sequence: 'newrx',
+      patientBranch: 'direct', substitution: 'none', expectedBatch: null, batchCase: 'matching', wizardButtons: 'inverted' };
+    expect(compareFixtureBatch({ batch: ' A ' }, [], 'a')).toBe('matching');
+    expect(compareFixtureBatch({ batch: 'A' }, [], null)).toBe('sticky_carryover');
+    expect(compareFixtureBatch({}, [], null)).toBe('unavailable');
+    for (const expectedBatch of [null,'fixture_a','fixture_b'])
+      for (const page of ['directions','rx_entry']) {
+        for (const batchCase of ['other_' + page, 'unavailable_' + page, ...(expectedBatch ? ['blank_' + page] : [])]) {
+          const trace = runFullAutoFixtureDryRun({ ...input, expectedBatch, batchCase });
+          expect(trace).toMatchObject({ state: 'held', reason: expectedBatch === null && batchCase.startsWith('other') ? 'STICKY_BATCH_CARRYOVER' : 'BATCH_MISMATCH', writeAttempted: false });
+          expect(trace.frames.at(-1).expectedView).toBe(page);
+          expect(sanitizeDryRunTrace(trace)).toEqual(trace);
+          expect(JSON.stringify(trace.frames)).not.toMatch(/fixture_a|fixture_b/);
+        }
+      }
+    const blocked = runFullAutoFixtureDryRun({ ...input, wizardButtons: 'unverified' });
+    expect(blocked).toMatchObject({ state: 'held', reason: 'WIZARD_BUTTON_UNVERIFIED', writeAttempted: false });
+    expect(blocked.frames).toHaveLength(1);
+    expect(sanitizeDryRunTrace(blocked)).toEqual(blocked);
+    expect(runFullAutoFixtureDryRun({ ...input, expectedBatch: 'PRIVATE-CANARY' })).toBeNull();
+  });
   it('crosses documented fixture order classes with every fictional route/cutoff combination without issuing a decision', () => {
     const classes = ["unknown","paxit_profile_snf","paxit_profile_alf_valid","paxit_profile_alf_nonvalid","paxit_today","paxit_tomorrow","paxit_next_day","paxit_future","paxit_prn","paxit_partial","alf_fax","bulk_eye_ear","bulk_inhaler","bulk_liquid","bulk_nebulizer","bulk_nasal","bulk_patch","insulin_routine","insulin_prn","insulin_sliding_scale","injection_routine","injection_prn","weekday_schedule","monthly_schedule","every_n_days","duration_stop"];
     expect(classes).toEqual(Array.from(dryRunOrderClasses));

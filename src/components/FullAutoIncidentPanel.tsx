@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { runSyntheticAdvancement, type SyntheticFixture, type SyntheticSnapshot, type UnexpectedStateReport } from '../lib/fullAutoSynthetic';
 import { gapExplanations, readGapArchive, saveGapRecord, mergeGapReports, isGapStorageKey, fetchGapState, invalidateGapCapture, diagnosticBuildId, sanitizeGapReport, postGapReport, captureLocalFixtureImage, type GapExplanation, type GapReport } from '../lib/fullAutoGap';
-import { dryRunRoutes, dryRunClocks, dryRunPolicies, dryRunFaults, dryRunOrderClasses, runFixtureDryRun, dryRunHold, type DryRunInput, type DryRunTrace } from '../lib/fullAutoDryRun';
+import { dryRunRoutes, dryRunClocks, dryRunPolicies, dryRunFaults, dryRunOrderClasses, dryRunPatientBranches, dryRunSubstitutions, dryRunBatchCases, runFixtureDryRun, dryRunHold, type DryRunInput, type DryRunTrace } from '../lib/fullAutoDryRun';
 import { reviewButtonClass } from './SigReviewPanel';
 
 const scenarios = [
@@ -202,13 +202,25 @@ export function FullAutoIncidentPanel() {
         <label className="block text-sm">Fixture order class <select aria-label="Fixture order class" value={dryInput.orderClass ?? ''} onChange={e => setDryInput(v => ({ ...v, orderClass: (e.target.value || undefined) as DryRunInput['orderClass'] }))}>
           <option value="">Generic Stage 2 fixture</option>{dryRunOrderClasses.map(v => <option key={v} value={v}>{v.replace(/_/g, ' ')}</option>)}</select></label>
         <p className="text-xs">Documented order classes identify evidence gaps only; no dispensing recommendation or live action. Site cutoffs remain unknown.</p>
+        <label className="block text-sm">Fixture sequence <select aria-label="Fixture sequence" value={dryInput.sequence ?? 'legacy'} onChange={e => setDryInput(v => e.target.value === 'newrx'
+          ? { ...v, sequence: 'newrx', patientBranch: 'direct', substitution: 'none', expectedBatch: null, batchCase: 'matching', wizardButtons: 'inverted' }
+          : { route: v.route, clock: v.clock, policy: v.policy, fault: v.fault, orderClass: v.orderClass })}>
+          <option value="legacy">Legacy Stage 2 fixture (not actual wizard order)</option><option value="newrx">NewRx documented wizard sequence</option></select></label>
+        {dryInput.sequence === 'newrx' && <>
+          <p className="text-xs">Work queue Back = Process Request; Next = Refuse Request. Neither is ever invoked. Batch choices are dummy labels only, not route IDs.</p>
+          <label className="block text-sm">Patient branch <select aria-label="Patient branch" value={dryInput.patientBranch} onChange={e => setDryInput(v => ({ ...v, patientBranch: e.target.value as DryRunInput['patientBranch'] }))}>{dryRunPatientBranches.map(v => <option key={v}>{v}</option>)}</select></label>
+          <label className="block text-sm">Substitution fixture <select aria-label="Substitution fixture" value={dryInput.substitution} onChange={e => setDryInput(v => ({ ...v, substitution: e.target.value as DryRunInput['substitution'] }))}>{dryRunSubstitutions.map(v => <option key={v}>{v}</option>)}</select></label>
+          <label className="block text-sm">Expected fixture batch <select aria-label="Expected fixture batch" value={dryInput.expectedBatch ?? 'blank'} onChange={e => setDryInput(v => ({ ...v, expectedBatch: e.target.value === 'blank' ? null : e.target.value as DryRunInput['expectedBatch'] }))}><option value="blank">Blank (explicit fixture expectation)</option><option value="fixture_a">Fixture A</option><option value="fixture_b">Fixture B</option></select></label>
+          <label className="block text-sm">Batch fixture <select aria-label="Batch fixture" value={dryInput.batchCase} onChange={e => setDryInput(v => ({ ...v, batchCase: e.target.value as DryRunInput['batchCase'] }))}>{dryRunBatchCases.map(v => <option key={v}>{v}</option>)}</select></label>
+          <label className="block text-sm">Wizard button fixture <select aria-label="Wizard button fixture" value={dryInput.wizardButtons} onChange={e => setDryInput(v => ({ ...v, wizardButtons: e.target.value as DryRunInput['wizardButtons'] }))}><option value="inverted">Documented Process/Refuse inversion</option><option value="unverified">Unverified buttons (hold)</option></select></label>
+        </>}
         <label className="block text-sm">Fixture fault <select aria-label="Fixture fault" value={dryInput.fault} onChange={e => setDryInput(v => ({ ...v, fault: e.target.value as DryRunInput['fault'] }))}>{dryRunFaults.map(v => <option key={v}>{v}</option>)}</select></label>
         <button type="button" className={reviewButtonClass} onClick={() => void dryRun()}>Run passive fixture dry-run</button>
       </fieldset>
       {dryTrace && <section aria-label="Dry-run state log" className="text-xs space-y-1">
         <h4 className="font-semibold">Dry-run state log</h4>
         <p>{dryTrace.route} · cutoff {dryTrace.policyOutcome} · {dryTrace.state} · {dryTrace.elapsedMs} ms</p>
-        <ol>{dryTrace.frames.map((frame, i) => <li key={i}>Expected {frame.expectedView}; observed {frame.observedView}; {frame.snapshotCode}; identity {frame.identity}; modal {frame.preview}; roles {frame.roles.join(', ') || 'none'}; unavailable {frame.unavailable.join(', ') || 'none'}; {frame.reason}</li>)}</ol>
+        <ol>{dryTrace.frames.map((frame, i) => <li key={i}>Expected {frame.expectedView}; observed {frame.observedView}; {frame.snapshotCode}; identity {frame.identity}; modal {frame.preview}; roles {frame.roles.join(', ') || 'none'}; unavailable {frame.unavailable.join(', ') || 'none'}; {frame.reason}{frame.batchComparison ? '; batch ' + frame.batchComparison : ''}{frame.wizardGuard ? '; wizard ' + frame.wizardGuard : ''}</li>)}</ol>
         {dryTrace.classification && <p>Order class {dryTrace.orderClass} · review required. Evidence not established: {dryTrace.classification.requiredEvidence.join(', ')}.</p>}
         <p>No writes attempted.</p>
       </section>}

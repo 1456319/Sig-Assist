@@ -204,15 +204,23 @@ const expectedEvidence: Record<typeof dryRunOrderClasses[number], readonly Class
     "inclusive_day_policy"
   ]
 };
+export const dryRunPatientBranches = ['direct', 'patient_selection', 'patient_orders', 'patient_both'] as const;
+export const dryRunSubstitutions = ['none', 'generic_substitution', 'biosimilar_substitution', 'house_stock'] as const;
+export const dryRunBatchCases = ['matching', 'other_directions', 'other_rx_entry', 'blank_directions', 'blank_rx_entry', 'unavailable_directions', 'unavailable_rx_entry'] as const;
 export interface DryRunInput {
   route: typeof dryRunRoutes[number]; clock: typeof dryRunClocks[number];
   policy: typeof dryRunPolicies[number]; fault: typeof dryRunFaults[number]; orderClass?: typeof dryRunOrderClasses[number];
+  sequence?: 'newrx'; patientBranch?: typeof dryRunPatientBranches[number]; substitution?: typeof dryRunSubstitutions[number];
+  expectedBatch?: 'fixture_a' | 'fixture_b' | null; batchCase?: typeof dryRunBatchCases[number]; wizardButtons?: 'inverted' | 'unverified';
 }
-const views = ['directions', 'product_selection', 'rx_entry'] as const;
-const reasons = ['OK', 'READ_FAILED', 'IDENTITY_CHANGED', 'FOCUS_OR_MODAL', 'UNSUPPORTED_PAGE', 'FIELD_CHANGED', 'CUTOFF_POLICY_UNKNOWN', 'ORDER_CLASS_REVIEW_REQUIRED'] as const;
+const legacyViews = ['directions', 'product_selection', 'rx_entry'] as const;
+const views = [...legacyViews, 'work_queue', 'patient_selection', 'patient_orders', 'facility_selection', 'admit_patient', 'order_selection', 'change_patient', 'generic_substitution', 'biosimilar_substitution', 'house_stock'] as const;
+const reasons = ['OK', 'READ_FAILED', 'IDENTITY_CHANGED', 'FOCUS_OR_MODAL', 'UNSUPPORTED_PAGE', 'FIELD_CHANGED', 'CUTOFF_POLICY_UNKNOWN', 'ORDER_CLASS_REVIEW_REQUIRED', 'STICKY_BATCH_CARRYOVER', 'BATCH_MISMATCH', 'WIZARD_BUTTON_UNVERIFIED'] as const;
 const codes = ['OK', 'SELECTION_REQUIRED', 'BUSY', 'PASSIVE_PAUSED', 'READ_TIMEOUT', 'WINDOW_UNAVAILABLE', 'FRAMEWORK_NOT_RESPONDING', 'CURRENT_ORDER_UNAVAILABLE', 'CURRENT_ORDER_AMBIGUOUS', 'PON_AMBIGUOUS', 'ORDER_CHANGED', 'READ_LIMIT', 'WORKFLOW_SNAPSHOT_FAILED'] as const;
 const roles = ['draft_sig', 'drug', 'quantity', 'days_supply', 'start_date', 'delivery_date', 'batch', 'delivery_id'] as const;
 type Frame = {
+  batchComparison?: 'matching' | 'sticky_carryover' | 'mismatch' | 'unavailable';
+  wizardGuard?: 'process_back_refuse_next_blocked' | 'unverified_blocked';
   expectedView: typeof views[number]; observedView: typeof views[number] | 'unknown';
   snapshotCode: typeof codes[number]; identity: 'verified' | 'changed' | 'unknown';
   preview: 'none' | 'present_or_unavailable' | 'unknown';
@@ -238,7 +246,7 @@ export function sanitizeDryRunTrace(value: unknown): DryRunTrace | undefined {
       !oneOf(r.policyOutcome, ['not_evaluated', 'unknown', 'eligible', 'cutoff_review'] as const) ||
       !oneOf(r.state, ['held', 'ready_for_review'] as const) || !oneOf(r.reason, reasons) ||
       typeof r.elapsedMs !== 'number' || !Number.isFinite(r.elapsedMs) || r.elapsedMs < 0 ||
-      !Array.isArray(r.frames) || r.frames.length < 1 || r.frames.length > 3) return undefined;
+      !Array.isArray(r.frames) || r.frames.length < 1 || r.frames.length > 7) return undefined;
   let classification: DryRunTrace['classification'];
   if (r.orderClass !== undefined) {
     if (!oneOf(r.orderClass, dryRunOrderClasses) || !r.classification || typeof r.classification !== 'object') return undefined;
@@ -250,24 +258,48 @@ export function sanitizeDryRunTrace(value: unknown): DryRunTrace | undefined {
     classification = { status: 'review_required', requiredEvidence: Array.from(expected) };
     if (r.state !== 'held') return undefined;
   } else if (r.classification !== undefined || r.reason === 'ORDER_CLASS_REVIEW_REQUIRED') return undefined;
+  let sequence: typeof views[number][] = Array.from(legacyViews);
+  let sequenceFields: Partial<DryRunInput> = {};
+  if (r.sequence !== undefined) {
+    if (r.sequence !== 'newrx' || !oneOf(r.patientBranch, dryRunPatientBranches) || !oneOf(r.substitution, dryRunSubstitutions) ||
+        !(r.expectedBatch === null || r.expectedBatch === 'fixture_a' || r.expectedBatch === 'fixture_b') ||
+        !oneOf(r.batchCase, dryRunBatchCases) || !oneOf(r.wizardButtons, ['inverted', 'unverified'] as const)) return undefined;
+    sequenceFields = { sequence: 'newrx', patientBranch: r.patientBranch, substitution: r.substitution, expectedBatch: r.expectedBatch, batchCase: r.batchCase, wizardButtons: r.wizardButtons };
+    sequence = ['work_queue'];
+    if (r.patientBranch === 'patient_selection' || r.patientBranch === 'patient_both') sequence.push('patient_selection');
+    if (r.patientBranch === 'patient_orders' || r.patientBranch === 'patient_both') sequence.push('patient_orders');
+    sequence.push('product_selection');
+    if (r.substitution !== 'none') sequence.push(r.substitution);
+    sequence.push('directions', 'rx_entry');
+  }
+  if (r.frames.length > sequence.length) return undefined;
   const frames: Frame[] = [];
   for (let i = 0; i < r.frames.length; i++) {
     const f = r.frames[i];
-    if (!f || f.expectedView !== views[i] || !oneOf(f.observedView, [...views, 'unknown'] as const) ||
+    if (!f || f.expectedView !== sequence[i] || !oneOf(f.observedView, [...views, 'unknown'] as const) ||
         !oneOf(f.snapshotCode, codes) || !oneOf(f.identity, ['verified', 'changed', 'unknown'] as const) ||
         !oneOf(f.preview, ['none', 'present_or_unavailable', 'unknown'] as const) || !roleList(f.roles) || !roleList(f.unavailable) ||
         !oneOf(f.reason, reasons) || (i < r.frames.length - 1 && f.reason !== 'OK')) return undefined;
-    frames.push({ expectedView: views[i], observedView: f.observedView, snapshotCode: f.snapshotCode,
-      identity: f.identity, preview: f.preview, roles: Array.from(new Set<Frame['roles'][number]>(f.roles)), unavailable: Array.from(new Set<Frame['unavailable'][number]>(f.unavailable)), reason: f.reason });
+    const checkBatch = r.sequence === 'newrx' && ['directions','rx_entry'].includes(sequence[i]);
+    const checkWizard = r.sequence === 'newrx' && sequence[i] === 'work_queue';
+    if (checkBatch ? !oneOf(f.batchComparison, ['matching', 'sticky_carryover', 'mismatch', 'unavailable'] as const) : f.batchComparison !== undefined) return undefined;
+    if (checkWizard ? !oneOf(f.wizardGuard, ['process_back_refuse_next_blocked', 'unverified_blocked'] as const) : f.wizardGuard !== undefined) return undefined;
+    if (f.reason === 'OK' && (checkBatch && f.batchComparison !== 'matching' || checkWizard && f.wizardGuard !== 'process_back_refuse_next_blocked')) return undefined;
+    if (f.reason === 'STICKY_BATCH_CARRYOVER' && (!checkBatch || f.batchComparison !== 'sticky_carryover' || r.expectedBatch !== null)) return undefined;
+    if (f.reason === 'BATCH_MISMATCH' && (!checkBatch || !['mismatch','unavailable'].includes(f.batchComparison))) return undefined;
+    if (f.reason === 'WIZARD_BUTTON_UNVERIFIED' && (!checkWizard || f.wizardGuard !== 'unverified_blocked')) return undefined;
+    frames.push({ expectedView: sequence[i], observedView: f.observedView, snapshotCode: f.snapshotCode,
+      identity: f.identity, preview: f.preview, roles: Array.from(new Set<Frame['roles'][number]>(f.roles)), unavailable: Array.from(new Set<Frame['unavailable'][number]>(f.unavailable)), reason: f.reason,
+      ...(checkBatch ? { batchComparison: f.batchComparison as Frame['batchComparison'] } : {}), ...(checkWizard ? { wizardGuard: f.wizardGuard as Frame['wizardGuard'] } : {}) });
   }
   const final = frames[frames.length - 1];
-  if (r.reason === 'ORDER_CLASS_REVIEW_REQUIRED' && (!classification || frames.length !== 3 || r.policyOutcome !== 'eligible')) return undefined;
-  if (r.state === 'ready_for_review' && (r.reason !== 'OK' || r.policyOutcome !== 'eligible' || frames.length !== 3 || frames.some(f => f.reason !== 'OK'))) return undefined;
+  if (r.reason === 'ORDER_CLASS_REVIEW_REQUIRED' && (!classification || frames.length !== sequence.length || r.policyOutcome !== 'eligible')) return undefined;
+  if (r.state === 'ready_for_review' && (r.reason !== 'OK' || r.policyOutcome !== 'eligible' || frames.length !== sequence.length || frames.some(f => f.reason !== 'OK'))) return undefined;
   if (r.state === 'held' && (r.reason === 'OK' || (r.reason === 'CUTOFF_POLICY_UNKNOWN'
     ? frames.length !== 1 || final.reason !== 'OK' || !['unknown', 'cutoff_review'].includes(r.policyOutcome)
     : final.reason !== r.reason))) return undefined;
   return { schemaVersion: 1, synthetic: true, route: r.route, clock: r.clock, policy: r.policy, fault: r.fault,
-    policyOutcome: r.policyOutcome, ...(classification ? { orderClass: r.orderClass as DryRunInput['orderClass'], classification } : {}), frames, state: r.state, reason: r.reason, elapsedMs: Math.min(60000, Math.round(r.elapsedMs)),
+    policyOutcome: r.policyOutcome, ...sequenceFields, ...(classification ? { orderClass: r.orderClass as DryRunInput['orderClass'], classification } : {}), frames, state: r.state, reason: r.reason, elapsedMs: Math.min(60000, Math.round(r.elapsedMs)),
     writeAttempted: false, writeUncertain: false };
 }
 

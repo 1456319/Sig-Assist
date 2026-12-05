@@ -84,8 +84,13 @@ try {
   assert.equal(inspectSyntheticWorkflow(workflowObserved, 'SYNTHETIC-WRONG', 'directions').reason, 'IDENTITY_CHANGED');
   await command({ preview: 'unowned' });
   assert.equal((await workflow()).preview.code, 'NONE', 'Same-process title alone does not establish window ownership.');
-  await command({ preview: 'wrongTitle' });
-  assert.equal((await workflow()).preview.code, 'NONE');
+  for (const [mode, code] of [['wrongTitle','UNEXPECTED_OWNED_MODAL'], ['error','BLOCKING_ERROR_MODAL'], ['dc','DC_ORDER_CONFIRMATION_MODAL'],
+      ['abort','ABORT_PROCESSING_MODAL'], ['timeout','SESSION_TIMEOUT_MODAL'], ['confirmation','CONFIRMATION_MODAL']]) {
+    await command({ preview: mode });
+    const observed = await workflow();
+    assert.equal(observed.preview.code, code);
+    assert.equal(observed.preview.text, undefined);
+  }
   await command({ preview: 'owned' });
   const ownedPreview = await workflow();
   assert.equal(ownedPreview.preview.code, 'OK', JSON.stringify(ownedPreview.preview));
