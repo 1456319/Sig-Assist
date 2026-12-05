@@ -67,3 +67,62 @@ While waiting for access to an isolated non-production workstation, four zero-sp
 2. **Stage 4 Collection Kit Addendum:** Add the 4 missing Day-1 checks (Work-Queue folder/message-type controls, Iguana PON/clock fallback verification, consecutive 2-order/3-order sticky-batch sequence, and Facility Option `51` / dual `"Expanded Sig Text"` distinction) to `docs/STAGE-4-WORKSTATION-COLLECTION-KIT.md`.
 3. **Synthetic Sequential Two-Order Sticky-Batch Dry-Run Replay:** Extend `scripts/iguana-bridge.mjs` + `tests/iguanaBridge.test.ts` with a passive synthetic 2-order sequence (`Order 1` sets simulated sticky batch -> `Order 2` expects blank or different route batch) verifying fail-closed `STICKY_BATCH_CARRYOVER` / `BATCH_MISMATCH` across consecutive orders without any live dispatch.
 4. **Work-Queue Folder / Message-Type Normalization Contract (Synthetic-Only) + Authorized `windows-demo` Rebuild:** Define fixed allowlisted `workQueueFolder` / `workQueueMessageType` enum normalization in `scripts/framework-desktop.mjs` (holding non-`NewRx` or `WaitingForClarification` items cleanly alongside `WIZARD_DENIAL_BLOCKED`) and schedule the separate authorized `windows-demo` rebuild (`npm run prototype:package` + `npm run prototype:check`) so `Native observer check / recorder-browser` passes `build-identity.mjs`.
+
+---
+
+## 5. Stage 4 Pass A Review (`9876988e`), Locked Pass B Contracts & `47534683066` Diagnosis (Neon — 2026-12-05)
+
+- **Reviewer:** Neon (`2026-12-05T10:36:00-05:00`)
+- **Reviewed Commit on `Prototype-FullAuto`:** `9876988e220091cafc2ffd82e7441139508d8705` (*Stage 4 Pass A: stabilize synthetic DocuTrack startup and complete collection kit*)
+- **Reviewed Files:** `tests/fixtures/DocuTrackQueueFixture.ps1`, `scripts/smoke-docutrack.mjs`, `docs/STAGE-4-WORKSTATION-COLLECTION-KIT.md`, plus `tests/fixtures/FrameworkDesktopFixture.cs`, `windows/FrameworkDesktop.cs`, `scripts/smoke-framework-desktop.mjs`, `scripts/framework-desktop.mjs`, `scripts/iguana-bridge.mjs`, `src/lib/fullAutoDryRun.ts`, `src/lib/fullAutoGap.ts`
+- **CI Evidence Verified:** Hydrogen Linux (`node --check scripts/smoke-docutrack.mjs`, `npm run typecheck`, `npm run lint` `0 errors, 1 warning`, `104/104` non-IndexedDB Vitest suites / `1,565/1,565` tests); GitHub Actions `MVP checks` `47535229395` (`success` on both `verify (ubuntu-latest)` and `verify (windows-latest)`, all 26 steps green); plus intermittent Windows flake `MVP checks` `47534683066` (on docs-only `8049ec3a`, `scripts/smoke-framework-desktop.mjs:380`).
+
+### 5.1 Stage 4 Pass A Verdict (`9876988e`): **APPROVED**
+
+- **`CI-SOL-001` Fix Verified:**
+  - `tests/fixtures/DocuTrackQueueFixture.ps1` cleanly scopes `[System.Windows.Media.RenderOptions]::ProcessRenderMode = [System.Windows.Interop.RenderMode]::SoftwareOnly` strictly to the synthetic WPF fixture prior to `ShowDialog()`, starts `[Diagnostics.Stopwatch]::StartNew()`, writes invariant integer millisecond markers atomically via `.tmp` + `[IO.File]::Move` (first write wins, zero UI text), and adds `$window.Add_Loaded({ Write-Phase 'loaded' })`.
+  - `scripts/smoke-docutrack.mjs` cleanly separates `coldReadyBudgetMs = 30000` (initial `ready` on `fixture`) from `warmTransitionBudgetMs = 15000` (`switched`, `outline-ready`, `triage-ready`, `unknown-ready`), rejects malformed/non-safe-integer timing markers (`/^(0|[1-9][0-9]{0,15})$/` + `Number.isSafeInteger`), waits for `phase-ready-written` inside the same `30000 ms` budget before completing `until('ready')`, and logs sanitized `Synthetic fixture readiness: {...}` on both pass and timeout.
+  - Windows CI telemetry on `47535229395` confirms the root cause and fix directly: `show-dialog` (`6158 ms`) -> `content-rendered` (`6645 ms`) completed in **`487 ms`** under `SoftwareOnly` (total cold `ready`: `13555 ms`, `ready-written`: `6650 ms`), while all warm transitions finished in `2–613 ms` (`switched: 154 ms`, `outline-ready: 613 ms`, `triage-ready: 2 ms`, `unknown-ready: 153 ms`).
+- **Day-1 Collection Kit Addenda (`A1`–`A4`) Verified:**
+  - All 4 Neon gaps are thoroughly captured in `docs/STAGE-4-WORKSTATION-COLLECTION-KIT.md` with strict non-production/synthetic discipline, zero invented CLI flags or live UIA selectors, and zero PHI:
+    - `A1`: `FolderTreeView`, `WorkQueueGridControl`, `TableView`, all 9 folders, and all 5 message types.
+    - `A2`: Iguana connector `DatasetPons` / clock-skew / fallback window parity and `intake.orders` separation.
+    - `A3`: Explicit sequential 2-order / 3-order sticky-batch protocol (`frmMainMenu.ERxBatch` + `ERxBatchIfInList`) with reset baseline.
+    - `A4`: Facility Option `51` (`StructuredSigModalView`) and dual `"Expanded Sig Text"` modal distinction (`line 274` OK-only Preview Sig vs `line 448` Yes/No validation).
+
+### 5.2 Locked Stage 4 Pass B Contracts
+
+All Pass B changes remain strictly passive/synthetic (`writeAttempted: false`, `writeUncertain: false`), add zero live FrameworkLTC UIA selectors prior to Day-1 workstation evidence, and keep `scripts/iguana-bridge.mjs`, `src/lib/fullAutoDryRun.ts`, `src/lib/fullAutoGap.ts`, and `src/lib/fullAutoSynthetic.ts` in 1:1 schema lockstep.
+
+#### Contract B1 — Sequential 2-Order Synthetic Sticky-Batch Dry-Run (`scripts/iguana-bridge.mjs`, `src/lib/fullAutoDryRun.ts`, `tests/iguanaBridge.test.ts`)
+1. **Backward-Compatible Schema:** Preserve existing single-order `DryRunInput` / `DryRunTrace` (`schemaVersion: 1`) untouched. Extend synthetically via strictly allowlisted optional fields (e.g., `priorSessionBatch?: 'fixture_a' | 'fixture_b'` and optional `priorFacilityScope?: 'same_facility' | 'cross_facility_shared_label'`) or a dedicated passive 2-order synthetic sequence runner where Order 1 establishes simulated session sticky batch `'fixture_a' | 'fixture_b'` and Order 2 executes `sequence: 'newrx'` with independent `expectedBatch: null | 'fixture_a' | 'fixture_b'`.
+2. **Fail-Closed Parity Rules (Order 2 on `directions` and `rx_entry`):**
+   - `expectedBatch === null` + simulated sticky batch carried over pre-populated -> `batchComparison: 'sticky_carryover'`, hold with `STICKY_BATCH_CARRYOVER`.
+   - `expectedBatch` (`'fixture_a' | 'fixture_b'`) differs from carried-over value (or batch field is blank/unreadable) -> `batchComparison: 'mismatch' | 'unavailable'`, hold with `BATCH_MISMATCH`.
+   - Both same-facility (`frmMainMenu.ERxBatch`) and cross-facility shared-label (`ERxBatchIfInList`) carry-over scenarios must hold identically when unexpected.
+   - Matching synthetic expectation yields `ready_for_review` only when all other gates (`policy`, `wizardGuard`, no `orderClass` hold, no fault) pass.
+3. **Safety & Sanitization:** Never clear, edit, or select a batch; never export raw batch strings in frame metadata (`batchComparison` enum only); enforce lockstep validation in `sanitizeDryRunTrace` and `sanitizeGapReport` while preserving authoritative `observedPage` / `lastVerifiedPage` from `dryRunPageSummary`.
+
+#### Contract B2 — Allowlisted `workQueueFolder` / `workQueueMessageType` Normalization (`scripts/framework-desktop.mjs`, `scripts/iguana-bridge.mjs`, `src/lib/fullAutoDryRun.ts`, `src/lib/fullAutoGap.ts`)
+1. **Fixed Allowlists Only (Zero Free-Text Pass-Through):** In `normalizeWorkflowSnapshot` (`scripts/framework-desktop.mjs`), normalize only exact allowlisted enums and drop/map any arbitrary caption or unrecognized value to `undefined` (or `'unknown'` when explicitly present as an unverified queue scope) so raw text/PHI can never cross the boundary:
+   - `workQueueFolder`: `'All' | 'Inbound' | 'Refills' | 'Change' | 'Cancel' | 'Processed' | 'Problem' | 'Pending' | 'WaitingForClarification'`
+   - `workQueueMessageType`: `'NewRx' | 'RenewalRequest' | 'ChangeRx' | 'CancelRx' | 'Denial'`
+2. **Fail-Closed Queue Scope Guard & Precedence:**
+   - Keep `wizardNavigationBlocked: true` unconditional on `work_queue` (zero button invocation).
+   - Add allowlisted hold reason `WORK_QUEUE_SCOPE_BLOCKED` (mirrored across `scripts/iguana-bridge.mjs`, `src/lib/fullAutoDryRun.ts`, `src/lib/fullAutoGap.ts`, `src/lib/fullAutoSynthetic.ts`) whenever queue scope is evaluated and either `workQueueFolder !== 'Inbound'` (including `WaitingForClarification` or unknown/unverified folder) OR `workQueueMessageType !== 'NewRx'` (including `RenewalRequest`, `ChangeRx`, `CancelRx`, `Denial`, or unknown/unverified type).
+   - Maintain deterministic hold precedence on `work_queue`: `WIZARD_DENIAL_BLOCKED` (when Denial buttons or `workQueueMessageType === 'Denial'`) > `WIZARD_BUTTON_UNVERIFIED` > `WORK_QUEUE_SCOPE_BLOCKED`.
+3. **Day-1 `A1` Honesty Boundary:** Treat `workQueueFolder` / `workQueueMessageType` strictly as synthetic/normalized contract plumbing until Day-1 `A1` workstation evidence verifies real FrameworkLTC UIA extraction on `FolderTreeView` / `WorkQueueGridControl` / `TableView`. Do **not** add unverified native selectors to `windows/FrameworkDesktop.cs`.
+
+#### Contract B3 — Resolving Intermittent `47534683066` `prioritySeeds > 0` Flake Without Weakening Focus Isolation (`tests/fixtures/FrameworkDesktopFixture.cs`, `windows/FrameworkDesktop.cs`, `scripts/smoke-framework-desktop.mjs`)
+1. **Confirmed Root Cause (Two Interacting Defects):**
+   - **Fixture command ordering (`tests/fixtures/FrameworkDesktopFixture.cs:120` vs `142–149`):** `smoke-framework-desktop.mjs:376` sends `{ wide: 'true', focus: 'quantity', snapshot: 'true' }`, but `FrameworkDesktopFixture.cs` executes `command["focus"]` (`form.Activate(); quantity.Focus();`) **before** `command["wide"]` constructs and mounts 1,000 WinForms `Label` controls onto `form.Controls`. On headless Windows CI, creating 1,000 HWNDs after `Activate()`/`Focus()` can momentarily disturb foreground focus.
+   - **Shared `250 ms` budget starvation (`windows/FrameworkDesktop.cs:1508–1533`):** `Observe()` starts `watch` before `root = root.GetUpdatedCache(identityRequest)` (line 1514) and checks `watch.ElapsedMilliseconds < 250` on lines 1522 and 1530. Under CI CPU contention on the 1,000-control window, a slow root cache read can exhaust `250 ms` before focused-element lineage caching completes (`cachedLineage.Count < lineage.Count` -> `prioritySeeds == 0`). Meanwhile, `smoke-framework-desktop.mjs:380` asserts `prioritySeeds > 0` before constructing `reachDiagnostics` (line 386), hiding all telemetry on failure.
+2. **Safe Fix Contract (Strict Cross-Window Isolation Preserved):**
+   - **Never relax** the `entry.pid`, `Id(cursor) == entry.id`, or `!IsPasswordProperty` focus-ownership guards in `windows/FrameworkDesktop.cs:1518–1533`.
+   - In `tests/fixtures/FrameworkDesktopFixture.cs`, execute `command["wide"]` **before** `command["focus"]` (so all 1,000 controls exist prior to `form.Activate(); quantity.Focus();`).
+   - In `windows/FrameworkDesktop.cs:1514–1548`, measure the `250 ms` focus-seeding budget with a dedicated `focusWatch` started **after** `root.GetUpdatedCache(identityRequest)` finishes (still bounded by the outer `1200 ms` `watch` cap), and return a sanitized enum `focusSeedStatus` (`"seeded" | "outside_window" | "budget_expired" | "unavailable"` — zero UI text/PHI).
+   - In `scripts/smoke-framework-desktop.mjs:376–381`, attach sanitized diagnostics (`elapsedMs`, `cacheReads`, `prioritySeeds`, `focusSeedStatus`, `errors`, `visitedCount`) to the `prioritySeeds > 0` assertion. Only if headless CI drops foreground focus prior to observe (`focusSeedStatus` is `"outside_window"` or `"unavailable"`), allow at most one bounded fixture re-focus (`{ focus: 'quantity', snapshot: 'true' }`) + re-observe on the wide-fixture positive check, while keeping the separate cross-window focus-isolation negative test (`prioritySeeds === 0` when another window holds focus) 100% strict with zero retries.
+
+### 5.3 Packaging Order Confirmation (`windows-demo`)
+
+- **Confirmed:** Defer the authorized `windows-demo` rebuild (`npm run prototype:package` + `npm run prototype:check`) until **after** Pass B code lands and passes Linux + Windows CI, executing it as its own dedicated final packaging commit so `BUILD.json` and `Sig-Assist-Windows-Demo.zip` match Pass B HEAD and clear `Native observer check / recorder-browser` (`build-identity.mjs`) cleanly in one pass.
