@@ -1780,7 +1780,7 @@ public static class FrameworkDesktop {
                 case "Confirmation": modalCode = "CONFIRMATION_MODAL"; break;
                 default: modalCode = "UNEXPECTED_OWNED_MODAL"; break;
             }
-            if (modalCode != "EXPANDED_SIG_TEXT") return new { code = modalCode };
+            if (modalCode != "EXPANDED_SIG_TEXT") return new { code = modalCode, previewBlocked = true };
             var root = AutomationElement.FromHandle(handleFound);
             string rootId = Id(root);
             var pending = new Stack<KeyValuePair<AutomationElement, int>>();

@@ -25,7 +25,7 @@ function makeFixture(scenario: Scenario): SyntheticFixture {
 }
 
 export function FullAutoIncidentPanel() {
-  const [dryInput, setDryInput] = useState<DryRunInput>({ route: 'morning', clock: 'before', policy: 'unknown', fault: 'none' });
+  const [dryInput, setDryInput] = useState<DryRunInput>({ route: 'morning', clock: 'before', policy: 'unknown', fault: 'none', sequence: 'newrx', patientBranch: 'direct', substitution: 'none', expectedBatch: null, batchCase: 'matching', wizardButtons: 'inverted' });
   const [dryTrace, setDryTrace] = useState<DryRunTrace>();
   const [dryPending, setDryPending] = useState(false);
   const [scenario, setScenario] = useState<Scenario>('unmapped_screen');

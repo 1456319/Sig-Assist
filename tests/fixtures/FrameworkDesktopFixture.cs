@@ -27,7 +27,8 @@ public static class FrameworkDesktopFixture {
         var richSig = new RichTextBox { Name = "paneRichEdit", AccessibleName = "SIG", Text = "RICH SIG PRIVATE VALUE", Visible = false, Top = 60, Left = 20, Width = 500, Height = 30 };
         var dcOption = new CheckBox { Text = "Dummy D/C option", AccessibleName = "Dummy D/C option",
             Checked = true, Visible = false, Left = 20, Top = 575, Width = 200 };
-        entry.Controls.AddRange(new Control[] { pon, sig, times, second, patient, facility, drug, quantity, days, package, start, password, hidden, secondSig, sourceSig, previewSig, richSig, dcOption });
+        var profileOnly = new CheckBox { Name = "RxEntryPrescription_ProfileOnly", AccessibleName = "RxEntryPrescription_ProfileOnly", Text = "Profile Only", Checked = true, Left = 250, Top = 575, Width = 140 };
+        entry.Controls.AddRange(new Control[] { pon, sig, times, second, patient, facility, drug, quantity, days, package, start, password, hidden, secondSig, sourceSig, previewSig, richSig, dcOption, profileOnly });
         var quantityAliasWrapper = new Panel { Name = "RxEntryPrescription_QtyEdit", AccessibleName = "RxEntryPrescription_QtyEdit", Bounds = quantity.Bounds, Visible = false };
         var independentQuantity = new TextBox { Name = "RxEntryPrescription_QtyEdit", AccessibleName = "Quantity", Text = "INDEPENDENT SYNTHETIC QUANTITY", Left = 20, Top = 500, Width = 500, Visible = false };
         entry.Controls.Add(quantityAliasWrapper); entry.Controls.Add(independentQuantity);

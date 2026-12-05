@@ -73,6 +73,7 @@ try {
   assert.equal(workflowObserved.fields.linked_sig, 'PREVIEW SIG PRIVATE VALUE');
   assert.equal(workflowObserved.fields.quantity, 'QUANTITY PRIVATE VALUE');
   assert.equal(workflowObserved.fields.admin_times, '0900, 2100');
+  assert.equal(workflowObserved.fields.profileOnly, 'On');
   assert.doesNotMatch(JSON.stringify(workflowObserved), /PAT-1|FAC-1|PASSWORD PRIVATE VALUE|HIDDEN PRIVATE VALUE/);
   assert.equal(workflowObserved.preview.code, 'NONE');
   // Run the actual controlled Windows fixture's passive snapshot through the

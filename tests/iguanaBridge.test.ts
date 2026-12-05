@@ -87,6 +87,9 @@ describe('local read-only bridge', () => {
             expect(trace.reason).toBe(trace.policyOutcome === 'eligible' ? 'ORDER_CLASS_REVIEW_REQUIRED' : 'CUTOFF_POLICY_UNKNOWN');
             expect(trace.frames).toHaveLength(trace.policyOutcome === 'eligible' ? 3 : 1);
             expect(sanitizeDryRunTrace(trace)).toEqual(trace);
+            const newRx = runFullAutoFixtureDryRun({ route, clock, policy, fault: 'none', orderClass, sequence: 'newrx', patientBranch: 'direct', substitution: 'none', expectedBatch: null, batchCase: 'matching', wizardButtons: 'inverted' });
+            expect(newRx).toMatchObject({ state: 'held', reason: newRx.policyOutcome === 'eligible' ? 'ORDER_CLASS_REVIEW_REQUIRED' : 'CUTOFF_POLICY_UNKNOWN', writeAttempted: false });
+            expect(sanitizeDryRunTrace(newRx)).toEqual(newRx);
           }
     }
     expect(classifyFixtureOrder('paxit_profile_alf_valid').requiredEvidence).toEqual(expect.arrayContaining(['refills', 'total_qty_written', 'order_validity']));

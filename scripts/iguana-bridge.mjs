@@ -262,6 +262,7 @@ export function compareFixtureBatch(fields, unavailable, expectedBatch) {
   if (expectedBatch === undefined) return 'not_checked';
   if (unavailable.includes('batch') || typeof fields?.batch !== 'string') return 'unavailable';
   const actual = fields.batch.trim().toLowerCase();
+  if (expectedBatch !== null && typeof expectedBatch !== 'string') return 'unavailable';
   const expected = expectedBatch === null ? '' : expectedBatch.trim().toLowerCase();
   return actual === expected ? 'matching' : actual && !expected ? 'sticky_carryover' : 'mismatch';
 }
@@ -480,10 +481,12 @@ export function inspectSyntheticWorkflow(raw, expectedPon, expectedView, options
   const roles = fixtureRoles.filter(role => typeof snapshot.fields?.[role] === 'string' && snapshot.fields[role].trim().length > 0);
   const unavailable = fixtureRoles.filter(role => snapshot.unavailable?.includes(role) || snapshot.unavailableReasons?.[role]);
   const checkingBatch = options.newRx === true && ['directions', 'rx_entry'].includes(expectedView);
-  const batchComparison = checkingBatch ? compareFixtureBatch(snapshot.fields, unavailable, options.expectedBatch) : undefined;
+  const batchComparison = checkingBatch ? (options.expectedBatch === undefined ? 'unavailable' : compareFixtureBatch(snapshot.fields, unavailable, options.expectedBatch)) : undefined;
   const checkingWizard = options.newRx === true && expectedView === 'work_queue';
   const buttons = snapshot.fields || {};
-  const wizardGuard = checkingWizard ? buttons.backButtonText === '_Process Request' && buttons.nextButtonText === '_Refuse Request' &&
+  const buttonRoles = ['backButtonText','nextButtonText','cancelButtonText','backButtonEnabled','nextButtonEnabled','cancelButtonEnabled'];
+  const buttonReadBlocked = buttonRoles.some(role => snapshot.unavailable?.includes(role) || snapshot.unavailableReasons?.[role]);
+  const wizardGuard = checkingWizard ? !buttonReadBlocked && buttons.backButtonText === '_Process Request' && buttons.nextButtonText === '_Refuse Request' &&
     buttons.cancelButtonText === '_Quit' && buttons.backButtonEnabled === 'true' &&
     ['true','false'].includes(buttons.nextButtonEnabled) && ['true','false'].includes(buttons.cancelButtonEnabled)
       ? 'process_back_refuse_next_blocked' : 'unverified_blocked' : undefined;
@@ -540,7 +543,7 @@ export function runFullAutoFixtureDryRun(input) {
     const frame = inspectSyntheticWorkflow(raw, expectedPon, expectedView, { newRx, expectedBatch: input.expectedBatch });
     // Generic scripted observation can pass, but newly documented order classes
     // cannot claim the required fields/validity were observed. Stop before review-ready.
-    if (classification && expectedView === 'rx_entry' && frame.reason === 'OK') frame.reason = 'ORDER_CLASS_REVIEW_REQUIRED', 'STICKY_BATCH_CARRYOVER', 'BATCH_MISMATCH', 'WIZARD_BUTTON_UNVERIFIED';
+    if (classification && expectedView === 'rx_entry' && frame.reason === 'OK') frame.reason = 'ORDER_CLASS_REVIEW_REQUIRED';
     trace.frames.push(frame);
     if (frame.reason !== 'OK') return finish(frame.reason);
     // Unknown cutoff remains a hold before the scripted product workflow.
