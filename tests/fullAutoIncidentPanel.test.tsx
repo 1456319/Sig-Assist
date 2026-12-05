@@ -167,7 +167,7 @@ describe('FullAuto synthetic incident panel', () => {
     const frame = { expectedView: 'directions', observedView: 'directions', snapshotCode: 'OK', identity: 'verified',
       preview: 'none', roles: ['draft_sig'], unavailable: [], reason: 'OK' };
     const trace = { schemaVersion: 1, synthetic: true, route: 'morning', clock: 'before', policy: 'unknown', fault: 'none',
-      orderClass: 'paxit_profile_alf_valid', classification: { status: 'review_required', requiredEvidence: ['refills', 'total_qty_written'] },
+      orderClass: 'paxit_profile_alf_valid', classification: { status: 'review_required', requiredEvidence: ["facility_class","cycle_fill","unit_dose","profile_only","package_type","quantity","days_supply","pharmacy_site","order_validity","total_qty_written","refills"] },
       policyOutcome: 'unknown', frames: [frame], state: 'held', reason: 'CUTOFF_POLICY_UNKNOWN', elapsedMs: 2, writeAttempted: false, writeUncertain: false };
     const fetcher = vi.fn(async (url: string, init?: RequestInit) => new Response(JSON.stringify(
       url.endsWith('/dry-run') ? { ok: true, result: { ...trace, privateValue: 'PRIVATE-CANARY' } } : gapResponse(url, init))));
@@ -177,7 +177,7 @@ describe('FullAuto synthetic incident panel', () => {
     fireEvent.change(screen.getByLabelText('Fixture order class'), { target: { value: 'paxit_profile_alf_valid' } });
     fireEvent.click(screen.getByRole('button', { name: 'Run passive fixture dry-run' }));
     await screen.findByText('Explain what happened');
-    expect(screen.getByText(/Evidence not established: refills, total_qty_written/)).toBeTruthy();
+    expect(screen.getByText(/Evidence not established:.*total_qty_written, refills/)).toBeTruthy();
     expect(readGapArchive()[0]?.dryRunTrace).toEqual(trace);
     expect(JSON.stringify(readGapArchive())).not.toContain('PRIVATE-CANARY');
     expect(sanitizeGapReport({ ...readGapArchive()[0], dryRunTrace: { ...trace, classification: { status: 'review_required', requiredEvidence: ['PRIVATE-CANARY'] } } })).toBeUndefined();

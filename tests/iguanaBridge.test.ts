@@ -6,6 +6,7 @@ import { mkdtemp, writeFile, readFile, rm, copyFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { sanitizeDryRunTrace, dryRunOrderClasses } from '../src/lib/fullAutoDryRun';
 // Runtime script deliberately uses no package dependencies.
 // @ts-expect-error JavaScript bridge is tested in its native Node runtime.
 import { createBridge, makeQuery, startBridge, defaultHtmlPath, credentialsFromLoginPage, runFullAutoFixtureDryRun, evaluateFixtureRoute, classifyFixtureOrder } from '../scripts/iguana-bridge.mjs';
@@ -33,6 +34,7 @@ async function start(options: Record<string, unknown> = {}) {
 describe('local read-only bridge', () => {
   it('crosses documented fixture order classes with every fictional route/cutoff combination without issuing a decision', () => {
     const classes = ["unknown","paxit_profile_snf","paxit_profile_alf_valid","paxit_profile_alf_nonvalid","paxit_today","paxit_tomorrow","paxit_next_day","paxit_future","paxit_prn","paxit_partial","alf_fax","bulk_eye_ear","bulk_inhaler","bulk_liquid","bulk_nebulizer","bulk_nasal","bulk_patch","insulin_routine","insulin_prn","insulin_sliding_scale","injection_routine","injection_prn","weekday_schedule","monthly_schedule","every_n_days","duration_stop"];
+    expect(classes).toEqual(Array.from(dryRunOrderClasses));
     for (const orderClass of classes) {
       const classification = classifyFixtureOrder(orderClass);
       expect(classification.status).toBe('review_required');
@@ -44,6 +46,7 @@ describe('local read-only bridge', () => {
             expect(trace).toMatchObject({ orderClass, classification, state: 'held', writeAttempted: false, writeUncertain: false });
             expect(trace.reason).toBe(trace.policyOutcome === 'eligible' ? 'ORDER_CLASS_REVIEW_REQUIRED' : 'CUTOFF_POLICY_UNKNOWN');
             expect(trace.frames).toHaveLength(trace.policyOutcome === 'eligible' ? 3 : 1);
+            expect(sanitizeDryRunTrace(trace)).toEqual(trace);
           }
     }
     expect(classifyFixtureOrder('paxit_profile_alf_valid').requiredEvidence).toEqual(expect.arrayContaining(['refills', 'total_qty_written', 'order_validity']));
@@ -51,6 +54,24 @@ describe('local read-only bridge', () => {
     expect(classifyFixtureOrder('alf_fax').requiredEvidence).toEqual(expect.arrayContaining(['pharmacy_site', 'signature_evidence', 'agent_agreement']));
     expect(runFullAutoFixtureDryRun({ route: 'morning', clock: 'before', policy: 'inclusive', fault: 'none', orderClass: 'PRIVATE-CANARY' })).toBeNull();
     expect(classifyFixtureOrder('__proto__')).toBeNull();
+  });
+  it('persists canonical classification holds and rejects altered evidence lists at the bridge', async () => {
+    const desktop = vi.fn(async () => { throw Error('must not dispatch'); });
+    const bridge = await listen(createBridge({ desktop }));
+    const post = async (endpoint: string, body: object) => fetch(bridge + endpoint, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    const trace = (await (await post('/connector/fullauto/dry-run', { synthetic: true, route: 'sweeper', clock: 'before',
+      policy: 'inclusive', fault: 'none', orderClass: 'paxit_profile_alf_valid' })).json()).result;
+    expect(trace).toMatchObject({ state: 'held', reason: 'ORDER_CLASS_REVIEW_REQUIRED', writeAttempted: false });
+    const report = { schemaVersion: 1, synthetic: true, incidentId: '77777777-7777-4777-8777-777777777777',
+      appVersion: '0.1.42', buildId: 'a'.repeat(64), phase: 'observe', reason: trace.reason, observedPage: 'rx_entry',
+      lastVerifiedPage: 'unknown', identityStatus: 'verified', captureStatus: 'not_requested', technicianOutcome: 'dismissed',
+      explanation: 'order_class_review', rereadStatus: 'not_requested', writeAttempted: false, writeUncertain: false,
+      elapsedMs: 2, budgetMs: 3000, verifiedRoles: [], pendingRoles: [], dryRunTrace: trace };
+    expect(await (await post('/connector/fullauto/gaps', { report })).json()).toMatchObject({ ok: true, report: { dryRunTrace: trace } });
+    const tampered = { ...trace, classification: { status: 'review_required', requiredEvidence: ['refills'] } };
+    expect(sanitizeDryRunTrace(tampered)).toBeUndefined();
+    expect((await post('/connector/fullauto/gap', { ...report, dryRunTrace: tampered })).status).toBe(400);
+    expect(desktop).not.toHaveBeenCalled();
   });
   it('evaluates five explicit synthetic route policies before, at and after their test cutoff', () => {
     for (const route of ['morning', 'evening', 'sweeper', 'next_day_morning', 'next_day_sweeper']) {
