@@ -33,6 +33,12 @@ jobs:
       - name: Verify Framework desktop detection and transfer against synthetic Windows controls
         if: runner.os == 'Windows'
         run: node scripts/smoke-framework-desktop.mjs
+      - name: Verify pinned synthetic fixture rendering
+        if: runner.os == 'Windows'
+        run: node scripts/smoke-fullauto-capture.mjs
+      - name: Verify owned fixture capture guards (non-interactive)
+        if: runner.os == 'Windows'
+        run: node scripts/smoke-fullauto-owned-capture.mjs
       - name: Verify clinical codes match the root reference
         run: python scripts/generate-clinical-code-reference.py --check
       - run: npm run build:demo
