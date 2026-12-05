@@ -211,3 +211,84 @@ Use evidence IDs such as D1-C01, D1-W01, D1-R01. Each row records source revisio
 For a separately authorized packaging worktree, the existing commands are `npm ci`, `npm run prototype:package`, `npm run prototype:check` (which runs `node scripts/build-identity.mjs` and package check). These rebuild files; they are **not** part of this read-only technician session. Do not update the checked-in ZIP or publish from this kit. The maintainer must verify exact source/build IDs and recorder-browser CI before distribution.
 
 No gate is closed by this template. If any gate remains open, maintain fail-closed synthetic-only behavior and return evidence gaps to Neon/Sol/Hydrogen for joint review.
+
+
+## Day-1 addendum — four additional evidence checks (Stage 4 Pass A)
+
+Source: [Neon Stage 4 review, sections 2–4](../audit-comms/STAGE-4-NEON-REVIEW-2026-12-05.md). These are additions to the collection sequence above, not new native bindings or permission to perform any live action. Use only authorized isolated non-production synthetic records and the privacy rules in section 6. All findings remain OPEN until independently verified. Do not collect real patient or prescription data, publish raw diagnostics, or change the workstation clock.
+
+### A1. Work-queue folder tree and selected message type — before any other wizard page (section 4B)
+
+Decompiled source: ERxWorkQueueView.xaml. Capture the actual static IDs, UIA patterns, ancestry and selected-state semantics for FolderTreeView, WorkQueueGridControl and TableView. For preconfigured synthetic queue selections, prove that the selected row belongs to the same selected folder and current dummy order. A visible row or label is not proof of selection. Observe two independent reads; record ambiguity, stale selection and hidden duplicate controls as holds. Never invoke Process, Refuse, Denial, Change or Cancel actions. The current passive reader does not yet prove these roles; use the authorized non-production inspector described in section 3 and mark missing evidence BLOCKED.
+
+| Control candidate | Observed static AutomationId / class | Parent chain / ControlType | Supported selection/read patterns | Selected state / independently verified? | Visible/enabled / ambiguity | Evidence ID / status |
+|---|---|---|---|---|---|---|
+| FolderTreeView | ___ | ___ | ___ | ___ | ___ | ___ |
+| WorkQueueGridControl | ___ | ___ | ___ | ___ | ___ | ___ |
+| TableView | ___ | ___ | ___ | ___ | ___ | ___ |
+| Selected folder item | ___ | ___ | ___ | ___ | ___ | ___ |
+| Selected row / message-type cell | ___ | ___ | ___ | ___ | ___ | ___ |
+
+| Folder variant (separate dummy fixture per row) | Observed selected folder enum / proof | Message type from same selected row | Identity stable on repeat? | Status / evidence |
+|---|---|---|---|---|
+| All | ___ | ___ | ___ | ___ |
+| Inbound | ___ | ___ | ___ | ___ |
+| Refills | ___ | ___ | ___ | ___ |
+| Change | ___ | ___ | ___ | ___ |
+| Cancel | ___ | ___ | ___ | ___ |
+| Processed | ___ | ___ | ___ | ___ |
+| Problem | ___ | ___ | ___ | ___ |
+| Pending | ___ | ___ | ___ | ___ |
+| WaitingForClarification | ___ | ___ | ___ | ___ |
+
+Record each message variant separately: NewRx, RenewalRequest, ChangeRx, CancelRx and Denial. Record whether the exact message-type token is observed or only an ambiguous display label; do not infer type from folder or button text. Check Inbound + NewRx as a candidate evidence case only (not authorization), and non-NewRx, WaitingForClarification, unavailable, changed or ambiguous selection as holds. No real folder/site names beyond approved fixed labels.
+
+### A2. Iguana lookup and fallback parity — after dummy identity is established, before route reasoning (sections 3 and 5)
+
+Source: FIX-SOL-001@r1, tests/erxTimeFallback.test.tsx, Framework DatasetPons. Only use a separately verified non-production Iguana endpoint populated with synthetic records; if it cannot be isolated, mark BLOCKED and do not query it. Keep lookup configuration private. Compare local dummy PON values exactly (including leading zeros, compound suffixes, separators and case), then publish only parity/shape results and counts, not PONs or raw responses. Verify current query results and candidate counts are independent of saved intake.orders. Do not assume an empty search establishes absence or that a widened result is the same order.
+
+| Synthetic case | Framework DatasetPons format / exact equality to intake? | Workstation vs Iguana received-time skew (signed delta only) | Initial query window / count | Widened query window / count and provenance | Expected vs observed outcome / evidence |
+|---|---|---|---|---|---|
+| Plain dummy NewRx | ___ | ___ | ___ | ___ | ___ |
+| Compound PON / suffix / leading zeros | ___ | ___ | ___ | ___ | ___ |
+| Initial empty, widened matching current-query result | ___ | ___ | ___ | ___ | ___ |
+| Initial empty, widened still empty | ___ | ___ | ___ | ___ | ___ |
+| Saved order exists but current query empty/aborted | ___ | ___ | ___ | ___ | ___ |
+| Late response / new query generation | ___ | ___ | ___ | ___ | ___ |
+
+Record time source and timezone, skew sign and magnitude, initial and widened interval lengths, request status and current-query vs saved-only candidate counts. Test skew with synthetic received-time fixtures, never alter workstation clock. If an exact match or window authority cannot be established, preserve the hold and uncertainty. No lookup or approval for real orders.
+
+### A3. Consecutive 2-order / 3-order sticky-batch protocol — during section 5 C2
+
+This tests the documented frmMainMenu.ERxBatch / ERxBatchIfInList carry-over hypothesis without automating actual orders or manipulating application internals. Authorized staff prepare the following three consecutive dummy orders in the same isolated application instance; use preconfigured variants or approved manual non-production preparation only. Do not save, submit, refuse or dispose of any prescription to advance the sequence. If the sequence cannot be staged without these actions, mark BLOCKED rather than substitute a production test.
+
+1. Order 1: Facility X, independently expected Batch A. Record NewBatchLookupEdit initial and prepared selected state, visible option identity, Directions and Rx Entry. Preserve the same dummy session for Order 2.
+2. Order 2: same Facility X, different category or Profile Only, independently expected blank or different batch per approved fixture. Record NewBatchLookupEdit immediately on opening, **before** any technician input; compare with Order 1 and independent expectation. If nonblank when explicitly blank expected, hold STICKY_BATCH_CARRYOVER; if mismatched or unreadable, hold BATCH_MISMATCH.
+3. Order 3: Facility Y with the same displayed batch string as X. Record whether the matching label is actually a different selected option/identity, and whether a previous selection appears without input. This tests cross-facility ERxBatchIfInList carry-over; identical text is not proof of identical route identity. Missing independent expectation stays held.
+4. Repeat with a separately reset dummy session as a baseline, if site staff can safely prepare it; distinguish same-session carry-over from a configured default. Never clear or select an actual batch automatically.
+
+| Order / session variant | Facility alias / category | Independent expected batch (blank / A / B / unknown) | Initial NewBatchLookupEdit state before input | Directions / Rx Entry match status | Option identity equality / carry-over? | Hold / evidence |
+|---|---|---|---|---|---|---|
+| 1 / same session | X / baseline | A | ___ | ___ / ___ | ___ | ___ |
+| 2 / same session | X / different category or Profile Only | ___ | ___ | ___ / ___ | ___ | ___ |
+| 3 / same session | Y / shares batch display string | ___ | ___ | ___ / ___ | ___ | ___ |
+| Reset dummy baseline | X or Y / same variant | ___ | ___ | ___ / ___ | ___ | ___ |
+
+Record facility and batch aliases only, selected option equality, whether pre-populated before input, session continuity, approved fixture expectation and outcome. No real batch codes, actual order values or window identifiers.
+
+### A4. Facility Option 51 and two Expanded Sig Text dialogs — at Directions (section 4B)
+
+Decompiled source: ERxWorkQueueDirectionsViewModel.cs line 274 (Preview Sig, OK only) and line 448 (>140-character validation, YesNo). The same title does not establish the same operation. StructuredSigModalView / EditButton relates to Facility Option 51; verify applicability with authorized site staff and independently observe a pre-staged synthetic modal where available. No automated button invocation or acceptance of long-SIG validation. Record only fixed known button labels, counts, IDs, patterns, enabled state, view lineage and preview classification, not SIG text. Use preconfigured non-production examples or approved manual dummy preparation; mark BLOCKED if a case cannot be shown without a consequential action.
+
+| Site alias / source | Facility Option 51 active (yes/no/unknown) | Evidence of option applicability / reviewer role | StructuredSigModalView / EditButton static IDs and patterns | Status |
+|---|---|---|---|---|
+| ___ | UNKNOWN | ___ | ___ | ___ |
+
+| Dummy modal variant | Title / observed view or static ID | Button count and fixed labels (OK vs Yes/No) | Static button IDs / patterns / enabled / ownership | Preview classification and repeat read | Evidence / status |
+|---|---|---|---|---|---|
+| Ordinary Preview Sig (line 274) | Expanded Sig Text / ___ | OK-only expected; observed ___ | ___ | ___ | ___ |
+| >140-char validation (line 448) | Expanded Sig Text / ___ | YesNo expected; observed ___ | ___ | ___ | ___ |
+| Structured SIG editor (Option 51) | StructuredSigModalView / ___ | ___ | ___ | ___ | ___ |
+| Ambiguous or simultaneous owned windows | ___ | ___ | ___ | ___ | ___ |
+
+Treat either confirmation or ambiguous layout as a hold. Do not infer ordinary preview solely from the shared title; no modal exemption or confirmation behavior is approved. These checks add evidence requirements only. Stage 4 synthetic two-order replay and work-queue enum normalization belong to Pass B, followed by a single separately authorized portable rebuild. The Pass A documentation/fixture hygiene change does not touch windows-demo.

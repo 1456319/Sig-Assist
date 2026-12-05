@@ -1,12 +1,24 @@
 param([string]$FixtureFolder)
 $ErrorActionPreference = 'Stop'
-# Synthetic-only phase markers; never include UI content or exception text.
+$phaseClock = [Diagnostics.Stopwatch]::StartNew()
+# Fixed phase names and invariant integer milliseconds only; never UI content.
 function Write-Phase([string]$Name) {
-    try { [IO.File]::WriteAllText((Join-Path $FixtureFolder ('phase-' + $Name)), '1') }
+    try {
+        $elapsedMs = $phaseClock.ElapsedMilliseconds.ToString([Globalization.CultureInfo]::InvariantCulture)
+        $phaseFile = Join-Path $FixtureFolder ('phase-' + $Name)
+        # Publish the first complete numeric marker atomically within the same folder.
+        if (-not [IO.File]::Exists($phaseFile)) {
+            $temporary = $phaseFile + '.tmp'
+            [IO.File]::WriteAllText($temporary, $elapsedMs)
+            [IO.File]::Move($temporary, $phaseFile)
+        }
+    }
     catch { [Console]::Error.WriteLine('Synthetic fixture phase marker unavailable: ' + $Name) }
 }
 Write-Phase 'script-start'
 Add-Type -AssemblyName PresentationFramework, System.Data
+# Only this isolated synthetic WPF fixture process uses software rendering.
+[System.Windows.Media.RenderOptions]::ProcessRenderMode = [System.Windows.Interop.RenderMode]::SoftwareOnly
 Write-Phase 'assembly-loaded'
 [xml]$layout = @'
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" Title="Synthetic DocuTrack folder reader" Width="800" Height="650">
@@ -37,6 +49,7 @@ $timer.Add_Tick({
         [IO.File]::WriteAllText((Join-Path $FixtureFolder 'switched'), 'ready')
     }
 })
+$window.Add_Loaded({ Write-Phase 'loaded' })
 $window.Add_ContentRendered({
     Write-Phase 'content-rendered'
     try {

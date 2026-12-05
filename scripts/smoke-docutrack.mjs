@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { promisify } from 'node:util';
 import { execFile, spawn } from 'node:child_process';
-import { access, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { access, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
@@ -21,33 +21,53 @@ function watchFixture(host) {
   return host;
 }
 watchFixture(fixture);
-const phaseNames = ['script-start', 'assembly-loaded', 'xaml-loaded', 'show-dialog', 'content-rendered', 'ready-written', 'marker-write-failed'];
-async function phaseSummary(name, host, elapsedMs) {
-  const phase = [];
-  if (host === fixture) {
-    for (const item of phaseNames) {
-      try { await access(path.join(folder, 'phase-' + item)); phase.push(item); } catch { /* not observed */ }
-    }
+const phaseNames = ['script-start', 'assembly-loaded', 'xaml-loaded', 'show-dialog', 'loaded', 'content-rendered', 'ready-written', 'marker-write-failed'];
+const coldReadyBudgetMs = 30000;
+const warmTransitionBudgetMs = 15000;
+function readinessBudgetMs(name, host) {
+  return name === 'ready' && host === fixture ? coldReadyBudgetMs : warmTransitionBudgetMs;
+}
+async function readPhaseTimings() {
+  const timings = {};
+  for (const item of phaseNames) {
+    try {
+      const raw = await readFile(path.join(folder, 'phase-' + item), 'utf8');
+      // Accept only canonical, nonnegative safe integer milliseconds. Reject
+      // arbitrary content, partial markers, decimal values and unsafe numbers.
+      if (/^(0|[1-9][0-9]{0,15})$/.test(raw) && Number.isSafeInteger(Number(raw))) timings[item] = Number(raw);
+    } catch { /* not observed */ }
   }
+  return timings;
+}
+async function phaseSummary(name, host, elapsedMs, budgetMs, phaseElapsedMs) {
   const state = childState.get(host);
-  return JSON.stringify({ marker: name, elapsedMs, budgetMs: 15000, spawned: state?.spawned === true,
-    spawnError: state?.spawnError === true, exitCode: host.exitCode, signalCode: host.signalCode, phases: phase });
+  return JSON.stringify({ marker: name, elapsedMs, budgetMs, spawned: state?.spawned === true,
+    spawnError: state?.spawnError === true, exitCode: host.exitCode, signalCode: host.signalCode,
+    phaseElapsedMs: phaseElapsedMs ?? await readPhaseTimings() });
 }
 async function until(name, host = fixture) {
   const started = performance.now();
-  const deadline = started + 15000;
+  const budgetMs = readinessBudgetMs(name, host);
+  const deadline = started + budgetMs;
+  const elapsed = () => Math.round(performance.now() - started);
   while (performance.now() < deadline) {
     const state = childState.get(host);
     if (state?.spawnError || host.exitCode !== null || host.signalCode !== null)
-      throw new Error('Synthetic fixture ended: ' + await phaseSummary(name, host, Math.round(performance.now() - started)));
-    try {
-      await access(path.join(folder, name));
-      // The WPF fixture writes its marker after ContentRendered. Other
-      // fixtures retain their existing marker contracts.
-      return;
-    } catch { await wait(Math.min(150, Math.max(0, deadline - performance.now()))); }
+      throw new Error('Synthetic fixture ended: ' + await phaseSummary(name, host, elapsed(), budgetMs));
+    let markerFound = false;
+    try { await access(path.join(folder, name)); markerFound = true; } catch { /* not ready */ }
+    if (markerFound) {
+      const timings = await readPhaseTimings();
+      // The ready marker is written immediately before ready-written; wait for
+      // complete cold telemetry within the SAME initial startup budget.
+      if (name !== 'ready' || host !== fixture || Object.hasOwn(timings, 'ready-written')) {
+        console.log('Synthetic fixture readiness: ' + await phaseSummary(name, host, elapsed(), budgetMs, timings));
+        return;
+      }
+    }
+    await wait(Math.min(150, Math.max(0, deadline - performance.now())));
   }
-  throw new Error('Synthetic fixture readiness timeout: ' + await phaseSummary(name, host, Math.round(performance.now() - started)));
+  throw new Error('Synthetic fixture readiness timeout: ' + await phaseSummary(name, host, elapsed(), budgetMs));
 }
 function scan(processName = 'powershell') {
   return new Promise((resolve, reject) => {
