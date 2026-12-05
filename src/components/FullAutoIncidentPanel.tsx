@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { runSyntheticAdvancement, type SyntheticFixture, type SyntheticSnapshot, type UnexpectedStateReport } from '../lib/fullAutoSynthetic';
 import { gapExplanations, readGapArchive, saveGapRecord, mergeGapReports, isGapStorageKey, fetchGapState, invalidateGapCapture, diagnosticBuildId, sanitizeGapReport, postGapReport, captureLocalFixtureImage, type GapExplanation, type GapReport } from '../lib/fullAutoGap';
-import { dryRunRoutes, dryRunClocks, dryRunPolicies, dryRunFaults, runFixtureDryRun, dryRunHold, type DryRunInput, type DryRunTrace } from '../lib/fullAutoDryRun';
+import { dryRunRoutes, dryRunClocks, dryRunPolicies, dryRunFaults, dryRunOrderClasses, runFixtureDryRun, dryRunHold, type DryRunInput, type DryRunTrace } from '../lib/fullAutoDryRun';
 import { reviewButtonClass } from './SigReviewPanel';
 
 const scenarios = [
@@ -199,6 +199,9 @@ export function FullAutoIncidentPanel() {
         <label className="block text-sm">Fixture route <select aria-label="Fixture route" value={dryInput.route} onChange={e => setDryInput(v => ({ ...v, route: e.target.value as DryRunInput['route'] }))}>{dryRunRoutes.map(v => <option key={v} value={v}>{v.replace(/_/g, ' ')}</option>)}</select></label>
         <label className="block text-sm">Fixture clock <select aria-label="Fixture clock" value={dryInput.clock} onChange={e => setDryInput(v => ({ ...v, clock: e.target.value as DryRunInput['clock'] }))}>{dryRunClocks.map(v => <option key={v}>{v}</option>)}</select></label>
         <label className="block text-sm">Fixture cutoff rule <select aria-label="Fixture cutoff rule" value={dryInput.policy} onChange={e => setDryInput(v => ({ ...v, policy: e.target.value as DryRunInput['policy'] }))}>{dryRunPolicies.map(v => <option key={v}>{v}</option>)}</select></label>
+        <label className="block text-sm">Fixture order class <select aria-label="Fixture order class" value={dryInput.orderClass ?? ''} onChange={e => setDryInput(v => ({ ...v, orderClass: (e.target.value || undefined) as DryRunInput['orderClass'] }))}>
+          <option value="">Generic Stage 2 fixture</option>{dryRunOrderClasses.map(v => <option key={v} value={v}>{v.replace(/_/g, ' ')}</option>)}</select></label>
+        <p className="text-xs">Documented order classes identify evidence gaps only; no dispensing recommendation or live action. Site cutoffs remain unknown.</p>
         <label className="block text-sm">Fixture fault <select aria-label="Fixture fault" value={dryInput.fault} onChange={e => setDryInput(v => ({ ...v, fault: e.target.value as DryRunInput['fault'] }))}>{dryRunFaults.map(v => <option key={v}>{v}</option>)}</select></label>
         <button type="button" className={reviewButtonClass} onClick={() => void dryRun()}>Run passive fixture dry-run</button>
       </fieldset>
@@ -206,6 +209,7 @@ export function FullAutoIncidentPanel() {
         <h4 className="font-semibold">Dry-run state log</h4>
         <p>{dryTrace.route} · cutoff {dryTrace.policyOutcome} · {dryTrace.state} · {dryTrace.elapsedMs} ms</p>
         <ol>{dryTrace.frames.map((frame, i) => <li key={i}>Expected {frame.expectedView}; observed {frame.observedView}; {frame.snapshotCode}; identity {frame.identity}; modal {frame.preview}; roles {frame.roles.join(', ') || 'none'}; unavailable {frame.unavailable.join(', ') || 'none'}; {frame.reason}</li>)}</ol>
+        {dryTrace.classification && <p>Order class {dryTrace.orderClass} · review required. Evidence not established: {dryTrace.classification.requiredEvidence.join(', ')}.</p>}
         <p>No writes attempted.</p>
       </section>}
       <label className="block text-sm">Synthetic scenario <select aria-label="Synthetic scenario" value={scenario} disabled={busy || !!pending} onChange={e => setScenario(e.target.value as Scenario)}>

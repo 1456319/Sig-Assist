@@ -8,7 +8,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 // Runtime script deliberately uses no package dependencies.
 // @ts-expect-error JavaScript bridge is tested in its native Node runtime.
-import { createBridge, makeQuery, startBridge, defaultHtmlPath, credentialsFromLoginPage, runFullAutoFixtureDryRun, evaluateFixtureRoute } from '../scripts/iguana-bridge.mjs';
+import { createBridge, makeQuery, startBridge, defaultHtmlPath, credentialsFromLoginPage, runFullAutoFixtureDryRun, evaluateFixtureRoute, classifyFixtureOrder } from '../scripts/iguana-bridge.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
@@ -31,6 +31,27 @@ async function start(options: Record<string, unknown> = {}) {
 }
 
 describe('local read-only bridge', () => {
+  it('crosses documented fixture order classes with every fictional route/cutoff combination without issuing a decision', () => {
+    const classes = ["unknown","paxit_profile_snf","paxit_profile_alf_valid","paxit_profile_alf_nonvalid","paxit_today","paxit_tomorrow","paxit_next_day","paxit_future","paxit_prn","paxit_partial","alf_fax","bulk_eye_ear","bulk_inhaler","bulk_liquid","bulk_nebulizer","bulk_nasal","bulk_patch","insulin_routine","insulin_prn","insulin_sliding_scale","injection_routine","injection_prn","weekday_schedule","monthly_schedule","every_n_days","duration_stop"];
+    for (const orderClass of classes) {
+      const classification = classifyFixtureOrder(orderClass);
+      expect(classification.status).toBe('review_required');
+      expect(classification.requiredEvidence.length).toBeGreaterThan(0);
+      for (const route of ['morning', 'evening', 'sweeper', 'next_day_morning', 'next_day_sweeper'])
+        for (const clock of ['before', 'at', 'after'])
+          for (const policy of ['unknown', 'inclusive', 'exclusive']) {
+            const trace = runFullAutoFixtureDryRun({ route, clock, policy, fault: 'none', orderClass });
+            expect(trace).toMatchObject({ orderClass, classification, state: 'held', writeAttempted: false, writeUncertain: false });
+            expect(trace.reason).toBe(trace.policyOutcome === 'eligible' ? 'ORDER_CLASS_REVIEW_REQUIRED' : 'CUTOFF_POLICY_UNKNOWN');
+            expect(trace.frames).toHaveLength(trace.policyOutcome === 'eligible' ? 3 : 1);
+          }
+    }
+    expect(classifyFixtureOrder('paxit_profile_alf_valid').requiredEvidence).toEqual(expect.arrayContaining(['refills', 'total_qty_written', 'order_validity']));
+    expect(classifyFixtureOrder('paxit_future').requiredEvidence).toEqual(expect.arrayContaining(['cycle_fill', 'unit_dose', 'profile_only', 'package_type', 'paxit_window']));
+    expect(classifyFixtureOrder('alf_fax').requiredEvidence).toEqual(expect.arrayContaining(['pharmacy_site', 'signature_evidence', 'agent_agreement']));
+    expect(runFullAutoFixtureDryRun({ route: 'morning', clock: 'before', policy: 'inclusive', fault: 'none', orderClass: 'PRIVATE-CANARY' })).toBeNull();
+    expect(classifyFixtureOrder('__proto__')).toBeNull();
+  });
   it('evaluates five explicit synthetic route policies before, at and after their test cutoff', () => {
     for (const route of ['morning', 'evening', 'sweeper', 'next_day_morning', 'next_day_sweeper']) {
       for (const clock of ['before', 'at', 'after']) {

@@ -4,12 +4,15 @@ export const dryRunRoutes = ['morning', 'evening', 'sweeper', 'next_day_morning'
 export const dryRunClocks = ['before', 'at', 'after'] as const;
 export const dryRunPolicies = ['unknown', 'inclusive', 'exclusive'] as const;
 export const dryRunFaults = ['none', 'unknown_screen', 'modal', 'order_changed', 'missing_field', 'read_limit'] as const;
+export const dryRunOrderClasses = ["unknown","paxit_profile_snf","paxit_profile_alf_valid","paxit_profile_alf_nonvalid","paxit_today","paxit_tomorrow","paxit_next_day","paxit_future","paxit_prn","paxit_partial","alf_fax","bulk_eye_ear","bulk_inhaler","bulk_liquid","bulk_nebulizer","bulk_nasal","bulk_patch","insulin_routine","insulin_prn","insulin_sliding_scale","injection_routine","injection_prn","weekday_schedule","monthly_schedule","every_n_days","duration_stop"] as const;
+const classificationEvidence = ["order_class","facility_class","product_identity","cycle_fill","unit_dose","profile_only","package_type","quantity","days_supply","pharmacy_site","order_validity","total_qty_written","refills","start_date","paxit_window","route_policy","facility_send_intent","order_type","strength","tablet_fraction","split_order","signature_evidence","agent_agreement","package_size","dose_count","breakable_package","label_count","concentration","admin_site","days_supply_chart","sliding_scale","schedule_pattern","admin_times","interval_anchor","stop_date","duration","inclusive_day_policy"] as const;
+type ClassificationEvidence = typeof classificationEvidence[number];
 export interface DryRunInput {
   route: typeof dryRunRoutes[number]; clock: typeof dryRunClocks[number];
-  policy: typeof dryRunPolicies[number]; fault: typeof dryRunFaults[number];
+  policy: typeof dryRunPolicies[number]; fault: typeof dryRunFaults[number]; orderClass?: typeof dryRunOrderClasses[number];
 }
 const views = ['directions', 'product_selection', 'rx_entry'] as const;
-const reasons = ['OK', 'READ_FAILED', 'IDENTITY_CHANGED', 'FOCUS_OR_MODAL', 'UNSUPPORTED_PAGE', 'FIELD_CHANGED', 'CUTOFF_POLICY_UNKNOWN'] as const;
+const reasons = ['OK', 'READ_FAILED', 'IDENTITY_CHANGED', 'FOCUS_OR_MODAL', 'UNSUPPORTED_PAGE', 'FIELD_CHANGED', 'CUTOFF_POLICY_UNKNOWN', 'ORDER_CLASS_REVIEW_REQUIRED'] as const;
 const codes = ['OK', 'SELECTION_REQUIRED', 'BUSY', 'PASSIVE_PAUSED', 'READ_TIMEOUT', 'WINDOW_UNAVAILABLE', 'FRAMEWORK_NOT_RESPONDING', 'CURRENT_ORDER_UNAVAILABLE', 'CURRENT_ORDER_AMBIGUOUS', 'PON_AMBIGUOUS', 'ORDER_CHANGED', 'READ_LIMIT', 'WORKFLOW_SNAPSHOT_FAILED'] as const;
 const roles = ['draft_sig', 'drug', 'quantity', 'days_supply', 'start_date', 'delivery_date', 'batch', 'delivery_id'] as const;
 type Frame = {
@@ -20,6 +23,7 @@ type Frame = {
 };
 export interface DryRunTrace extends DryRunInput {
   schemaVersion: 1; synthetic: true; policyOutcome: 'not_evaluated' | 'unknown' | 'eligible' | 'cutoff_review';
+  classification?: { status: 'review_required'; requiredEvidence: ClassificationEvidence[] };
   frames: Frame[]; state: 'held' | 'ready_for_review'; reason: typeof reasons[number]; elapsedMs: number;
   writeAttempted: false; writeUncertain: false;
 }
@@ -38,6 +42,15 @@ export function sanitizeDryRunTrace(value: unknown): DryRunTrace | undefined {
       !oneOf(r.state, ['held', 'ready_for_review'] as const) || !oneOf(r.reason, reasons) ||
       typeof r.elapsedMs !== 'number' || !Number.isFinite(r.elapsedMs) || r.elapsedMs < 0 ||
       !Array.isArray(r.frames) || r.frames.length < 1 || r.frames.length > 3) return undefined;
+  let classification: DryRunTrace['classification'];
+  if (r.orderClass !== undefined) {
+    if (!oneOf(r.orderClass, dryRunOrderClasses) || !r.classification || typeof r.classification !== 'object') return undefined;
+    const c = r.classification as Record<string, unknown>;
+    if (c.status !== 'review_required' || !Array.isArray(c.requiredEvidence) || !c.requiredEvidence.length ||
+        c.requiredEvidence.length > classificationEvidence.length || !c.requiredEvidence.every(v => oneOf(v, classificationEvidence))) return undefined;
+    classification = { status: 'review_required', requiredEvidence: Array.from(new Set<ClassificationEvidence>(c.requiredEvidence)) };
+    if (r.state !== 'held') return undefined;
+  } else if (r.classification !== undefined || r.reason === 'ORDER_CLASS_REVIEW_REQUIRED') return undefined;
   const frames: Frame[] = [];
   for (let i = 0; i < r.frames.length; i++) {
     const f = r.frames[i];
@@ -54,7 +67,7 @@ export function sanitizeDryRunTrace(value: unknown): DryRunTrace | undefined {
     ? frames.length !== 1 || final.reason !== 'OK' || !['unknown', 'cutoff_review'].includes(r.policyOutcome)
     : final.reason !== r.reason))) return undefined;
   return { schemaVersion: 1, synthetic: true, route: r.route, clock: r.clock, policy: r.policy, fault: r.fault,
-    policyOutcome: r.policyOutcome, frames, state: r.state, reason: r.reason, elapsedMs: Math.min(60000, Math.round(r.elapsedMs)),
+    policyOutcome: r.policyOutcome, ...(classification ? { orderClass: r.orderClass as DryRunInput['orderClass'], classification } : {}), frames, state: r.state, reason: r.reason, elapsedMs: Math.min(60000, Math.round(r.elapsedMs)),
     writeAttempted: false, writeUncertain: false };
 }
 

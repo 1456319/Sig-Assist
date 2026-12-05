@@ -163,4 +163,23 @@ describe('FullAuto synthetic incident panel', () => {
     expect(readGapArchive()[0]).toMatchObject({ incidentId: report.incidentId, technicianOutcome: 'dismissed' });
     expect(screen.queryByText('Explain what happened')).toBeNull();
   });
+  it('holds a documented order classification, archives only allowlisted evidence gaps and preserves cutoff uncertainty', async () => {
+    const frame = { expectedView: 'directions', observedView: 'directions', snapshotCode: 'OK', identity: 'verified',
+      preview: 'none', roles: ['draft_sig'], unavailable: [], reason: 'OK' };
+    const trace = { schemaVersion: 1, synthetic: true, route: 'morning', clock: 'before', policy: 'unknown', fault: 'none',
+      orderClass: 'paxit_profile_alf_valid', classification: { status: 'review_required', requiredEvidence: ['refills', 'total_qty_written'] },
+      policyOutcome: 'unknown', frames: [frame], state: 'held', reason: 'CUTOFF_POLICY_UNKNOWN', elapsedMs: 2, writeAttempted: false, writeUncertain: false };
+    const fetcher = vi.fn(async (url: string, init?: RequestInit) => new Response(JSON.stringify(
+      url.endsWith('/dry-run') ? { ok: true, result: { ...trace, privateValue: 'PRIVATE-CANARY' } } : gapResponse(url, init))));
+    vi.stubGlobal('fetch', fetcher);
+    render(<FullAutoIncidentPanel />);
+    fireEvent.click(screen.getByText('FullAuto Stage 2 · synthetic incident lab'));
+    fireEvent.change(screen.getByLabelText('Fixture order class'), { target: { value: 'paxit_profile_alf_valid' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Run passive fixture dry-run' }));
+    await screen.findByText('Explain what happened');
+    expect(screen.getByText(/Evidence not established: refills, total_qty_written/)).toBeTruthy();
+    expect(readGapArchive()[0]?.dryRunTrace).toEqual(trace);
+    expect(JSON.stringify(readGapArchive())).not.toContain('PRIVATE-CANARY');
+    expect(sanitizeGapReport({ ...readGapArchive()[0], dryRunTrace: { ...trace, classification: { status: 'review_required', requiredEvidence: ['PRIVATE-CANARY'] } } })).toBeUndefined();
+  });
 });

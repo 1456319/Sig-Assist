@@ -114,3 +114,19 @@ The native helper also has a standalone `--owned-fixture-capture` smoke-only com
 ## Joint Stage 2 checkpoint (code / synthetic scope)
 
 Neon and Sol Web agree on c88cca36, as recorded in [the joint checkpoint](../audit-comms/STAGE-2-CHECKPOINT.md). Hydrogen reports 193/193 targeted tests and typecheck passed at 587a4b6e; six broader suites blocked by a missing local dev dependency. All Windows smoke, full-suite and portable-package gates remain open. The focus smoke now checks actual non-overlap before invoking capture and requires FOCUS specifically in interactive mode. Small/unsuitable monitor geometry yields FIXTURE_LAYOUT_UNAVAILABLE rather than a false positive focus proof. This guard is untested on Windows. Stage 3 documentation and synthetic classification only may proceed.
+
+
+## Stage 3 documentation and order-class review matrix
+
+See [STAGE-3-PHARMACY-RULES.md](STAGE-3-PHARMACY-RULES.md) for source-by-source extraction of all six training DOCX files at 587a4b6e. Historical training rules are not live policy. The passive fixture matrix adds 26 explicit order classes with required-evidence labels, never real order values or clinical classification. Unknown site cutoff remains fail-closed; fictional eligible cutoff still holds ORDER_CLASS_REVIEW_REQUIRED for every classified fixture. Generic Stage 2 fixture is unchanged. No automatic reroute or fallback.
+
+| Unverified control / transition | Required dummy-fixture evidence |
+|---|---|
+| Cycle Fill, Unit Dose, Profile Only | Exact UIA AutomationId, TogglePattern state, ownership, enabled state, independent read-back, recalculation after checking/unchecking and sticky next order behavior. No verified write selector. |
+| Package Type PAXIT / PHDEF | Existing RxEntryPrescription_PackageType is a passive mapping candidate only; verify actual selected item/value identity, availability, switch modal and dependencies. Do not assume display label equals stable ID. |
+| Type = PRN; Refills; Total Qty Written | Exact controls, patterns, valid range/format, decimal handling, relationship to Qty and Days Supply, profile/non-valid workflow; no validated selectors. |
+| Facility class, state/pharmacy site, ALF validity | Authoritative facility classification and site identity, fax vs electronic channel, evidence of prescriber/agent authorization and agreement; no inferred legal validity. Verify facility/profile control ownership and modals. |
+| Future/partial Paxit, weekday/monthly/every N days/stop date | Intended start and window, send intent, schedule anchor and inclusive duration, split/substitution prompts, product strength, date recalculation, dispensed/delivery dates, batch persistence. |
+| Bulk, insulin and injections | Product package, concentration, dose-count and chart evidence; breakability, labels, admin-site/units, readback of dependent fields, product and packaging prompts; no inferred strengths or dispensing quantity. |
+
+Remaining questions: actual before/at/after site cutoffs and time authority for all five routes, timezone/DST/weekend/holiday, treatment of overlapping Paxit/PRN/partial/future classes, source version/site confirmation, exact UIA IDs for the new controls, product/route/profile intermediate screens, general modal detection and sticky field resets. Record missing information rather than use training examples as executable rules. Windows smoke and packaging gates from the joint checkpoint remain unchanged.

@@ -238,6 +238,208 @@ const fixtureClock = ['before', 'at', 'after'];
 const fixturePolicies = ['unknown', 'inclusive', 'exclusive'];
 const fixtureFaults = ['none', 'unknown_screen', 'modal', 'order_changed', 'missing_field', 'read_limit'];
 const fixtureViews = ['directions', 'product_selection', 'rx_entry'];
+// Documentation-derived evidence checklist, NOT a dispensing rules engine.
+// No quantities, medication values, signature judgments or real cutoff times
+// are generated. All classified fixtures require independent review.
+const fixtureOrderEvidence = Object.freeze({
+  "unknown": [
+    "order_class",
+    "facility_class",
+    "product_identity"
+  ],
+  "paxit_profile_snf": [
+    "facility_class",
+    "cycle_fill",
+    "unit_dose",
+    "profile_only",
+    "package_type",
+    "quantity",
+    "days_supply"
+  ],
+  "paxit_profile_alf_valid": [
+    "facility_class",
+    "cycle_fill",
+    "unit_dose",
+    "profile_only",
+    "package_type",
+    "quantity",
+    "days_supply",
+    "pharmacy_site",
+    "order_validity",
+    "total_qty_written",
+    "refills"
+  ],
+  "paxit_profile_alf_nonvalid": [
+    "facility_class",
+    "cycle_fill",
+    "unit_dose",
+    "profile_only",
+    "package_type",
+    "quantity",
+    "days_supply",
+    "pharmacy_site",
+    "order_validity",
+    "total_qty_written"
+  ],
+  "paxit_today": [
+    "start_date",
+    "paxit_window",
+    "route_policy"
+  ],
+  "paxit_tomorrow": [
+    "start_date",
+    "paxit_window",
+    "route_policy"
+  ],
+  "paxit_next_day": [
+    "start_date",
+    "paxit_window",
+    "route_policy"
+  ],
+  "paxit_future": [
+    "facility_class",
+    "cycle_fill",
+    "unit_dose",
+    "profile_only",
+    "package_type",
+    "quantity",
+    "days_supply",
+    "start_date",
+    "paxit_window",
+    "facility_send_intent"
+  ],
+  "paxit_prn": [
+    "order_type",
+    "unit_dose",
+    "quantity",
+    "days_supply",
+    "paxit_window"
+  ],
+  "paxit_partial": [
+    "strength",
+    "product_identity",
+    "tablet_fraction",
+    "split_order"
+  ],
+  "alf_fax": [
+    "facility_class",
+    "pharmacy_site",
+    "order_validity",
+    "signature_evidence",
+    "agent_agreement"
+  ],
+  "bulk_eye_ear": [
+    "product_identity",
+    "package_size",
+    "quantity",
+    "days_supply"
+  ],
+  "bulk_inhaler": [
+    "product_identity",
+    "package_size",
+    "quantity",
+    "days_supply",
+    "dose_count"
+  ],
+  "bulk_liquid": [
+    "product_identity",
+    "package_size",
+    "quantity",
+    "days_supply",
+    "breakable_package",
+    "label_count"
+  ],
+  "bulk_nebulizer": [
+    "product_identity",
+    "package_size",
+    "quantity",
+    "days_supply",
+    "strength",
+    "breakable_package"
+  ],
+  "bulk_nasal": [
+    "product_identity",
+    "package_size",
+    "quantity",
+    "days_supply",
+    "dose_count"
+  ],
+  "bulk_patch": [
+    "product_identity",
+    "package_size",
+    "quantity",
+    "days_supply"
+  ],
+  "insulin_routine": [
+    "product_identity",
+    "package_size",
+    "quantity",
+    "days_supply",
+    "concentration",
+    "admin_site",
+    "days_supply_chart"
+  ],
+  "insulin_prn": [
+    "product_identity",
+    "package_size",
+    "quantity",
+    "days_supply",
+    "concentration",
+    "admin_site",
+    "days_supply_chart"
+  ],
+  "insulin_sliding_scale": [
+    "product_identity",
+    "package_size",
+    "quantity",
+    "days_supply",
+    "concentration",
+    "admin_site",
+    "sliding_scale",
+    "days_supply_chart"
+  ],
+  "injection_routine": [
+    "product_identity",
+    "package_size",
+    "quantity",
+    "days_supply",
+    "concentration",
+    "admin_site"
+  ],
+  "injection_prn": [
+    "product_identity",
+    "package_size",
+    "quantity",
+    "days_supply",
+    "concentration",
+    "admin_site"
+  ],
+  "weekday_schedule": [
+    "schedule_pattern",
+    "admin_times",
+    "start_date"
+  ],
+  "monthly_schedule": [
+    "schedule_pattern",
+    "admin_times",
+    "start_date"
+  ],
+  "every_n_days": [
+    "schedule_pattern",
+    "interval_anchor",
+    "start_date"
+  ],
+  "duration_stop": [
+    "start_date",
+    "stop_date",
+    "duration",
+    "inclusive_day_policy"
+  ]
+});
+export function classifyFixtureOrder(orderClass) {
+  if (typeof orderClass !== 'string' || !Object.hasOwn(fixtureOrderEvidence, orderClass)) return null;
+  return { status: 'review_required', requiredEvidence: [...fixtureOrderEvidence[orderClass]] };
+}
 const fixtureRoles = ['draft_sig', 'drug', 'quantity', 'days_supply', 'start_date', 'delivery_date', 'batch', 'delivery_id'];
 const fixtureRequired = { directions: ['draft_sig'], product_selection: ['drug'], rx_entry: ['quantity', 'days_supply', 'start_date', 'delivery_date', 'batch', 'delivery_id'] };
 export function inspectSyntheticWorkflow(raw, expectedPon, expectedView) {
@@ -262,10 +464,12 @@ export function evaluateFixtureRoute(route, clock, policy) {
   return 'cutoff_review';
 }
 export function runFullAutoFixtureDryRun(input) {
-  const { route, clock, policy, fault } = input ?? {};
+  const { route, clock, policy, fault, orderClass } = input ?? {};
+  const classification = orderClass === undefined ? undefined : classifyFixtureOrder(orderClass);
+  if (orderClass !== undefined && !classification) return null;
   if (!fixtureRoutes.includes(route) || !fixtureClock.includes(clock) || !fixturePolicies.includes(policy) || !fixtureFaults.includes(fault)) return null;
   const started = performance.now();
-  const trace = { schemaVersion: 1, synthetic: true, route, clock, policy, fault, policyOutcome: 'not_evaluated', frames: [] };
+  const trace = { schemaVersion: 1, synthetic: true, route, clock, policy, fault, policyOutcome: 'not_evaluated', frames: [], ...(classification ? { orderClass, classification } : {}) };
   const finish = reason => ({ ...trace, state: reason === 'OK' ? 'ready_for_review' : 'held', reason,
     elapsedMs: Math.round(performance.now() - started), writeAttempted: false, writeUncertain: false });
   const expectedPon = 'SYNTHETIC-DRYRUN';
@@ -280,6 +484,9 @@ export function runFullAutoFixtureDryRun(input) {
     }
     if (expectedView === 'rx_entry' && fault === 'missing_field') { delete raw.fields.batch; raw.unavailable = ['batch']; }
     const frame = inspectSyntheticWorkflow(raw, expectedPon, expectedView);
+    // Generic scripted observation can pass, but newly documented order classes
+    // cannot claim the required fields/validity were observed. Stop before review-ready.
+    if (classification && expectedView === 'rx_entry' && frame.reason === 'OK') frame.reason = 'ORDER_CLASS_REVIEW_REQUIRED';
     trace.frames.push(frame);
     if (frame.reason !== 'OK') return finish(frame.reason);
     if (expectedView === 'directions') {
@@ -296,12 +503,12 @@ export function sanitizeFullAutoGap(raw) {
   const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i;
   const choices = {
     phase: ['observe', 'preflight', 'write', 'readback', 'final'],
-    reason: ['INVALID_PLAN', 'IDENTITY_CHANGED', 'UNSUPPORTED_PAGE', 'FOCUS_OR_MODAL', 'FIELD_CHANGED', 'READ_FAILED', 'WRITE_UNCERTAIN', 'READBACK_FAILED', 'BUDGET_EXPIRED', 'CUTOFF_POLICY_UNKNOWN'],
+    reason: ['INVALID_PLAN', 'IDENTITY_CHANGED', 'UNSUPPORTED_PAGE', 'FOCUS_OR_MODAL', 'FIELD_CHANGED', 'READ_FAILED', 'WRITE_UNCERTAIN', 'READBACK_FAILED', 'BUDGET_EXPIRED', 'CUTOFF_POLICY_UNKNOWN', 'ORDER_CLASS_REVIEW_REQUIRED'],
     observedPage: ['rx_entry', 'modal', 'unknown'], lastVerifiedPage: ['rx_entry', 'modal', 'unknown'],
     identityStatus: ['verified', 'changed', 'unknown'],
     captureStatus: ['not_requested', 'unavailable', 'failed', 'captured_local'],
     technicianOutcome: ['inspect_manually', 'abandon', 'request_fresh_read', 'dismissed'],
-    explanation: ['unmapped_screen', 'unexpected_modal', 'route_policy_unknown', 'focus_changed', 'field_recalculated', 'write_uncertain', 'other_or_unsure'],
+    explanation: ['unmapped_screen', 'unexpected_modal', 'route_policy_unknown', 'focus_changed', 'field_recalculated', 'write_uncertain', 'order_class_review', 'other_or_unsure'],
     rereadStatus: ['not_requested', 'observed', 'unavailable'],
   };
   if (!raw || raw.schemaVersion !== 1 || raw.synthetic !== true || typeof raw.incidentId !== 'string' || !uuid.test(raw.incidentId) ||
@@ -319,7 +526,8 @@ export function sanitizeFullAutoGap(raw) {
     const expected = runFullAutoFixtureDryRun(candidate);
     if (!expected || candidate.synthetic !== true || candidate.schemaVersion !== 1 || candidate.state !== 'held' || candidate.reason !== raw.reason || raw.writeAttempted !== false ||
         candidate.writeAttempted !== false || candidate.writeUncertain !== false || expected.reason !== candidate.reason || expected.policyOutcome !== candidate.policyOutcome ||
-        JSON.stringify(candidate.frames) !== JSON.stringify(expected.frames) || !Number.isFinite(candidate.elapsedMs) || candidate.elapsedMs < 0) return null;
+        JSON.stringify(candidate.frames) !== JSON.stringify(expected.frames) ||
+        JSON.stringify(candidate.classification) !== JSON.stringify(expected.classification) || !Number.isFinite(candidate.elapsedMs) || candidate.elapsedMs < 0) return null;
     // Preserve observed trace timing; fixed fixture replay only validates the
     // deterministic fields. Never reconstruct evidence for an actual incident.
     dryRunTrace = { ...expected, elapsedMs: Math.min(60000, Math.round(candidate.elapsedMs)) };

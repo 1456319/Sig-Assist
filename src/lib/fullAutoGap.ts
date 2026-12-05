@@ -8,6 +8,7 @@ export const gapExplanations = [
   ['focus_changed', 'Focus or the active window changed'],
   ['field_recalculated', 'A field changed or recalculated'],
   ['write_uncertain', 'A write could not be confirmed'],
+  ['order_class_review', 'Order classification or required evidence needs review'],
   ['other_or_unsure', 'Other / not sure'],
 ] as const;
 export type GapExplanation = typeof gapExplanations[number][0];
@@ -17,7 +18,7 @@ export type GapReport = Omit<UnexpectedStateReport, 'journalStatus'> & {
 
 const enums = {
   phase: ['observe', 'preflight', 'write', 'readback', 'final'],
-  reason: ['INVALID_PLAN', 'IDENTITY_CHANGED', 'UNSUPPORTED_PAGE', 'FOCUS_OR_MODAL', 'FIELD_CHANGED', 'READ_FAILED', 'WRITE_UNCERTAIN', 'READBACK_FAILED', 'BUDGET_EXPIRED', 'CUTOFF_POLICY_UNKNOWN'],
+  reason: ['INVALID_PLAN', 'IDENTITY_CHANGED', 'UNSUPPORTED_PAGE', 'FOCUS_OR_MODAL', 'FIELD_CHANGED', 'READ_FAILED', 'WRITE_UNCERTAIN', 'READBACK_FAILED', 'BUDGET_EXPIRED', 'CUTOFF_POLICY_UNKNOWN', 'ORDER_CLASS_REVIEW_REQUIRED'],
   observedPage: ['rx_entry', 'modal', 'unknown'], lastVerifiedPage: ['rx_entry', 'modal', 'unknown'],
   identityStatus: ['verified', 'changed', 'unknown'],
   captureStatus: ['not_requested', 'unavailable', 'failed', 'captured_local'],
