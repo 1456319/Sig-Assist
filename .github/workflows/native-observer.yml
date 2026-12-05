@@ -8,6 +8,8 @@ on:
       - tests/fixtures/FrameworkDesktopFixture.cs
       - scripts/framework-desktop.mjs
       - scripts/smoke-framework-desktop.mjs
+      - scripts/smoke-fullauto-capture.mjs
+      - scripts/smoke-fullauto-owned-capture.mjs
       - scripts/framework-observer.mjs
       - scripts/pilot-journal.mjs
       - scripts/smoke-pilot-journal.mjs
@@ -30,6 +32,10 @@ jobs:
       # MVP checks still verifies the complete integrated prototype separately.
       - name: Verify passive observation and reviewed desktop transfer
         run: node scripts/smoke-framework-desktop.mjs
+      - name: Verify pinned synthetic fixture rendering
+        run: node scripts/smoke-fullauto-capture.mjs
+      - name: Verify owned fixture capture guards (non-interactive)
+        run: node scripts/smoke-fullauto-owned-capture.mjs
   recorder-browser:
     runs-on: windows-latest
     timeout-minutes: 10
