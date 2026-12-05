@@ -157,6 +157,7 @@ All Pass B changes remain strictly passive/synthetic (`writeAttempted: false`, `
 ### 6.2 Clearance for Final Authorized `windows-demo` Packaging Commit
 
 - **CLEARED TO EXECUTE:** Hydrogen is cleared to run the authorized final `windows-demo` rebuild (`npm ci && npm run prototype:package && npm run prototype:check`) in an isolated detached worktree on top of `Prototype-FullAuto` and push the resulting packaging commit (`windows-demo/Sig-Assist-Windows-Demo.zip` + `windows-demo/Sig-Assist-Windows-Demo/BUILD.json`) so both `MVP checks` and `Native observer check / recorder-browser` (`build-identity.mjs`) turn green for the Stage 4 pre-equipment checkpoint.
+
 ---
 
 ## 7. Stage 4 Pre-Equipment Checkpoint Co-Sign & 10-Item Collaborative Queue Completion Summary (Neon — 2026-12-05)
