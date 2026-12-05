@@ -168,8 +168,10 @@ export const workQueueMessageTypes = Object.freeze(["NewRx","RenewalRequest","Ch
 function queueScope(raw, role, values) {
   const direct = Object.hasOwn(raw, role);
   const nested = raw.fields && Object.hasOwn(raw.fields, role);
+  // An explicit read failure is evidence of an unverified scope, not absence.
+  if ((Array.isArray(raw.unavailable) && raw.unavailable.includes(role)) || raw.unavailableReasons?.[role]) return 'unknown';
   if (!direct && !nested) return undefined;
-  if ((Array.isArray(raw.unavailable) && raw.unavailable.includes(role)) || raw.unavailableReasons?.[role] || direct && nested && raw[role] !== raw.fields[role]) return 'unknown';
+  if (direct && nested && raw[role] !== raw.fields[role]) return 'unknown';
   const value = direct ? raw[role] : raw.fields[role];
   return values.includes(value) ? value : 'unknown';
 }

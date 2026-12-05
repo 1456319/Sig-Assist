@@ -476,10 +476,15 @@ export function sanitizeDryRunTrace(value: unknown): DryRunTrace | undefined {
           f.snapshotCode !== (readFailed ? 'READ_LIMIT' : 'OK') || f.reason !== expectedReason ||
           JSON.stringify(f.roles) !== JSON.stringify(expectedRoles) || JSON.stringify(f.unavailable) !== JSON.stringify(expectedUnavailable)) return undefined;
     }
-    frames.push({ expectedView: sequence[i], observedView: f.observedView, snapshotCode: f.snapshotCode,
+    const canonical: Frame = { expectedView: sequence[i], observedView: f.observedView, snapshotCode: f.snapshotCode,
       identity: f.identity, preview: f.preview, roles: Array.from(new Set<Frame['roles'][number]>(f.roles)), unavailable: Array.from(new Set<Frame['unavailable'][number]>(f.unavailable)), reason: f.reason,
       ...(checkBatch ? { batchComparison: f.batchComparison as Frame['batchComparison'] } : {}), ...(checkWizard ? { wizardGuard: f.wizardGuard as Frame['wizardGuard'] } : {}),
-      ...(scopeChecked ? { workQueueFolder: expectedFolder, workQueueMessageType: expectedType } : {}) });
+      ...(scopeChecked ? { workQueueFolder: expectedFolder, workQueueMessageType: expectedType } : {}) };
+    // Match the bridge's exact deterministic frame contract for new fixtures.
+    // No arbitrary extra frame fields (including raw batch text) survive.
+    if (extensionPresent && (Object.keys(f).length !== Object.keys(canonical).length ||
+        Object.keys(canonical).some(key => JSON.stringify(f[key]) !== JSON.stringify(canonical[key as keyof Frame])))) return undefined;
+    frames.push(canonical);
   }
   const final = frames[frames.length - 1];
   if (extensionPresent) {

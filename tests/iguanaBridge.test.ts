@@ -76,6 +76,23 @@ describe('local read-only bridge', () => {
             expect((await post('/connector/fullauto/gap', { ...report, dryRunTrace: falsePage })).status).toBe(400);
           }
         }
+    const matching = { ...input, expectedBatch: 'fixture_a', priorSessionBatch: 'fixture_a', priorFacilityScope: 'same_facility' };
+    for (const [patch, reason] of [
+      [{ policy: 'unknown' }, 'CUTOFF_POLICY_UNKNOWN'],
+      [{ fault: 'modal' }, 'FOCUS_OR_MODAL'],
+      [{ fault: 'unknown_screen' }, 'UNSUPPORTED_PAGE'],
+      [{ fault: 'read_limit' }, 'READ_FAILED'],
+      [{ fault: 'order_changed' }, 'IDENTITY_CHANGED'],
+      [{ fault: 'missing_field' }, 'BATCH_MISMATCH'],
+      [{ orderClass: 'paxit_future' }, 'ORDER_CLASS_REVIEW_REQUIRED'],
+      [{ workQueueFolder: 'Pending' }, 'WORK_QUEUE_SCOPE_BLOCKED'],
+    ] as const) {
+      const trace = runFullAutoFixtureDryRun({ ...matching, ...patch });
+      expect(trace).toMatchObject({ state: 'held', reason, writeAttempted: false, writeUncertain: false });
+      expect(sanitizeDryRunTrace(trace)).toEqual(trace);
+    }
+    const ready = runFullAutoFixtureDryRun(matching);
+    expect(sanitizeDryRunTrace({ ...ready, frames: ready.frames.map((frame: object) => ({ ...frame, rawBatch: 'PRIVATE-CANARY' })) })).toBeUndefined();
     expect(runFullAutoFixtureDryRun({ ...input, priorFacilityScope: 'same_facility' })).toBeNull();
     expect(runFullAutoFixtureDryRun({ ...input, priorSessionBatch: 'PRIVATE-CANARY' })).toBeNull();
     expect(desktop).not.toHaveBeenCalled();

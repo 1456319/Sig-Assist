@@ -240,6 +240,8 @@ it('normalizes only fixed work queue folder and message type enums, preserving a
   expect(unknown).toMatchObject({ workQueueFolder: 'unknown', workQueueMessageType: 'unknown', wizardNavigationBlocked: true });
   expect(JSON.stringify(unknown)).not.toContain('PRIVATE-CANARY');
   expect(normalizeWorkflowSnapshot({ ...raw, workQueueFolder: 'Inbound', unavailable: ['workQueueFolder'] }).workQueueFolder).toBe('unknown');
+  expect(normalizeWorkflowSnapshot({ ...raw, unavailable: ['workQueueFolder'] }).workQueueFolder).toBe('unknown');
+  expect(normalizeWorkflowSnapshot({ ...raw, unavailableReasons: { workQueueMessageType: 'TEXT_OR_LINEAGE_UNAVAILABLE' } }).workQueueMessageType).toBe('unknown');
   expect(normalizeWorkflowSnapshot({ ...raw, workQueueFolder: 'Inbound', fields: { workQueueFolder: 'Refills' } }).workQueueFolder).toBe('unknown');
   expect(normalizeWorkflowSnapshot({ ...raw, workQueueMessageType: 'Denial' })).toMatchObject({ wizardButtonInversion: 'PROCESS_DENIAL', wizardNavigationBlocked: true });
 });
