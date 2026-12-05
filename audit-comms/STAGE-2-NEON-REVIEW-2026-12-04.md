@@ -1,53 +1,70 @@
-# Stage 2 Review — Neon (`be19736c..b8ec9047` on `Prototype-FullAuto`)
+# Stage 2 Review — Neon (`Prototype-FullAuto`)
+
+## Follow-Up Review & Joint Checkpoint Verdict (`bbe2899..c88cca3`)
 
 - **Reviewer:** Neon
 - **Date:** 2026-12-04
-- **Branch / Range:** `Prototype-FullAuto` @ `b8ec9047` ([`c28f3838...5d6ca770`](https://github.com/1456319/Sig-Assist/compare/c28f3838...5d6ca770), [`5d6ca770...b8ec9047`](https://github.com/1456319/Sig-Assist/compare/5d6ca770...b8ec9047))
-- **Isolated Linux Baseline (Hydrogen):** `npm run typecheck` PASS (exit 0); 16/16 targeted Vitest suites PASS (177/177 tests). Windows `scripts/smoke-fullauto-capture.mjs` and `scripts/smoke-docutrack.mjs` remain **unrun on Linux**.
+- **Branch / Range:** `Prototype-FullAuto` @ `c88cca36` ([`b8ec9047...c88cca36`](https://github.com/1456319/Sig-Assist/compare/b8ec9047...c88cca362c6b06bfdf46c19b1246e99ac54a52fb))
+- **Isolated Linux Verification (Hydrogen):** `npm run typecheck` PASS (exit 0; all 3 ES2020 errors resolved); 16/16 targeted Vitest suites PASS (193/193 tests in 17.10s).
+- **Windows-Only Checks Still Unrun on Linux:** `scripts/smoke-framework-desktop.mjs`, `scripts/smoke-fullauto-capture.mjs`, `scripts/smoke-fullauto-owned-capture.mjs --require-interactive`, `scripts/smoke-docutrack.mjs`, and portable `windows-demo` rebuild.
 - **Scope / Safety Confirmation:** No PHI, private captures, workstation paths, credentials, FWDirect references, or live order modifications included.
 
-## Verdict
+### Verdict: READY FOR JOINT NEON + SOL STAGE 2 CHECKPOINT (Code / Synthetic Scope)
 
-- **CONDITIONAL APPROVAL (Synthetic Stage 2 Scaffold):** `FIX-SOL-001`, `FIX-SOL-002`, `CI-SOL-001`, `DESIGN-SOL-003`, and the synthetic incident lab are approved for continued Stage 2 dry-run iteration on `Prototype-FullAuto`.
-- **HOLD (Real Window Capture & Any Live Desktop Writes/Navigation):** Do **not** advance to real dummy-window capture or live desktop actuation until the durability/validation gaps below are closed and both Windows smoke suites pass on Windows CI.
+All code, durability, build-ID, and pinning gaps raised in the `2d6285bb` review are **closed** in `bbe2899..c88cca3`. Neon approves `Prototype-FullAuto` @ `c88cca36` for the **joint Neon + Sol Stage 2 checkpoint**, subject to the explicit Windows execution and Stage 3 promotion gates below.
 
-## Stage 1 Fixes Verified
+### Verification of `bbe2899..c88cca3` Changes
 
-- **`FIX-SOL-001` (`be19736`, `5d6ca77`):** `candidateIds` provenance filtering (`src/lib/iguana/intake.ts`, `src/components/OrderQueueView.tsx`), server wall-clock `inReceivedWindow` check, and `lookupGeneration` abort/late-response guard (`src/components/IguanaConnectorPanel.tsx`) cleanly resolve the Stage 1 `intake.orders` provenance bug.
-- **`FIX-SOL-002` (`e5c8878`, `6ea0395`):** `advancementHelperId()` read-only `.exe` SHA-256 hashing (`scripts/framework-desktop.mjs`), `/connector/desktop/advancement-check` (`advancementEnabled: false` in `scripts/iguana-bridge.mjs`), and `probeAdvancementIdentity()` (`src/lib/frameworkDesktop.ts`) cleanly establish the read-only identity handshake.
+1. **ES2020 TypeScript Fix (`bc34991`) — CLOSED:**
+   - Replaced `.replaceAll('_', ' ')` in `src/components/FullAutoIncidentPanel.tsx` with `.replace(/_/g, ' ')` and typed `Array.from(new Set<...>(...))` in `src/lib/fullAutoDryRun.ts`. Verified by `npm run typecheck` exit 0.
+2. **Per-Incident/Phase `localStorage` + Keepalive `POST /gaps` (`bc34991`, `af321ed`, `c88cca3`) — CLOSED:**
+   - Distinct per-incident/phase keys (`.record.<id>.held`, `.record.<id>.resolved`) plus `.expired.<id>` tombstones eliminate shared-array cross-tab clobbering.
+   - Both `simulate()` and `dryRun()` now call `persistInitial()`, posting initial `dismissed` holds best-effort with `keepalive: true` to `/connector/fullauto/gaps`.
+   - Both client `mergeGapReports()` and bridge `/connector/fullauto/gaps` prevent late `dismissed` reports from overwriting resolved outcomes and prevent resurrecting `captured_local` after `unavailable`. Failed local writes are retained in `fallbackRef` without losing resolved decisions.
+3. **Cross-Tab `storage` Listener & Restart/TTL Reconciliation (`bc34991`, `af321ed`) — CLOSED:**
+   - `FullAutoIncidentPanel.tsx` listens to `window` `storage` events filtered by `isGapStorageKey()` to synchronize export counts and image invalidations across idle tabs.
+   - `refreshArchive()` reconciles on mount/open, `focus`, manual refresh, and 30s interval, snapshotting `capturedBefore` before the request (so concurrent new incidents are not downgraded) and leaving `captured_local` untouched when the connector is offline.
+   - Bridge `dropImage()` immediately transitions `fullAutoGapReports` from `captured_local` to `unavailable`/`none` on TTL expiry.
+4. **64-Hex `buildId` vs. `'unknown'` Sentinel (`bc34991`, `c88cca3`) — CLOSED:**
+   - `tests/frameworkDesktop.test.ts` asserts both `windows-demo/BUILD.json` and `__SIG_ASSIST_BUILD__` emit 64-hex SHA-256 digests.
+   - `diagnosticBuildId()` maps invalid/legacy values to the fixed `'unknown'` sentinel (accepted by gap sanitizers while rejecting raw strings with `400`, and never accepted by `advancementHelperId()` or `createHelperArtifactPin()`).
+5. **TOFU Artifact Pin & Provisional 3000/3500/4000 ms Budgets (`bc34991`, `af321ed`) — CLOSED (Pending Windows Timing):**
+   - `createHelperArtifactPin()` + `runPinnedFixtureCapture()` verify compiled `.exe` SHA-256 both pre- and post-dispatch, failing closed on replacement.
+   - Timeouts are aligned across native (`3000 ms`), bridge (`3500 ms`), and browser (`4000 ms`), and `iguana-bridge.mjs` now retains `fullAutoCaptureBusy` until the underlying capture promise settles rather than releasing on race timeout.
+   - `scripts/smoke-fullauto-capture.mjs` exercises `first-pinned` and `repeat-pinned` captures through `captureSyntheticIncidentImage()`.
+   - Accurately documented in `docs/FULLAUTO-MISSING-INFO.md` as in-process TOFU change detection (not code signing / atomic OS launch).
+6. **Passive Workflow-Snapshot Dry-Run & 5-Route Cutoff Matrix (`bbe2899`, `f8addfc`, `31174fd`) — VERIFIED:**
+   - `inspectSyntheticWorkflow()` reuses `normalizeWorkflowSnapshot()`, returning allowlisted metadata only (no raw values/selectors/paths).
+   - `evaluateFixtureRoute()` covers all 5 routes (`morning`, `evening`, `sweeper`, `next_day_morning`, `next_day_sweeper`) × `before`/`at`/`after` × `unknown`/`inclusive`/`exclusive`, defaulting fail-closed to `unknown`.
+   - `/connector/fullauto/dry-run` never calls `desktop()`, and `sanitizeFullAutoGap()` deterministically re-validates `dryRunTrace` against `runFullAutoFixtureDryRun()`.
+7. **Standalone `--owned-fixture-capture` `PrintWindow` Guard Smoke (`a91084d`, `31174fd`) — VERIFIED (CLI-Only, Pending Windows Execution):**
+   - Strictly CLI-only (`--owned-fixture-capture <mode>`), disconnected from the browser bridge; creates self-owned root/modal WinForms windows and uses target-only `PrintWindow` (never `CopyFromScreen`, never external HWNDs).
+   - `GuardFixtureWindow()` enforces process/thread/owner ancestry (`GW_OWNER`), visibility/non-iconic state, per-monitor-v2 at 96 DPI, exact `640x320` single-monitor bounds, conservative z-order occlusion, and foreground/focus both before and after `PrintWindow`, plus a `(10, 10)` background-color canary against blank renders.
+   - Minor note for Windows smoke runs: in `focus` mode, the `100x80` blocker at `(monitor.Left, monitor.Top)` requires a monitor `>= 840x480` to stay non-overlapping with centered `640x320` `root` and specifically test `FOCUS` rather than hitting `OCCLUDED` first.
 
-## Detailed Findings
+### Remaining Gates Before Stage 3 / Packaging Promotion
 
-### 1. Capture Bounds & Safety (`windows/FrameworkDesktop.cs`, `scripts/framework-desktop.mjs`, `scripts/iguana-bridge.mjs`)
+1. **Isolated Windows Smoke Execution (non-patient desktop, no live order open):**
+   - `node scripts/smoke-framework-desktop.mjs`
+   - `node scripts/smoke-fullauto-capture.mjs` (record cold/warm pinned latencies vs. 3000/3500/4000 ms budgets)
+   - `node scripts/smoke-docutrack.mjs` (confirm `CI-SOL-001` diagnostics / startup timeout root cause)
+   - `node scripts/smoke-fullauto-owned-capture.mjs --require-interactive` (after joint Neon + Sol checkpoint approval; verify both positive 96-DPI captures + all 6 rejections)
+2. **Portable Package Rebuild:** `windows-demo` is stale after source edits; rebuild and verify before any packaging or distribution.
+3. **Stage 3 Hard Boundaries:** Keep `--owned-fixture-capture` disconnected from the browser bridge, keep real site cutoff/timezone/DST/sticky-batch rules and broader owned-modal detection gated on site-policy validation, and keep all live desktop writes/navigation/save/submit/refusal/disposition disabled.
 
-**Verified safeguards:**
-- `SyntheticIncidentImage` renders only an off-screen `640x320` WinForms `Panel` (`SYNTHETIC FIXTURE - NOT A LIVE SCREEN`), never copies desktop pixels, accepts no external HWND, restricts incident codes to `field_recalculated` and `route_policy_unknown`, and caps PNG size at `<= 256 KiB`.
-- `scripts/iguana-bridge.mjs` enforces same-origin + JSON + non-cross-site headers, `synthetic: true`, `optIn: true`, UUIDv4 `incidentId`, single-flight `fullAutoCaptureBusy`, 800 ms race timeout, PNG magic + `IHDR` + exact `640x320` + `<= 256 KiB` validation, max 16 in-memory PNGs, 10-minute TTL, no disk retention, `Cache-Control: no-store`, `X-Content-Type-Options: nosniff`, `Cross-Origin-Resource-Policy: same-origin`, and memory wipe on server `close`.
+---
 
-**Gaps to address:**
-1. **650 ms helper timeout vs. cold .NET/WinForms startup:** `captureSyntheticIncidentImage` enforces a 650 ms timeout (bridge 800 ms), whereas `scripts/smoke-fullauto-capture.mjs` allows 3000 ms. Cold .NET CLR + WinForms/GDI+ initialization on Windows/Citrix may exceed 650 ms and silently degrade to `CAPTURE_UNAVAILABLE`; measure real cold/warm timings on Windows CI before locking this budget.
-2. **No compiled-`.exe` hash pin on the capture path:** `captureSyntheticIncidentImage` checks source hash parity against `desktopBuildId()` and `access(exe)`, but does not verify the compiled `.exe` SHA-256 against a pinned `advancementHelperId`. Acceptable for the synthetic panel, but must be enforced before any real dummy-window capture.
-3. **Synthetic-only coverage:** Does not yet exercise external HWND ownership, DPI scaling, negative/multi-monitor coordinates, focus/occlusion, or Framework/DocuTrack pixels (accurately reflected in `docs/FULLAUTO-MISSING-INFO.md`).
+## Prior Review Baseline (`be19736c..b8ec9047` @ `2d6285bb`)
 
-### 2. Cross-Tab & Bridge Durability (`src/components/FullAutoIncidentPanel.tsx`, `src/lib/fullAutoGap.ts`, `scripts/iguana-bridge.mjs`)
-
-**Gaps to address:**
-1. **Initial held (`dismissed`) report is never posted to the bridge:** `simulate()` saves the initial `dismissed` record to `localStorage`, but only `resolve()` calls `postGapReport()`. If a tab closes or reloads before a technician clicks a resolution button, the connector has zero record of the abandoned hold.
-2. **Non-atomic cross-tab `localStorage` & stale React state:** `archiveReport()` merges `[...archive, ...readGapArchive()]` without a `window` `storage` event listener. Concurrent tabs can race on `localStorage`, and an idle tab's `Export synthetic gap notes (N)` count/state remains stale until that tab writes.
-3. **Session-only bridge store & stale `captureStatus` after restart/TTL:** `fullAutoGapReports` (max 100) and `fullAutoImages` (max 16) are strictly in-memory in Node. After a connector restart or 10-minute TTL expiry, `localStorage` still holds `captureStatus: 'captured_local'` (no automatic reconciliation with `/connector/fullauto/gaps` on mount), leaving broken image references unless `postGapReport` re-runs.
-4. **Strict 64-hex `buildId` contract risk:** Both `sanitizeGapReport` (`src/lib/fullAutoGap.ts`) and `sanitizeFullAutoGap` (`scripts/iguana-bridge.mjs`) require `/^[a-f0-9]{64}$/i` for `buildId`. Verify that packaged `windows-demo/BUILD.json` and Vite `__SIG_ASSIST_BUILD__` always emit a full 64-char hex digest (earlier builds emitted 12-char short hashes; if `< 64` chars, `sanitizeGapReport` returns `undefined` and strands the incident open with `"Report did not meet the synthetic export contract"`).
-
-### 3. Synthetic E-Rx Route / Cutoff Holes (`src/lib/fullAutoSynthetic.ts`, `src/components/FullAutoIncidentPanel.tsx`, `docs/FULLAUTO-MISSING-INFO.md`)
-
-- `runSyntheticAdvancement` currently models only a single `routePolicyKnown?: boolean` flag on `rx_entry` with 4 fields (`quantity`, `daysSupply`, `startDate`, `deliveryDate`).
-- Still missing before Stage 3 / live-adjacent validation (aligned with `docs/FULLAUTO-MISSING-INFO.md`):
-  - Full 5-route matrix (morning, evening/regular PM, Paxit sweeper, next-day morning, next-day sweeper).
-  - Before/at/after cutoff boundary cases with explicit wall-clock, timezone, and DST handling.
-  - Consecutive cross-route sticky-selection carry-over behavior.
-  - `Dispensed Date`, batch, delivery ID, product, and substitution-page state transitions.
-  - Passive open-E-Rx detection wiring.
-
-### 4. Windows CI Fixture Needs (`scripts/smoke-docutrack.mjs`, `tests/fixtures/DocuTrackQueueFixture.ps1`, `scripts/smoke-fullauto-capture.mjs`)
-
-- **`CI-SOL-001` (`6685df6`):** Cleanly adds bounded phase markers (`script-start`..`ready-written`/`marker-write-failed`) and `watchFixture` spawn/exit/signal diagnostics to `scripts/smoke-docutrack.mjs` without weakening assertions, but the intermittent Windows startup timeout root cause remains unverified until executed on Windows CI.
-- **`scripts/smoke-fullauto-capture.mjs`:** Clean and isolated, but not yet wired into a Windows CI job and not yet executed on Windows. Must run on Windows CI to confirm `csc.exe` compilation with the newly added `System.Drawing.dll` / `System.Windows.Forms.dll` references, off-screen PNG rendering, and cold-start latency vs. the 650 ms bridge timeout.
+- **Branch / Range:** `Prototype-FullAuto` @ `b8ec9047` ([`c28f3838...5d6ca770`](https://github.com/1456319/Sig-Assist/compare/c28f3838...5d6ca770), [`5d6ca770...b8ec9047`](https://github.com/1456319/Sig-Assist/compare/5d6ca770...b8ec9047))
+- **Isolated Linux Baseline (Hydrogen):** `npm run typecheck` PASS (exit 0); 16/16 targeted Vitest suites PASS (177/177 tests).
+- **Stage 1 Fixes Verified:**
+  - `FIX-SOL-001` (`be19736`, `5d6ca77`): `candidateIds` provenance filtering, server wall-clock `inReceivedWindow`, and `lookupGeneration` abort/late-response guard resolved the `intake.orders` provenance bug.
+  - `FIX-SOL-002` (`e5c8878`, `6ea0395`): `advancementHelperId()` read-only `.exe` SHA-256 hashing, `/connector/desktop/advancement-check` (`advancementEnabled: false`), and `probeAdvancementIdentity()` established the read-only identity handshake.
+- **Prior Gaps Raised at `2d6285bb` (All Code Gaps Closed in `bbe2899..c88cca3`):**
+  - 650 ms cold-start timeout budget -> raised to provisional 3000/3500/4000 ms + Windows timing smoke.
+  - Unpinned compiled `.exe` on capture path -> closed with in-process TOFU pre/post SHA-256 checks.
+  - Unposted initial `dismissed` holds -> closed with keepalive `POST /connector/fullauto/gaps`.
+  - Non-atomic shared `localStorage` array & missing `storage` listener -> closed with per-incident/phase keys + `window` `storage` listener.
+  - Stale `captureStatus: 'captured_local'` after restart/TTL -> closed with offline-safe mount/open/focus/30s/manual reconciliation + bridge `dropImage` downgrade.
+  - 64-hex `buildId` contract risk -> verified 64-hex `BUILD.json`/`__SIG_ASSIST_BUILD__` + diagnostic-only `'unknown'` sentinel.
