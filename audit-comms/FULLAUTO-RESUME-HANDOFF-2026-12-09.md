@@ -17,7 +17,7 @@ Work resumed from `b1c2fc38` with synthetic connector and browser fixtures. The 
 ## Next reviewer passes
 
 1. Review the exact approval changes and Receive-time guard on branch HEAD. Compare the shared extraction rules with approved workstation observations if they become available. Look for unsupported real labels and ensure they remain manual until mapped.
-2. Reproduce LOV-C-004 (diagnosis provenance in dataset replay), then continue the remaining [Phase 1 findings](https://sigassistbackup.slack.com/archives/C0CNDMCJK6G/p1796583015772039). Findings outside the three reproduced above still need their own evidence.
+2. Design and review a fix for LOV-C-004 (reproduced below), then continue the remaining [Phase 1 findings](https://sigassistbackup.slack.com/archives/C0CNDMCJK6G/p1796583015772039). Findings outside the three reproduced above still need their own evidence.
 3. Verify current Windows CI and portable ZIP parity. Offline passing results don't establish deployed Framework behavior or authorize live navigation.
 
 Regression files: `tests/reviewSessionReconnect.test.tsx`, `tests/splitApprovalSource.test.tsx`, and `tests/erxTimeFallback.test.tsx`.
@@ -27,4 +27,10 @@ Regression files: `tests/reviewSessionReconnect.test.tsx`, `tests/splitApprovalS
 - Baseline failures observed for all three findings before their fixes. The approval patch and Received-time patch were checkpointed separately.
 - Final Linux verification: typecheck and build passed, ESLint reported zero errors and one existing warning, and the full suite passed 1,708 tests across 123 files.
 - Rebuilt portable package v0.1.42 (`98d494a18b6f`), verified the packaged HTML, manifest and ZIP contents. The shared context module is shipped in the connector ZIP and copied by the bootstrap smoke.
-- Check GitHub Actions for Windows results on the exact commit carrying this package. No real order feed, Framework workstation, or site policy was exercised.
+- Exact package and code commit: [`4d16373d`](https://github.com/1456319/Sig-Assist/commit/4d16373d7731e00317c762ba16878fe75a96fb88). See [MVP checks](https://github.com/1456319/Sig-Assist/actions/runs/48458102756) and [native observer checks](https://github.com/1456319/Sig-Assist/actions/runs/48458102856) for platform status. No real order feed, Framework workstation, or site policy was exercised.
+
+## LOV-C-004 follow-up: reproduced, fix open
+
+In a temporary jsdom test on the packaged code, the existing synthetic NewRx fixture supplied directions without an indication and a separate primary diagnosis. The normal translator included the diagnosis, and `orderDatasetInput` omitted the description. Replaying matching synthetic `source_received` and accepted `technician_confirmed` rows without that context translated the order without the diagnosis and scored `literalFinalMatch: false`. This is a replay-input gap, not a change to the technician-reviewed instructions. No production export was used.
+
+Acceptance for a future fix: distinguish older exports with unknown context from cases with known absence; exclude cases whose required context cannot be reconstructed from the match denominator. Review a bounded provenance signal before considering any expansion of exported data. Preserve current translation behavior and old export readability.
