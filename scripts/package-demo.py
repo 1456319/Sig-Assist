@@ -17,7 +17,7 @@ subprocess.run(['node', str(demo.parent / 'scripts' / 'build-identity.mjs')], ch
 if (args.site_profile or args.pilot_log_location or args.workstation_update) and args.output.resolve().is_relative_to(demo.parent):
     parser.error("Write site-specific distributions outside the repository.")
 files = ["Start-Sig-Assist.bat", "Start-Sig-Assist.cmd", "Start-Iguana-Connector.bat", "index.html", "BUILD.json",
-         "iguana-bridge.mjs", "framework-desktop.mjs", "pilot-journal.mjs", "framework-observer.mjs", "FrameworkDesktop.cs", "TECHNICIAN-FEEDBACK.md", "TEMPORARY-INTENSIFIED-LOGGING.md", "SIG-DATASET.md"]
+         "iguana-bridge.mjs", "framework-desktop.mjs", "framework-erx-context.mjs", "pilot-journal.mjs", "framework-observer.mjs", "FrameworkDesktop.cs", "TECHNICIAN-FEEDBACK.md", "TEMPORARY-INTENSIFIED-LOGGING.md", "SIG-DATASET.md"]
 if args.site_profile:
     files.extend(["README.txt", "IGUANA-CONNECTOR.md", "FRAMEWORK-DESKTOP.md", "DOCUTRACK-EDC.md",
                   "DESKTOP-RECOVERY-2026-10-04.md", "TRANSLATOR-2026-10-04.md", "TRANSLATOR-2026-11-09.md"])
@@ -33,6 +33,7 @@ sources = {
     "Start-Sig-Assist.cmd": demo.parent / "windows" / "Start-Sig-Assist.cmd",
     "iguana-bridge.mjs": demo.parent / "scripts" / "iguana-bridge.mjs",
     "framework-desktop.mjs": demo.parent / "scripts" / "framework-desktop.mjs",
+    "framework-erx-context.mjs": demo.parent / "scripts" / "framework-erx-context.mjs",
     "FrameworkDesktop.cs": demo.parent / "windows" / "FrameworkDesktop.cs",
     "FRAMEWORK-DESKTOP.md": demo.parent / "docs" / "FRAMEWORK-DESKTOP.md",
     "DESKTOP-RECOVERY-2026-10-04.md": demo.parent / "docs" / "DESKTOP-RECOVERY-2026-10-04.md",

@@ -258,3 +258,39 @@ describe('Framework WorkQueueView Received-time fallback', () => {
     expect(screen.queryByLabelText('Final SIG · editable, uppercase')).toBeNull();
   });
 });
+
+describe('Received-time lookup scope', () => {
+  const firstReceived = '12/02/2026 04:20:01';
+  const secondReceived = '12/02/2026 06:40:01';
+  const control = (name: string, value: string) => ({ automationId: 'PART_Editor', name, value, inOpenErx: true });
+  const diagnostics = {
+    windows: [{ openErx: true, controls: [
+      control('MessageReceivedTextbox', firstReceived),
+      control('MessageReceivedTextbox', secondReceived),
+    ] }],
+  };
+
+  it('preserves conflicting Received context through the bridge', async () => {
+    const session = createDesktopSession({ run: async () => ({ ok: true, pons: [], openErxWindows: 1, diagnostics }) });
+    expect(await session('detect')).toMatchObject({ erxContext: { ambiguous: true } });
+  });
+
+  it.each([
+    ['conflicting legacy diagnostics', { erxContext: { messageReceived: firstReceived }, diagnostics }, /conflicting E-Rx context/],
+    ['wrong message type', { erxContext: { messageReceived: firstReceived, messageType: 'CancelRx' } }, /is not a new prescription/],
+    ['wrong folder', { erxContext: { messageReceived: firstReceived, messageType: 'NewRx', currentFolder: 'Refills' } }, /folder is outside/],
+  ])('leaves %s to manual lookup', async (_scenario, evidence, reason) => {
+    const fetcher = vi.fn(async (url: string) => new Response(JSON.stringify(url.endsWith('/detect')
+      ? { ok: true, pons: [], openErxWindows: 1, ...evidence }
+      : { ok: true, body: '<export/>', status: 200 })));
+    vi.stubGlobal('fetch', fetcher);
+    render(<Harness />);
+    fireEvent.click(screen.getByRole('button', { name: 'Detect open E-Rx' }));
+    await screen.findByText(reason);
+    expect(fetcher.mock.calls.map(([url]) => url)).toEqual(['/connector/desktop/detect']);
+
+    fireEvent.change(screen.getByRole('textbox', { name: /PON, patient reference/ }), { target: { value: 'SYN-LOOKUP' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Find E-Rx' }));
+    await waitFor(() => expect(fetcher).toHaveBeenCalledTimes(2));
+  });
+});

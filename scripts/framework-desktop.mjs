@@ -1,3 +1,4 @@
+import { extractErxContext } from './framework-erx-context.mjs';
 import { execFile } from 'node:child_process';
 import { readFile, mkdir, access } from 'node:fs/promises';
 import { createHash, randomUUID } from 'node:crypto';
@@ -215,59 +216,6 @@ function validDraftValue(field, value) {
   const pattern = field === 'quantity' || field === 'daysSupply'
     ? /^[0-9]+(?:[.,][0-9]+)?$/ : /^[0-9]{2}\/[0-9]{2}\/[0-9]{4}$/;
   return pattern.test(value) && !/[\r\n]/.test(value);
-}
-function cleanContextValue(value) {
-  return typeof value === 'string' && value.trim() && value.trim().length <= 64 && !/[\x00-\x1f]/.test(value) ? value.trim() : undefined;
-}
-function extractFacilityCodeFromTitle(title) {
-  if (typeof title !== 'string' || !title.trim()) return undefined;
-  const matches = [...title.matchAll(/\(([A-Za-z0-9_-]{2,20})\)/g)];
-  for (let i = matches.length - 1; i >= 0; i--) {
-    const code = matches[i][1].trim();
-    if (code.length >= 2 && /[A-Za-z]/.test(code)) return code;
-  }
-  return undefined;
-}
-function openErxControlValue(controls, targetName) {
-  const target = targetName.toLowerCase();
-  const matches = (Array.isArray(controls) ? controls : []).filter(control =>
-    control && !control.hidden && !control.offscreen && !control.inTriage && control.inOpenErx
-    && cleanContextValue(control.value)
-    && (String(control.name ?? '').toLowerCase() === target || String(control.automationId ?? '').toLowerCase() === target));
-  const partEditor = matches.find(control => control.automationId === 'PART_Editor');
-  return cleanContextValue((partEditor ?? matches[0])?.value);
-}
-export function extractErxContext(result) {
-  const direct = result?.erxContext;
-  if (direct && typeof direct === 'object' && !Array.isArray(direct)) {
-    const messageReceived = cleanContextValue(direct.messageReceived);
-    const messageType = cleanContextValue(direct.messageType);
-    const currentFolder = cleanContextValue(direct.currentFolder);
-    const facilityCode = cleanContextValue(direct.facilityCode);
-    if (messageReceived || messageType || currentFolder || facilityCode) {
-      return {
-        ...(messageReceived ? { messageReceived } : {}),
-        ...(messageType ? { messageType } : {}),
-        ...(currentFolder ? { currentFolder } : {}),
-        ...(facilityCode ? { facilityCode } : {}),
-      };
-    }
-  }
-  const windows = Array.isArray(result?.diagnostics?.windows) ? result.diagnostics.windows : [];
-  const open = windows.filter(window => window?.openErx);
-  if (open.length !== 1) return undefined;
-  const window = open[0];
-  const messageReceived = openErxControlValue(window.controls, 'MessageReceivedTextbox');
-  const messageType = openErxControlValue(window.controls, 'MessageTypeTextbox');
-  const currentFolder = openErxControlValue(window.controls, 'CurrentFolder');
-  const facilityCode = extractFacilityCodeFromTitle(window.title ?? result?.entryWindow?.title);
-  if (!messageReceived && !messageType && !currentFolder && !facilityCode) return undefined;
-  return {
-    ...(messageReceived ? { messageReceived } : {}),
-    ...(messageType ? { messageType } : {}),
-    ...(currentFolder ? { currentFolder } : {}),
-    ...(facilityCode ? { facilityCode } : {}),
-  };
 }
 export function createDesktopSession({ run = runDesktopHelper, now = Date.now } = {}) {
   const bindings = new Map(); let busy = false; let entryWindow, observationDone, finishObservation, passiveAction;

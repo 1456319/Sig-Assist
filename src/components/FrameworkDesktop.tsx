@@ -1,3 +1,4 @@
+import { receivedTimeFallbackHold } from '../../scripts/framework-erx-context.mjs';
 import { useState } from 'react';
 import { toast } from 'sonner';
 import { downloadDesktopDiagnostics, frameworkDesktop, rxEntryFields, type FrameworkDetection, type RxEntryField } from '../lib/frameworkDesktop';
@@ -21,7 +22,21 @@ export function FrameworkDetect({ disabled, onStart, onDetected }: { disabled: b
       else {
         setFound(result); onDetected(result);
         const instances = result.entryWindow ? 'Using the remembered Framework entry window. ' : result.instances === undefined ? '' : `${result.instances} Framework instance${result.instances === 1 ? '' : 's'}; ${result.openErxWindows ?? 0} open E-Rx window${result.openErxWindows === 1 ? '' : 's'}. `;
-        setStatus(instances + (result.pon ? `Detected PON ${result.pon}. Select the matching E-Rx below.` : result.pons?.length ? `${result.pons.length} PONs detected. Choose which one to find; sending remains available after review.` : result.openErxWindows && result.erxContext?.messageReceived ? `The open E-Rx was found, but Framework hid its grid cells. Searching Iguana around Received ${result.erxContext.messageReceived}${result.erxContext.facilityCode ? ` (${result.erxContext.facilityCode})` : ''} instead — choose the matching E-Rx below.` : result.openErxWindows ? 'The open E-Rx was found, but its PON could not be read. Export desktop diagnostics or use the search below; sending remains available after review.' : 'No open E-Rx with a readable PON was found. Open the E-Rx wizard and detect again, or use the search below.'));
+        const fallbackHold = receivedTimeFallbackHold(result.erxContext);
+        let message = 'No open E-Rx with a readable PON was found. Open the E-Rx wizard and detect again, or use the search below.';
+        if (result.pon) {
+          message = `Detected PON ${result.pon}. Select the matching E-Rx below.`;
+        } else if (result.pons?.length) {
+          message = `${result.pons.length} PONs detected. Choose which one to find; sending remains available after review.`;
+        } else if (fallbackHold) {
+          message = fallbackHold;
+        } else if (result.openErxWindows && result.erxContext?.messageReceived) {
+          const { messageReceived, facilityCode } = result.erxContext;
+          message = `The open E-Rx was found, but Framework hid its grid cells. Searching Iguana around Received ${messageReceived}${facilityCode ? ` (${facilityCode})` : ''} instead — choose the matching E-Rx below.`;
+        } else if (result.openErxWindows) {
+          message = 'The open E-Rx was found, but its PON could not be read. Export desktop diagnostics or use the search below; sending remains available after review.';
+        }
+        setStatus(instances + message);
       }
     } catch (error) { setStatus(error instanceof Error ? error.message : String(error)); }
     finally { setBusy(false); }
@@ -36,7 +51,7 @@ export function FrameworkDetect({ disabled, onStart, onDetected }: { disabled: b
     {!!evidence && !found?.pon && <button type="button" className={reviewButtonClass} disabled={busy} onClick={() => downloadDesktopDiagnostics(evidence)}>Download PON detection report</button>}
     {found?.entryWindow && <p className="text-xs text-muted-foreground">Entry window: {found.entryWindow.title}. Other Framework windows are ignored.</p>}
     {found?.viewportStatus && <p className="text-sm" role="status">{found.viewportStatus}</p>}
-    {found?.warnings?.filter(warning => !warning.startsWith('Multiple PONs') && !(found?.erxContext?.messageReceived && !found?.pon && !found?.pons?.length && (warning.startsWith('The PON could not be read from an open E-Rx detail grid') || warning.startsWith('The entry window was found, but Framework is not exposing its E-Rx cells')))).map(warning => <p key={warning} role="status" className="text-sm text-amber-600 dark:text-amber-400">{warning}</p>)}
+    {found?.warnings?.filter(warning => !warning.startsWith('Multiple PONs') && !(found?.erxContext?.messageReceived && !receivedTimeFallbackHold(found.erxContext) && !found?.pon && !found?.pons?.length && (warning.startsWith('The PON could not be read from an open E-Rx detail grid') || warning.startsWith('The entry window was found, but Framework is not exposing its E-Rx cells')))).map(warning => <p key={warning} role="status" className="text-sm text-amber-600 dark:text-amber-400">{warning}</p>)}
     {(found?.pons?.length ?? 0) > 1 && <div role="alert" className="text-sm text-amber-600 dark:text-amber-400 space-y-2"><p>Multiple PONs detected. Check the intended order.</p><div className="flex flex-wrap gap-2">{found!.pons!.map(pon => <button type="button" className={reviewButtonClass} key={pon} disabled={disabled || busy} onClick={() => onDetected({ ...found!, pon })}>Find PON {pon}</button>)}</div></div>}
     <details><summary className="text-xs cursor-pointer">Framework detection help</summary>
       <p className="text-xs text-muted-foreground my-2">Run the connector inside the same Windows/Citrix session as Framework. On the first detection, bring your E-Rx entry window forward before returning here. Sig-Assist remembers the first entry window it finds while the connector stays open. Subsequent detections and diagnostics read only that window, even when other Framework instances have E-Rxs open. Choose entry window lets you select or switch it explicitly. Detection stops at the PON; Iguana supplies the directions and administration times. If the PON cannot be read, export desktop diagnostics. The export includes order text.</p>

@@ -1,3 +1,4 @@
+import { receivedTimeFallbackHold } from '../../scripts/framework-erx-context.mjs';
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { toast } from 'sonner';
 import { useReviewSession } from '../hooks/use-review-session';
@@ -244,8 +245,16 @@ export function IguanaConnectorPanel({ onSelect, searchQuery, onSearchChange, on
     <h3 className="font-semibold">Find E‑Rx</h3>
     <div className="mt-3 space-y-3">
       <FrameworkDetect disabled={!canLive || busy || polling || ready === false}
-        onStart={() => { clearCandidates(); onDesktopDetected?.(undefined); }}
-        onDetected={result => { onDesktopDetected?.(result); if (result.pon) { onSearchChange(result.pon); lookup(result.pon, undefined, true); } else if (!result.pons?.length && result.erxContext?.messageReceived) { lookupByReceivedTime(result.erxContext.messageReceived, result.erxContext.facilityCode, 15); } }} />
+        onStart={() => { clearCandidates(); setEmptyTimeFallback(undefined); onDesktopDetected?.(undefined); }}
+        onDetected={result => {
+          onDesktopDetected?.(result);
+          if (result.pon) {
+            onSearchChange(result.pon);
+            lookup(result.pon, undefined, true);
+          } else if (!result.pons?.length && result.erxContext?.messageReceived && !receivedTimeFallbackHold(result.erxContext)) {
+            lookupByReceivedTime(result.erxContext.messageReceived, result.erxContext.facilityCode, 15);
+          }
+        }} />
       <form className="flex flex-wrap items-end gap-2" onSubmit={event => { event.preventDefault(); if (canLive && !busy && !polling && ready !== false && searchQuery.trim()) lookup(searchQuery); }}>
         <label className="flex-1 min-w-56 text-sm space-y-1"><span>PON, patient reference, facility or drug</span>
           <input className={reviewInputClass} value={searchQuery} placeholder="Paste the PON from Framework…" autoComplete="off" disabled={busy && !polling} onChange={event => { clearCandidates(); onSearchChange(event.target.value); setEmptyLookup(undefined); }} />

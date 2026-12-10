@@ -12,4 +12,19 @@ Work resumed from `b1c2fc38` with synthetic connector and browser fixtures. The 
 - **LOV-C-001 reproduced** through the directory-reconnect callback. An approved local row replaced a same-revision folder row carrying an intake hold. The merge now carries holds across the same revision, preserves drafts, and clears single/split approval and copy state. Same-revision source conflicts hold for investigation. Older revision holds do not carry into a newer resolved revision.
 - **LOV-C-005 reproduced** by replaying exact-message diagnosis enrichment at the same revision while the rendered split text stayed identical. Intake cleared approvals but the mounted split card kept its old local approval. The cards now reset on source identity, preserve the technician's persisted draft and require fresh review. Tests cover re-approval.
 
-Continue with LOV-C-002 (conflicting Received reads and non-NewRx context), then LOV-C-004 (dataset diagnosis provenance). See [Phase 1 findings](https://sigassistbackup.slack.com/archives/C0CNDMCJK6G/p1796583015772039). Preserve the distinction between an offline result and real-workstation evidence.
+- **LOV-C-002 reproduced** through the mocked desktop bridge and the normal Detect open E-Rx UI. Conflicting visible Received values could pick the first editor, and explicit CancelRx/refill context still launched a time query. The bridge and browser now share context extraction. They reject conflicting readings while accepting equivalent 12-hour and 24-hour representations. The UI blocks automatic time lookup for explicit unsupported message types or folders, and still allows manual search and exact-PON lookup. Missing type/folder alone remains compatible with older partial snapshots. Verify deployed folder labels and the source of Received time with site evidence.
+
+## Next reviewer passes
+
+1. Review the exact approval changes and Receive-time guard on branch HEAD. Compare the shared extraction rules with approved workstation observations if they become available. Look for unsupported real labels and ensure they remain manual until mapped.
+2. Reproduce LOV-C-004 (diagnosis provenance in dataset replay), then continue the remaining [Phase 1 findings](https://sigassistbackup.slack.com/archives/C0CNDMCJK6G/p1796583015772039). Findings outside the three reproduced above still need their own evidence.
+3. Verify current Windows CI and portable ZIP parity. Offline passing results don't establish deployed Framework behavior or authorize live navigation.
+
+Regression files: `tests/reviewSessionReconnect.test.tsx`, `tests/splitApprovalSource.test.tsx`, and `tests/erxTimeFallback.test.tsx`.
+
+## Verification
+
+- Baseline failures observed for all three findings before their fixes. The approval patch and Received-time patch were checkpointed separately.
+- Final Linux verification: typecheck and build passed, ESLint reported zero errors and one existing warning, and the full suite passed 1,708 tests across 123 files.
+- Rebuilt portable package v0.1.42 (`98d494a18b6f`), verified the packaged HTML, manifest and ZIP contents. The shared context module is shipped in the connector ZIP and copied by the bootstrap smoke.
+- Check GitHub Actions for Windows results on the exact commit carrying this package. No real order feed, Framework workstation, or site policy was exercised.
