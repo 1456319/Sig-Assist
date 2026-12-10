@@ -15,7 +15,9 @@ Use one dummy NewRx for each route and one pair of consecutive dummy orders that
 | Next-day sweeper | No dedicated verified path | Separate entry sequence, batch/delivery options, before/at/after cutoff results, date/supply behavior and exceptions |
 
 - [ ] For each row, document eligible facility, pharmacy, route and order type, source of policy and version, batch ID and label, delivery ID and label, availability and duplicate options, selection priority, and what happens when the expected batch is closed, missing, or already selected.
-- [ ] For each row, record the governing timezone, wall clock, cutoff inclusivity, controlling timestamp, weekends/holidays, DST and midnight handling, future effective dates, reroutes, permissions, and who can override. Replay immediately before, at, and after the cutoff with a test clock.
+**Operator-confirmed cutoff boundary (2026-12-09 ET):** An order received before or exactly at its route's cutoff belongs to the current processing day. An order received strictly after that cutoff is processed the following day. This confirms the comparison, not the clock or a cutoff value. Keep the production decision held until the authoritative receipt timestamp, route-specific cutoffs, timezone and calendar exceptions are verified. Use the inclusive option for the matching offline fixture.
+
+- [ ] For each row, record the governing timezone, authoritative receipt timestamp, cutoff value, weekends/holidays, DST and midnight handling, future effective dates, reroutes, permissions, and who can override. Replay immediately before, at, and after the cutoff with a test clock.
 - [ ] For each row, capture the expected and observed dispensed, start, effective, stop and delivery dates and date coupling. Record quantity, units, package or formulation, days' supply, SIG and administration times before entry, after focus loss, and when re-reading the final draft. Annotate which values were supplied, lerived by Framework, or decided by the technician.
 
 ## Evidence requirements across all routes

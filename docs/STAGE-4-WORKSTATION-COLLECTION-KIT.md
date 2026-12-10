@@ -4,6 +4,8 @@
 
 **Read this first:** Work equipment is not automatically a test environment. Only use a site-authorized, isolated non-production FrameworkLTC/Citrix session with wholly synthetic records, no production queues, no real patient windows and no production credentials. If no such session exists, complete only the standalone fixture and policy interview portions; mark the actual Framework probe BLOCKED. No elevated privileges required by the kit; if the compiler/Node/inspection tool is blocked, stop and record that fact. Do not bypass controls. No live clicks, writes, save, submit, refusal, disposition, patient capture or FWDirect. Any manual screen preparation must be performed by authorized staff on the isolated dummy workflow; never click a consequential action even to demonstrate its label. No scripted changes to the workstation clock or clinical records. No real prescription processing.
 
+**Iguana constraint (2026-12-09 ET).** The operator reported that a workable end-to-end dummy E-Rx feed is unavailable. Orders must originate upstream, and the dummy server cannot reliably represent the scenarios in this kit. For software regressions, replay synthetic connector responses locally with fixture identifiers. No patient creation or named dummy records are needed. Standalone app and Windows fixture results do not verify real Iguana receipt, deployed Framework controls or clinical workflow. Keep the linked workstation evidence items blocked unless an authorized environment and an appropriate evidence path are available.
+
 ## 1. First 10 minutes — establish the boundary and revision
 
 - [ ] Confirm authorized non-production environment, synthetic order data, and a separate clean interactive fixture desktop. Close any real patient/production windows before testing. Do not use a production-connected dummy patient as a substitute for a test system.
@@ -147,6 +149,8 @@ Use UNEXPECTED_OWNED_MODAL or AMBIGUOUS_DIALOGS as a conservative hold; lack of 
 Ask qualified site staff for current approved policy and effective date. Capture a non-identifying site code and reviewer role, approved source reference, and explicit confirmation. Training documents are historical; do not infer cutoffs, fallback routes, dispense quantities, legal validity, or missing flags. Record "unknown" until verified. Test before/at/after with the synthetic clock ordinal or approved isolated test fixtures, not by changing the live clock. Keep the existing synthetic cutoff rules fictional.
 
 ### C1. Five routes
+
+The operator confirmed that receipt at the exact cutoff is in the current processing day. Only strictly later receipt moves to the following day. Record the authoritative receipt timestamp and actual cutoff per route separately. The calendar interpretation and exceptions still need site confirmation.
 
 | Route | Site/route applicability | Authoritative cutoff (local time + inclusive/exclusive) | Clock/time source + TZ ID | Before: expected result | At: expected result | After: expected result | Weekend/holiday/DST/overnight and next eligible route | Reviewer/source/date/status |
 |---|---|---|---|---|---|---|---|---|
