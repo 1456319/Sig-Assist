@@ -1,8 +1,16 @@
 import { orderKey, saveOrder, type OrderSource, type QueueOrder } from '../orderQueue';
 import { finalSig } from '../reviewPolicy';
-import { clinicalMetadataStamp, type DiagnosticSink, type ScriptEvent } from './types';
+import { clinicalMetadataStamp, type DiagnosticSink, type IguanaOrderMetadata, type ScriptEvent } from './types';
 
 export interface IntakeSummary { added: number; revised: number; duplicates: number; cancelled: number; ignored: number; quarantined: number }
+
+function matchesPreviouslyCapturedMetadata(previous: IguanaOrderMetadata, incoming: IguanaOrderMetadata): boolean {
+  return clinicalMetadataStamp(previous) === clinicalMetadataStamp({
+    ...incoming,
+    primaryDiagnosisDescription: previous.primaryDiagnosisDescription === undefined ? undefined : incoming.primaryDiagnosisDescription,
+    structuredSig: previous.structuredSig === undefined ? undefined : incoming.structuredSig,
+  });
+}
 
 export function ingestScriptEvents(
   original: QueueOrder[], events: ScriptEvent[], suggest: (source: OrderSource) => string, emit: DiagnosticSink,
@@ -96,16 +104,18 @@ export function ingestScriptEvents(
     const sameSource = existing && existing.drug === source.drug && existing.directions === source.directions && clinicalMetadataStamp(existing.iguana) === clinicalMetadataStamp(source.iguana);
     const seenId = existing?.iguana?.messageIds.includes(event.messageId);
     const previousMetadata = existing?.iguana;
-    // Older builds omitted this field. Enrich only the exact saved message when
-    // every previously captured clinical field still agrees.
-    const enrichDiagnosis = existing && !existing.cancelled && !existing.intakeHold
-        && previousMetadata?.messageId === event.messageId && previousMetadata.primaryDiagnosisDescription === undefined
-        && event.metadata.primaryDiagnosisDescription !== undefined
+    // Enrich only the exact saved message, comparing every field the old
+    // build had already captured before adding any newly parsed evidence.
+    const diagnosisAdded = previousMetadata?.primaryDiagnosisDescription === undefined
+      && event.metadata.primaryDiagnosisDescription !== undefined;
+    const structuredSigAdded = previousMetadata?.structuredSig === undefined && event.metadata.structuredSig !== undefined;
+    const enrichMetadata = existing && !existing.cancelled && !existing.intakeHold
+        && previousMetadata?.messageId === event.messageId && (diagnosisAdded || structuredSigAdded)
         && existing.drug === source.drug && existing.directions === source.directions
-        && clinicalMetadataStamp(previousMetadata) === clinicalMetadataStamp({ ...event.metadata, primaryDiagnosisDescription: undefined });
-    if (seenId && !sameSource && !enrichDiagnosis) {
+        && matchesPreviouslyCapturedMetadata(previousMetadata, event.metadata);
+    if (seenId && !sameSource && !enrichMetadata) {
       const historical = existing!.previousSources.some(source => source.iguana?.sender === event.sender && source.iguana.messageIds.includes(event.messageId)
-        && source.drug === event.drug && source.directions === event.directions && clinicalMetadataStamp(source.iguana) === clinicalMetadataStamp(event.metadata));
+        && source.drug === event.drug && source.directions === event.directions && matchesPreviouslyCapturedMetadata(source.iguana, event.metadata));
       if (historical) { summary.duplicates++; emit('debug', 'intake.historical.duplicate', 'Historical source replay matched its saved revision; current source retained', details); continue; }
       hold(event, 'Previously imported SCRIPT MessageID changed content. Investigate source, then use Revise source to resolve.');
       summary.quarantined++; emit('error', 'intake.conflict', 'Previously imported SCRIPT MessageID has changed content', details); continue;
@@ -113,7 +123,7 @@ export function ingestScriptEvents(
     if (existing?.cancelled) {
       summary.ignored++; emit('warn', 'intake.cancelled.replay', 'Replay does not reopen a cancelled order', details); continue;
     }
-    if (existing && !sameSource && !enrichDiagnosis) {
+    if (existing && !sameSource && !enrichMetadata) {
       const incomingTime = Date.parse(event.sentTime ?? ''); const previousTime = Date.parse(existing.iguana?.sentTime ?? '');
       if (!Number.isFinite(incomingTime) || !Number.isFinite(previousTime) || incomingTime <= previousTime) {
         if (!Number.isFinite(incomingTime) || !Number.isFinite(previousTime) || incomingTime === previousTime) hold(event, 'Source revision has ambiguous timestamps. Investigate source, then use Revise source to resolve.');
@@ -122,10 +132,12 @@ export function ingestScriptEvents(
     }
     try {
       const metadata = { ...event.metadata, messageIds: [...new Set([...(existing?.iguana?.messageIds ?? []), event.messageId])] };
-      if (enrichDiagnosis) {
-        const enriched = { ...existing, iguana: { ...previousMetadata, primaryDiagnosisDescription: metadata.primaryDiagnosisDescription } };
-        const untouched = !sameSource && !existing.approved && !existing.copied && !Object.keys(existing.subOrderDrafts ?? {}).length
-          && existing.draft === finalSig(suggest(existing));
+      if (enrichMetadata) {
+        const enriched = { ...existing, iguana: { ...previousMetadata,
+          primaryDiagnosisDescription: metadata.primaryDiagnosisDescription, structuredSig: metadata.structuredSig,
+        } };
+        const untouched = !sameSource && existing.draft === finalSig(suggest(existing))
+          && (structuredSigAdded || !existing.approved && !existing.copied && !Object.keys(existing.subOrderDrafts ?? {}).length);
         const draft = untouched ? finalSig(suggest(enriched)) : existing.draft;
         orders = orders.map(order => order.id === id ? {
           ...enriched, draft,
@@ -136,7 +148,8 @@ export function ingestScriptEvents(
         } : order);
         accept(id, event.messageId);
         summary.duplicates++;
-        emit('debug', 'intake.diagnosis.enriched', 'Read primary diagnosis description from an exact saved message', details);
+        if (diagnosisAdded) emit('debug', 'intake.diagnosis.enriched', 'Read primary diagnosis description from an exact saved message', details);
+        if (structuredSigAdded) emit('debug', 'intake.structured_sig.enriched', 'Read structured SIG boundaries from an exact saved message', details);
         continue;
       }
       if (sameSource) {

@@ -1,3 +1,4 @@
+import { readStructuredSig } from './structuredSig';
 import type { DiagnosticSink, IguanaLog, ScriptEvent } from './types';
 
 const local = (element: Element) => element.localName.toLowerCase();
@@ -134,6 +135,7 @@ export function parseScriptLog(log: IguanaLog, emit: DiagnosticSink): ScriptEven
         primaryDiagnosisDescription: kind.toLowerCase() === 'newrx'
           ? (medication && value(medication, 'Diagnosis/Primary/Description')) ?? null
           : undefined,
+        structuredSig: kind.toLowerCase() === 'newrx' && medication ? readStructuredSig(medication) : undefined,
         instructionFacts: facts, channel: log.channel, logId: log.logId, position: log.position,
       };
       const event: ScriptEvent = {

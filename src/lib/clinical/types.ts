@@ -9,6 +9,7 @@ export interface InboundOrder {
   readonly defaultSigTemplate?: string;
   readonly indication?: string;
   readonly primaryDiagnosisDescription?: string | null;
+  readonly structuredSig?: IguanaOrderMetadata['structuredSig'];
   readonly sourceFormat: 'ncpdp_xml' | 'manual_text' | 'hl7';
   readonly traceId?: string;
 }

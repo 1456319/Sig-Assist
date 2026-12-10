@@ -58,6 +58,7 @@ export function OrderQueueView() {
   const selectedDrug = selected?.drug;
   const selectedDefaultSig = selected?.defaultSig;
   const selectedDiagnosis = selected?.iguana?.primaryDiagnosisDescription;
+  const selectedStructuredSig = selected?.iguana?.structuredSig;
   const parsed = useMemo(() => selectedDirections === undefined ? undefined : translateFreeTextSig(selectedDirections, { drug: selectedDrug ?? '', defaultSig: selectedDefaultSig }), [selectedDirections, selectedDrug, selectedDefaultSig]);
   function getOrderTraceId(order: QueueOrder): string {
     return `ORD_${order.id}_R${order.revision}`;
@@ -73,15 +74,17 @@ export function OrderQueueView() {
       rawProse: selected.directions,
       defaultSigTemplate: selected.defaultSig,
       primaryDiagnosisDescription: selectedDiagnosis,
+      structuredSig: selectedStructuredSig,
       sourceFormat: 'manual_text',
       traceId
     }, { exclusions });
-  }, [selected, selectedDiagnosis, exclusions]);
+  }, [selected, selectedDiagnosis, selectedStructuredSig, exclusions]);
+  const structuredSplit = selectedStructuredSig?.relationship === 'AND' && (clinicalResult?.subOrders.length ?? 0) > 1;
   const selectedScaleBudget = selected ? orderScaleBudget(selected, clinicalResult) : undefined;
   const baselineSig = useMemo(() => selectedDirections === undefined ? undefined : getCachedClinicalSig({
     id: selected?.id || 'dataset-baseline', pon: selected?.pon || '', drugName: selectedDrug || '', rawProse: selectedDirections,
-    defaultSigTemplate: selectedDefaultSig, primaryDiagnosisDescription: selectedDiagnosis, sourceFormat: 'manual_text',
-  }).primarySig, [selectedDirections, selectedDrug, selectedDefaultSig, selectedDiagnosis, selected?.id, selected?.pon]);
+    defaultSigTemplate: selectedDefaultSig, primaryDiagnosisDescription: selectedDiagnosis, structuredSig: selectedStructuredSig, sourceFormat: 'manual_text',
+  }).primarySig, [selectedDirections, selectedDrug, selectedDefaultSig, selectedDiagnosis, selectedStructuredSig, selected?.id, selected?.pon]);
   // Titles/categories are stable; finding IDs may contain source identities or
   // timestamps and therefore do not belong in the refinement export.
   const datasetWarnings = clinicalResult?.abnormalities.map(finding => `${finding.tier}: ${finding.title}`);
@@ -123,6 +126,7 @@ export function OrderQueueView() {
         rawProse: form.directions,
         defaultSigTemplate: form.defaultSig,
         primaryDiagnosisDescription: form.iguana?.primaryDiagnosisDescription,
+        structuredSig: form.iguana?.structuredSig,
         sourceFormat: 'manual_text',
         traceId
       }, { exclusions });
@@ -168,6 +172,7 @@ export function OrderQueueView() {
           rawProse: order.directions,
           defaultSigTemplate: order.defaultSig,
           primaryDiagnosisDescription: order.iguana?.primaryDiagnosisDescription,
+          structuredSig: order.iguana?.structuredSig,
           sourceFormat: 'manual_text',
           traceId: getOrderTraceId(order),
         }, { exclusions });
@@ -377,7 +382,7 @@ export function OrderQueueView() {
           )}
           <FrameworkTransfer key={`${sourceStamp(selected)}:${desktop?.token}`} detected={desktop}
             pon={selected.pon} sig={finalSig(selected.draft)} times={selected.iguana?.administrationTimes ?? []}
-            suggestedEntryValues={selected.iguana ? {
+            suggestedEntryValues={selected.iguana && !structuredSplit ? {
               ...(selected.iguana.quantity ? { quantity: selected.iguana.quantity } : {}),
               ...(selected.iguana.daysSupply ? { daysSupply: selected.iguana.daysSupply } : {}),
               ...(formatIguanaDateForFramework(selected.iguana.startDate ?? selected.iguana.effectiveDate) ? { startDate: formatIguanaDateForFramework(selected.iguana.startDate ?? selected.iguana.effectiveDate) } : {}),

@@ -1,3 +1,5 @@
+import type { StructuredSigEvidence } from './structuredSig';
+
 export interface IguanaLog {
   payload: string;
   channel?: string;
@@ -48,6 +50,7 @@ export interface IguanaOrderMetadata {
   // Null indicates the NewRx was read and had no primary description.
   primaryDiagnosisDescription?: string | null;
   instructionFacts: Record<string, string[]>;
+  structuredSig?: StructuredSigEvidence;
   channel?: string;
   logId?: string;
   position?: string;
@@ -98,9 +101,11 @@ export function clinicalMetadataStamp(metadata?: IguanaOrderMetadata): string {
   const base = [metadata.ndc, metadata.strength, metadata.dose, metadata.doseUnit, metadata.route,
     metadata.frequency, metadata.administrationTimes, metadata.startDate, metadata.effectiveDate, metadata.instructionFacts];
   const fields = extra.some(Boolean) ? [...base, ...extra] : base;
-  return JSON.stringify(metadata.primaryDiagnosisDescription
-    ? [...fields, { primaryDiagnosisDescription: metadata.primaryDiagnosisDescription }]
-    : fields);
+  return JSON.stringify([
+    ...fields,
+    ...(metadata.primaryDiagnosisDescription ? [{ primaryDiagnosisDescription: metadata.primaryDiagnosisDescription }] : []),
+    ...(metadata.structuredSig ? [{ structuredSig: metadata.structuredSig }] : []),
+  ]);
 }
 
 /** Formats an ISO date or timestamp (YYYY-MM-DD...) to FrameworkLTC's MM/DD/YYYY mask without timezone drift. */

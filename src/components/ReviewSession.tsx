@@ -167,6 +167,7 @@ export function ReviewSession({ children }: { children: ReactNode }) {
             rawProse: o.directions,
             defaultSigTemplate: o.defaultSig,
             primaryDiagnosisDescription: o.iguana?.primaryDiagnosisDescription,
+            structuredSig: o.iguana?.structuredSig,
             sourceFormat: 'manual_text',
           }, { exclusions: policy.exclusions });
           if (clinical.subOrders.length > 1) {

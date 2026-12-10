@@ -31,7 +31,8 @@ export function recordIntakeWorkflow(before: QueueOrder[], after: QueueOrder[]) 
     const previous = prior.get(order.id);
     if (previous === order) continue;
     if (!previous) recordOrderWorkflow('intake_added', order);
-    else if (previous.revision !== order.revision || previous.iguana?.primaryDiagnosisDescription !== order.iguana?.primaryDiagnosisDescription) {
+    else if (previous.revision !== order.revision || previous.iguana?.primaryDiagnosisDescription !== order.iguana?.primaryDiagnosisDescription
+        || JSON.stringify(previous.iguana?.structuredSig) !== JSON.stringify(order.iguana?.structuredSig)) {
       recordOrderWorkflow('intake_revised', order);
     }
     if (order.intakeHold && !previous?.intakeHold) recordOrderWorkflow('intake_held', order);

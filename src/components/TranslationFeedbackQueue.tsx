@@ -58,7 +58,9 @@ function FeedbackCase({ report }: { report: DiscrepancyReport }) {
     </dl>
     <button type="button" className="rounded border px-2 py-1" onClick={() => {
       const sig = translateClinicalSig({ id: data.original.orderKey, pon: report.pon, drugName: report.drugName, rawProse: report.rawProse,
-        defaultSigTemplate: data.original.context?.defaultSigTemplate, sourceFormat: 'manual_text' }, data.original.preferences || { exclusions: data.original.context?.exclusions }).primarySig;
+        defaultSigTemplate: data.original.context?.defaultSigTemplate,
+        primaryDiagnosisDescription: data.original.context?.iguana?.primaryDiagnosisDescription,
+        structuredSig: data.original.context?.iguana?.structuredSig, sourceFormat: 'manual_text' }, data.original.preferences || { exclusions: data.original.context?.exclusions }).primarySig;
       setRetranslated(sig);
       void saveTranslationFeedback(input, { kind: 'retranslation', retranslation: { sig, preferences: data.original.preferences }, draft: report.technicianSig })
         .then(() => setNotice('Retranslation saved as a new iteration; original evidence retained.')).catch(() => setNotice('Update pending; original evidence retained.'));

@@ -13,6 +13,7 @@ import { resolveTreatmentOrder } from './treatmentOrderEngine';
 import { resolveLidocainePatch } from './lidocainePatch';
 import { isInsulinProduct, looksLikeSlidingScale } from './slidingScale';
 import { fitSlidingScaleBudget, scaleBudgetFindings } from './slidingScaleBudget';
+import { evaluateStructuredSplit } from './structuredSplit';
 
 function sameStandaloneApapLimit(supplemental: string | undefined, code: string | undefined, drugName: string): boolean {
   const expectedMg = code === '3GME' ? 3000 : code === 'NTE4' ? 4000 : undefined;
@@ -525,7 +526,36 @@ function translateClinicalSigInternal(inbound: InboundOrder, preferences?: Parti
 // Apply output restrictions after every assembly path, including templates,
 // retained wording and all Paxit cards. Source directions remain unchanged.
 export function translateClinicalSig(inbound: InboundOrder, preferences?: Partial<TechnicianPreferences>): ClinicalSigResult {
-  const result = translateClinicalSigInternal(inbound, preferences);
+  const structured = evaluateStructuredSplit(inbound);
+  const reviewStructured = (message: string): ClinicalSigResult => {
+    const primarySig = uppercaseDirections(inbound.rawProse);
+    const abnormalities: AbnormalityFinding[] = [{
+      id: 'structured_sig_split_review', tier: 'uncorrected_gap', title: 'Structured SIG Needs Split Review', message,
+    }];
+    return { primarySig, abnormalities, traceId: inbound.traceId, subOrders: [{
+      id: `${inbound.id}_single`, label: 'Order 1 of 1', suggestedSig: primarySig, abnormalities,
+    }] };
+  };
+  if (structured?.kind === 'review') return reviewStructured(structured.message);
+  let result: ClinicalSigResult;
+  if (structured?.kind === 'split') {
+    const finding: AbnormalityFinding = {
+      id: 'structured_sig_split', tier: 'applied_correction', title: 'Split Suggested from E-Rx Instructions',
+      message: 'The E-Rx supplies two separate doses and schedules that agree with the original directions. Review each part and confirm the order can be split in FrameworkLTC.',
+    };
+    const subOrders = structured.directions.map((directions, index) => {
+      const compiled = assembleSig(inbound.drugName, directions, undefined, preferences && { ...preferences, drugCodeOverrides: undefined });
+      return { id: `${inbound.id}_structured_split_${index + 1}`, label: `Order ${index + 1} of ${structured.directions.length}`,
+        suggestedSig: compiled.sig, abnormalities: compiled.abnormalities };
+    });
+    result = { primarySig: subOrders.map(sub => sub.suggestedSig).join(' **SPLIT** '), subOrders,
+      abnormalities: [finding, ...subOrders.flatMap(sub => sub.abnormalities)], traceId: inbound.traceId };
+  } else {
+    result = translateClinicalSigInternal(inbound, preferences);
+    if (inbound.structuredSig?.relationship === 'single' && result.subOrders.length > 1) {
+      return reviewStructured('The original directions suggest a split and the E-Rx supplies one structured instruction. Verify the complete directions before entering a split.');
+    }
+  }
   const scale = looksLikeSlidingScale(inbound.rawProse, inbound.drugName);
   const description = inbound.primaryDiagnosisDescription;
   const diagnosis = description && !hasSigIndication(inbound.rawProse) && !hasSigIndication(result.primarySig)
