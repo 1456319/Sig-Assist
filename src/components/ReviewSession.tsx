@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode, type Dispatch, type SetStateAction } from 'react';
-import type { QueueOrder } from '../lib/orderQueue';
+import { sourceStamp, type QueueOrder } from '../lib/orderQueue';
 import type { SigExclusion } from '../lib/reviewPolicy';
 import { ReviewContext } from '../hooks/use-review-session';
 import { getCitrixStorageAdapter, StoredQueueOrder } from '../lib/citrixStorage';
@@ -90,29 +90,26 @@ export function ReviewSession({ children }: { children: ReactNode }) {
                   legacyReleased: Boolean(remote.legacyReleased || local.legacyReleased),
                 };
                 const isCancelled = flags.manualCancellation || (!flags.legacyReleased && Boolean(remote.cancelled || local.cancelled));
-                if (local.revision > remote.revision) {
-                  orderMap.set(local.id, {
-                    ...local,
-                    ...flags, cancelled: isCancelled
-                  });
-                } else {
-                  const hasLocalSplitEdits = Boolean(
-                    (local.subOrderDrafts && Object.keys(local.subOrderDrafts).length > 0) ||
-                    (local.subOrderApprovals && Object.keys(local.subOrderApprovals).length > 0) ||
-                    (local.subOrderCopied && Object.keys(local.subOrderCopied).length > 0)
-                  );
-                  if (local.revision === remote.revision && (local.approved || local.copied || local.draft !== remote.draft || hasLocalSplitEdits)) {
-                    orderMap.set(local.id, {
-                      ...local,
-                      ...flags, cancelled: isCancelled
-                    });
-                  } else {
-                    orderMap.set(local.id, {
-                      ...remote,
-                      ...flags, cancelled: isCancelled
-                    });
-                  }
-                }
+                const sameRevision = local.revision === remote.revision;
+                const hasLocalReview = Boolean(
+                  local.approved || local.copied || local.draft !== remote.draft ||
+                  Object.keys(local.subOrderDrafts ?? {}).length ||
+                  Object.keys(local.subOrderApprovals ?? {}).length ||
+                  Object.keys(local.subOrderCopied ?? {}).length
+                );
+                const preferred = local.revision > remote.revision || (sameRevision && hasLocalReview) ? local : remote;
+                const differentSource = sameRevision && sourceStamp(local) !== sourceStamp(remote);
+                const intakeHold = sameRevision
+                  ? remote.intakeHold || local.intakeHold ||
+                    (differentSource ? 'Saved copies have different source data for this revision. Investigate source, then use Revise source to resolve.' : undefined)
+                  : preferred.intakeHold;
+                // Preserve drafts for review, but never restore an approval across
+                // a hold, cancellation, or a newly reconciled CancelRx notice.
+                const clearReview = intakeHold || isCancelled || (flags.cancelRxReceived && !preferred.cancelRxReceived);
+                orderMap.set(local.id, {
+                  ...preferred, ...flags, cancelled: isCancelled, intakeHold,
+                  ...(clearReview ? { approved: undefined, copied: undefined, subOrderApprovals: undefined, subOrderCopied: undefined } : {}),
+                });
               }
             });
             return Array.from(orderMap.values());

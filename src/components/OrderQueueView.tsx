@@ -308,7 +308,7 @@ export function OrderQueueView() {
           {clinicalResult && clinicalResult.subOrders.length > 1 ? (
             <MultiOrderCards
               ratingSource={ratingSource}
-              key={`${selected.id}:${selected.revision}`}
+              key={sourceStamp(selected)}
               primarySig={clinicalResult.primarySig}
               originalDirections={selected.directions}
               drugName={selected.drug}
