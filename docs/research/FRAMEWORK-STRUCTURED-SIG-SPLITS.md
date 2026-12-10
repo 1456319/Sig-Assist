@@ -16,7 +16,22 @@ enters the view. The API's eligibility handler and its server-side translation
 implementation remain unresolved. This trace establishes no accuracy rate for
 FrameworkLTC or site-specific Iguana traffic.
 
-## Sig-Assist behavior
+## December 10 pharmacy rule for controlled medications
+
+**Implementation pending.** The behavior below describes baseline `4b66a1cb`.
+Technicians can use split SIGs within a single controlled prescription. The
+controlled-only output is one editable SIG. Use `**SPLIT**` between parts and
+include each part's total dose in mg, even for a single tablet.
+
+- For a taper with a supplied cutoff, the ending part carries its own
+  `UNTIL [DATE] AT [TIME]`. For example, `2T (XMG) PO BID UNTIL [DATE] AT [TIME] **SPLIT** 1T (XMG) PO QD`.
+  Keep a stated duration such as 14 days on the phase it governs.
+- For half a tablet in the morning and one whole tablet at bedtime, the
+  controlled-only convention is `1/2T (XMG) PO QAM **SPLIT** 2HT (XMG) PO QHS`.
+- Verify the product strength and phase-level cutoff against the source.
+  Leave missing or conflicting information for technician review.
+
+## Sig-Assist behavior at baseline
 
 The Iguana mapper retains the count of direct `Sig/Instruction` children,
 their intervening `MultipleInstructionModifier`, and normalized dose and
