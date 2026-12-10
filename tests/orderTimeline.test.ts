@@ -102,4 +102,25 @@ describe('buildOrderTimelines synthetic replay', () => {
       { kind: 'observation_gap', seq: 4, elapsedMs: undefined, count: 7, code: 'READ_LIMIT' },
     ]);
   });
+
+  it('preserves recorder-tuning details in unpaired timeline entries (Kimi K-RM-MATRIX-2/2 #7)', () => {
+    const observation = (seq: number, observation: StoredJournalEvent['observation']): StoredJournalEvent =>
+      ({ seq, elapsedMs: seq * 1000, code: 'framework.observation', observation } as StoredJournalEvent);
+    const events = [
+      stage(1, { stage: 'queue_selected', orderRef: 'order-A', ponGroup: 'pon-1', revision: 1 }),
+      observation(2, { kind: 'queue_scope_changed', code: 'OK', view: 'work_queue', outcome: 'unverified', association: 'unpaired', workQueueFolder: 'Change', workQueueMessageType: 'ChangeRx', ponGroup: 'pon-1' }),
+      observation(3, { kind: 'button_invoked', outcome: 'unverified', association: 'preceding_observation_only', control: 'AppendDefaultButton', ponGroup: 'pon-1' }),
+      observation(4, { kind: 'fields_changed', code: 'OK', view: 'directions', outcome: 'unverified', association: 'unpaired', previewBlocked: true, preview: { code: 'BLOCKING_ERROR_MODAL', association: 'unpaired' }, ponGroup: 'pon-1' }),
+      observation(5, { kind: 'fields_changed', code: 'OK', view: 'directions', outcome: 'unverified', association: 'unpaired', previewBlocked: false, preview: { code: 'NONE' }, ponGroup: 'pon-1' }),
+    ];
+    const { orders, unpaired } = buildOrderTimelines(events);
+    // Same ponGroup never joins native observations into the order timeline.
+    expect(orders).toHaveLength(1);
+    expect(orders[0].entries).toHaveLength(1);
+    expect(unpaired).toHaveLength(4);
+    expect(unpaired[0]).toMatchObject({ stage: 'queue_scope_changed', workQueueFolder: 'Change', workQueueMessageType: 'ChangeRx' });
+    expect(unpaired[1]).toMatchObject({ stage: 'button_invoked', control: 'AppendDefaultButton' });
+    expect(unpaired[2]).toMatchObject({ previewCode: 'BLOCKING_ERROR_MODAL', previewBlocked: true });
+    expect(unpaired[3]).toMatchObject({ previewCode: 'NONE', previewBlocked: false });
+  });
 });

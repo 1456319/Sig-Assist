@@ -165,7 +165,7 @@ export function createWorkflowObserver({ desktop, onRecord, subscribeNative = st
   }
   function stop() {
     running = false; accepting = false; generation++; subscriptionGeneration++; clearTimeout(timer); clearInterval(fallback);
-    unsubscribe?.(); unsubscribe = undefined; subscribing = false; previous = undefined; bindingKey = undefined; requested = false;
+    unsubscribe?.(); unsubscribe = undefined; subscribing = false; previous = undefined; bindingKey = undefined; requested = false; expeditedBurst = false;
     lastPreviewState = undefined; lastReadablePreview = undefined; lastReadPhase = undefined;
     if (!status.startsWith('LOCAL_WRITE')) status = 'STOPPED';
   }
