@@ -328,7 +328,8 @@ export function OrderQueueView() {
               initialDrafts={selected.subOrderDrafts}
               initialApprovals={selected.subOrderApprovals}
               onDraftChange={(subOrderId, draftSig) => {
-                recordOrderWorkflow('draft_edited', selected, true);
+                const ordinal = clinicalResult.subOrders.findIndex(sub => sub.id === subOrderId) + 1;
+                recordOrderWorkflow('draft_edited', selected, true, { partOrdinal: ordinal > 0 ? ordinal : undefined, origin: 'technician_edit' });
                 updateSelected(order => {
                   const nextApprovals = { ...(order.subOrderApprovals || {}) };
                   delete nextApprovals[subOrderId];
@@ -340,7 +341,8 @@ export function OrderQueueView() {
                 });
               }}
               onApprovalChange={(subOrderId, stamp) => {
-                recordOrderWorkflow(stamp ? 'sig_reviewed' : 'review_cleared', selected, true);
+                const ordinal = clinicalResult.subOrders.findIndex(sub => sub.id === subOrderId) + 1;
+                recordOrderWorkflow(stamp ? 'sig_reviewed' : 'review_cleared', selected, true, { partOrdinal: ordinal > 0 ? ordinal : undefined });
                 updateSelected(order => {
                   const nextApprovals = { ...(order.subOrderApprovals || {}) };
                   if (stamp) nextApprovals[subOrderId] = stamp;
@@ -350,7 +352,8 @@ export function OrderQueueView() {
               }}
               onCopySubOrder={(subOrder, draftSig, stamp) => {
                 if (selected.cancelled || selected.intakeHold || reviseId === selected.id) return;
-                recordOrderWorkflow('sig_copied', selected, true);
+                const ordinal = clinicalResult.subOrders.findIndex(sub => sub.id === subOrder.id) + 1;
+                recordOrderWorkflow('sig_copied', selected, true, { partOrdinal: ordinal > 0 ? ordinal : undefined });
                 const effectiveStamp = stamp || reviewStamp(subOrder.suggestedSig, draftSig, exclusions, policyRevision);
                 void queueSigSample(orderDatasetInput(selected, 'reviewed_copy', { suggestion: subOrder.suggestedSig, generatedSig: baselineSig, finalSig: draftSig, partId: subOrder.id, exclusions, warnings: datasetWarnings }));
                 updateSelected(order => ({
@@ -365,10 +368,13 @@ export function OrderQueueView() {
               draft={selected.draft} approved={selected.approved} unavailable={selected.cancelled || !!selected.intakeHold || reviseId === selected.id}
               warnings={parsed?.order.issues.map(issue => `${issue.severity.toUpperCase()}: ${issue.message}`) || []}
               onEdit={draft => {
-                recordOrderWorkflow('draft_edited', selected, false);
+                recordOrderWorkflow('draft_edited', selected, false, { origin: 'technician_edit' });
                 updateSelected(order => editDraft(order, draft));
               }}
-              onResetSuggestion={() => updateSelected(order => editDraft(order, clinicalResult?.primarySig || parsed?.sig || selected.draft))}
+              onResetSuggestion={() => {
+                recordOrderWorkflow('draft_edited', selected, false, { origin: 'app_reset' });
+                updateSelected(order => editDraft(order, clinicalResult?.primarySig || parsed?.sig || selected.draft));
+              }}
               onApprove={approved => {
                 recordOrderWorkflow(approved ? 'sig_reviewed' : 'review_cleared', selected, false);
                 updateSelected(order => ({ ...order, approved, copied: undefined }));
@@ -394,7 +400,8 @@ export function OrderQueueView() {
             blocked={copyBlockReason(sourceStamp(selected), selected.draft, exclusions, selected.approved, selected.cancelled || !!selected.intakeHold || reviseId === selected.id, policyRevision, selectedScaleBudget)}
             onDetected={setDesktop}
             onVerifiedSig={(sig, partId) => {
-              recordOrderWorkflow('sig_transferred', selected, Boolean(partId));
+              const ordinal = partId ? clinicalResult!.subOrders.findIndex(sub => sub.id === partId) + 1 : 0;
+              recordOrderWorkflow('sig_transferred', selected, Boolean(partId), { partOrdinal: ordinal > 0 ? ordinal : undefined, outcome: 'read_back_matched' });
               if (ratingSource) captureFeedbackCorrection({ ...ratingSource, partId,
                 presentedSig: (partId ? clinicalResult?.subOrders.find(sub => sub.id === partId)?.suggestedSig : clinicalResult?.primarySig || parsed?.sig) || '', currentDraft: sig }, sig, true);
               void queueSigSample(orderDatasetInput(selected, 'verified_transfer', { suggestion: partId ? clinicalResult?.subOrders.find(sub => sub.id === partId)?.suggestedSig : (clinicalResult?.primarySig || parsed?.sig), generatedSig: baselineSig, finalSig: sig, partId, exclusions, warnings: datasetWarnings })); }} />

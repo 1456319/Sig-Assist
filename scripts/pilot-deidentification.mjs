@@ -7,6 +7,8 @@ const familyNames = 'Abbott Alvarez Anders Bennett Brooks Burke Campos Carter Ch
 const nameCount = givenNames.length * familyNames.length;
 const identityLimit = 8192;
 const stages = new Set(['intake_added', 'intake_revised', 'intake_held', 'cancel_notice', 'queue_selected', 'draft_edited', 'sig_reviewed', 'review_cleared', 'sig_copied', 'sig_transferred']);
+const draftOrigins = new Set(['technician_edit', 'app_reset', 'app_default']);
+const transferOutcomes = new Set(['read_back_matched', 'invoked_unverified']);
 
 function identityMap(prefix, makeDetails = () => ({})) {
   const values = new Map();
@@ -74,7 +76,13 @@ export function createPilotDeidentification({ orderKeyForPon, roles }) {
       return compact({ stage: raw.stage, patient: resident, orderRef: rx?.id,
         ponGroup: ponGroup(orderKeyForPon(pon))?.id,
         revision: Number.isSafeInteger(raw.revision) && raw.revision > 0 && raw.revision <= 1000000 ? raw.revision : undefined,
-        split: typeof raw.split === 'boolean' ? raw.split : undefined });
+        split: typeof raw.split === 'boolean' ? raw.split : undefined,
+        // Decision-journal slice 1: allowlisted enum/ordinal only. Unknown
+        // origins/outcomes and out-of-range ordinals are dropped, never
+        // coerced, so a future caller cannot smuggle free text to disk.
+        partOrdinal: Number.isSafeInteger(raw.partOrdinal) && raw.partOrdinal > 0 && raw.partOrdinal <= 1000 ? raw.partOrdinal : undefined,
+        origin: draftOrigins.has(raw.origin) ? raw.origin : undefined,
+        outcome: transferOutcomes.has(raw.outcome) ? raw.outcome : undefined });
     },
     manifest(status) {
       return { format: 'sig-assist-deidentified-workflow', schemaVersion: 1, recordingMode: 'deidentified',
