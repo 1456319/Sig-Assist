@@ -70,3 +70,11 @@ Standing behind the technician means the observer's job at a popup is to
 
 Recording remains click-to-start/stop and scoped to the selected Framework
 window; losing window ownership pauses capture and is itself a gap entry.
+
+Recorder tuning (`56e4041`) expedites the first edge of a burst — an
+invocation, or a change after a quiet period, reads at the next permitted
+slot instead of after the settle delay, and later burst events cannot
+postpone that expedited read. The native 100ms change dedupe and the 1s
+minimum read interval still bound read volume; a modal shorter than the
+remaining minimum-read window can still be missed, and the journal reports
+that as an observation gap rather than a guessed transition.
