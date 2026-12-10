@@ -3,8 +3,10 @@
 import { mkdir, open, writeFile, stat, access } from 'node:fs/promises';
 import { createHmac, randomBytes, randomUUID } from 'node:crypto';
 import { createReadStream } from 'node:fs';
+import { createInterface } from 'node:readline';
 import path from 'node:path';
-import { normalizeWorkflowSnapshot } from './framework-desktop.mjs';
+import { normalizeWorkflowSnapshot, observationRoles } from './framework-desktop.mjs';
+import { createPilotDeidentification } from './pilot-deidentification.mjs';
 
 export const REMOVAL_PRIORITY = 'TEMPORARY_INTENSIFIED_LOGGING_REMOVAL_PRIORITY_HIGH';
 export const CONTROL_IDS = new Set(('ERxQueueButton ERxGrid ERxPatientOrderGrid FolderGridControl DirectionsView paneRichEdit RxEntryViewControl RxEntryPrescription_QtyEdit RxEntryPrescription_DaysSupplyEdit RxEntryPrescription_ProfileOnly ProductSelectionView CompoundAutoSuggestEdit RxBatch MoveRxBatchUserControl PatientViewControl chkPatientProfileReviewed WorkQueueView PART_Editor PART_OkButton PART_YesButton PART_NoButton PART_Item PART_GridControl PART_Content PART_DockLayoutManager Name Value Display Title CloseButton CancelButton OrderSigTextBox LinkedSigTextBox ERxWorkQueueWizardView ERxWorkQueueDirectionsView PrescriptionTabDirectionsView ERxWorkQueueView RxEntryView ERxTriageManagerView PatientOrdersView FrameworkEcmPopup').split(' '));
@@ -73,19 +75,61 @@ export function safeDesktop(raw) {
   return result;
 }
 
+// Each rotated stream is already ordered. Merge one row from each stream
+// at a time so long sessions can be bundled without loading them into memory.
+async function* journalRows(files) {
+  for (const file of files) {
+    if (file.bytes === 0) continue;
+    const stream = createReadStream(file.filename, { end: file.bytes - 1 });
+    const reader = createInterface({ input: stream, crlfDelay: Infinity });
+    try {
+      for await (const line of reader) if (line) yield { line, seq: JSON.parse(line).seq };
+    } finally { reader.close(); stream.destroy(); }
+  }
+}
+
+export async function* deidentifiedBundleRows(files) {
+  const workflow = journalRows(files.filter(file => path.basename(file.filename).startsWith('workflow-')));
+  const translation = journalRows(files.filter(file => path.basename(file.filename).startsWith('translation-')));
+  try {
+    let nextWorkflow = await workflow.next(), nextTranslation = await translation.next();
+    while (!nextWorkflow.done || !nextTranslation.done) {
+      if (nextTranslation.done || !nextWorkflow.done && nextWorkflow.value.seq < nextTranslation.value.seq) {
+        yield nextWorkflow.value.line + '\n'; nextWorkflow = await workflow.next();
+      } else {
+        yield nextTranslation.value.line + '\n'; nextTranslation = await translation.next();
+      }
+    }
+  } finally {
+    await workflow.return();
+    await translation.return();
+  }
+}
+
 export function createPilotJournal({ baseDir, baseDirs = baseDir ? [baseDir] : [], rotateBytes = 2 * 1024 * 1024, now = Date.now, monotonic = () => performance.now(), sync = true } = {}) {
-  let session, chain = Promise.resolve(), key, previous = new Map(), fileErrorCode; const unsynced = new Set();
+  let session, deidentification, chain = Promise.resolve(), key, previous = new Map(), fileErrorCode; const unsynced = new Set();
   const serialize = fn => { const p = chain.then(fn); chain = p.catch(() => {}); return p; };
-  const status = () => session ? { ok: true, marker: REMOVAL_PRIORITY, configured: baseDirs.length > 0, ...Object.fromEntries(Object.entries(session).filter(([k]) => !['streams', 'batches', 'files', 'startedTick', 'browserDrops'].includes(k))), ...(fileErrorCode ? { fileErrorCode } : {}) } : { ok: true, marker: REMOVAL_PRIORITY, active: false, configured: baseDirs.length > 0, ...(fileErrorCode ? { fileError: true, fileErrorCode } : {}) };
+  const status = () => session ? { ok: true, deidentifiedAvailable: true, marker: REMOVAL_PRIORITY, configured: baseDirs.length > 0, ...Object.fromEntries(Object.entries(session).filter(([k]) => !['streams', 'batches', 'files', 'startedTick', 'browserDrops'].includes(k))), ...(fileErrorCode ? { fileErrorCode } : {}) } : { ok: true, deidentifiedAvailable: true, marker: REMOVAL_PRIORITY, active: false, configured: baseDirs.length > 0, ...(fileErrorCode ? { fileError: true, fileErrorCode } : {}) };
   const pseudonym = value => key && typeof value === 'string' && value ? createHmac('sha256', key).update(value).digest('hex').slice(0, 32) : undefined;
+  const makeProjection = () => createPilotDeidentification({ orderKeyForPon: pseudonym, roles: observationRoles });
+  const exportMetadata = () => deidentification ? deidentification.manifest(status()) : { ...status(), directory: undefined };
+  const clearLinkage = () => { key = undefined; previous.clear(); if (deidentification) deidentification = makeProjection(); };
+  async function recordingFiles() {
+    const files = [];
+    for (const name of session.files) { const filename = path.join(session.directory, name); files.push({ filename, bytes: (await stat(filename)).size }); }
+    return files;
+  }
   async function manifest() {
-    await writeFile(path.join(session.directory, 'manifest.json'), JSON.stringify({ ...status(), directory: undefined, files: session.files }, null, 2), { mode: 0o600 });
+    await writeFile(path.join(session.directory, 'manifest.json'), JSON.stringify({ ...exportMetadata(), files: session.files }, null, 2), { mode: 0o600 });
   }
   async function append(stream, code, fields, flush = true) {
     if (!session?.active) { if (session) session[stream === 'workflow' ? 'droppedWorkflow' : 'droppedTranslation']++; return false; }
     const elapsedMs = Math.max(0, Math.round(monotonic() - session.startedTick));
     const state = session.streams[stream];
-    const record = { marker: REMOVAL_PRIORITY, sessionId: session.sessionId, seq: ++session.seq, at: new Date(now()).toISOString(), elapsedMs, timezoneOffset: new Date(now()).getTimezoneOffset(), stream, code, ...fields };
+    const seq = ++session.seq;
+    const record = deidentification
+      ? { seq, elapsedSeconds: Math.floor(elapsedMs / 1000), stream, code, ...deidentification.record(code, fields) }
+      : { marker: REMOVAL_PRIORITY, sessionId: session.sessionId, seq, at: new Date(now()).toISOString(), elapsedMs, timezoneOffset: new Date(now()).getTimezoneOffset(), stream, code, ...fields };
     const bytes = Buffer.from(JSON.stringify(record) + '\n');
     if (state.partBytes && state.partBytes + bytes.length > rotateBytes) { state.part++; state.partBytes = 0; }
     const name = `${stream}-${String(state.part).padStart(4, '0')}.jsonl`;
@@ -100,7 +144,7 @@ export function createPilotJournal({ baseDir, baseDirs = baseDir ? [baseDir] : [
     catch (error) {
       if (typeof error?.code !== 'string') throw new Error('Invalid or unavailable pilot logging operation. Existing files were preserved.');
       fileErrorCode = fileCodes.includes(error.code) ? error.code : 'FILE_IO_ERROR';
-      if (session) { session.active = false; session.stopReason = 'FILE_WRITE_FAILED'; session.fileError = true; }
+      if (session) { session.active = false; session.stopReason = 'FILE_WRITE_FAILED'; session.fileError = true; clearLinkage(); }
       throw new Error('Pilot journal could not write its local files. Existing files were preserved.');
     }
   }
@@ -110,7 +154,8 @@ export function createPilotJournal({ baseDir, baseDirs = baseDir ? [baseDir] : [
       if (session?.active) return status();
       const sessionId = randomUUID(); const startedMs = now();
       if (!baseDirs.length) throw new Error('No recording destination configured.');
-      const name = `${new Date(startedMs).toISOString().replace(/[:.]/g, '-')}-${sessionId}`;
+      const deidentified = body?.recordingMode === 'deidentified';
+      const name = deidentified ? `deidentified-${sessionId}` : `${new Date(startedMs).toISOString().replace(/[:.]/g, '-')}-${sessionId}`;
       let directory;
       for (const root of baseDirs) {
         // An unavailable UNC/mapped root never redirects recording to AppData or TEMP.
@@ -121,8 +166,9 @@ export function createPilotJournal({ baseDir, baseDirs = baseDir ? [baseDir] : [
         } catch { /* Try only the explicitly configured alternative root. */ }
       }
       if (!directory) throw Object.assign(new Error('Configured recording destinations are unavailable.'), { code: 'DESTINATION_UNAVAILABLE' });
+      deidentification = deidentified ? makeProjection() : undefined;
       key = randomBytes(32); previous = new Map(); unsynced.clear(); fileErrorCode = undefined;
-      session = { sessionId, directory, active: true, startedMs, startedTick: monotonic(), startedAt: new Date(startedMs).toISOString(), appVersion: version(body?.appVersion), observeDesktop: body?.observeDesktop !== false, automaticObservation: body?.observeDesktop !== false, rawClinicalText: body?.observeDesktop !== false, seq: 0, workflowEvents: 0, translationEvents: 0, droppedWorkflow: 0, droppedTranslation: 0, browserDroppedWorkflow: 0, browserDroppedTranslation: 0, browserDrops: new Map(), fileError: false, batches: new Set(), files: [], streams: { workflow: { part: 1, partBytes: 0 }, translation: { part: 1, partBytes: 0 } } };
+      session = { sessionId, directory, active: true, startedMs, startedTick: monotonic(), startedAt: new Date(startedMs).toISOString(), appVersion: version(body?.appVersion), observeDesktop: body?.observeDesktop !== false, automaticObservation: body?.observeDesktop !== false, recordingMode: deidentified ? 'deidentified' : 'private', rawClinicalText: !deidentified && body?.observeDesktop !== false, seq: 0, workflowEvents: 0, translationEvents: 0, droppedWorkflow: 0, droppedTranslation: 0, browserDroppedWorkflow: 0, browserDroppedTranslation: 0, browserDrops: new Map(), fileError: false, batches: new Set(), files: [], streams: { workflow: { part: 1, partBytes: 0 }, translation: { part: 1, partBytes: 0 } } };
       for (const field of ['appBuildId', 'bridgeBuildId', 'desktopBuildId']) if (/^[a-f0-9]{64}$/.test(body?.[field] || '')) session[field] = body[field];
       await append('workflow', 'session.start', { appVersion: session.appVersion, nodeVersion: process.version, platform: process.platform, arch: process.arch, observeDesktop: session.observeDesktop }); await manifest(); return status();
     })),
@@ -150,6 +196,21 @@ export function createPilotJournal({ baseDir, baseDirs = baseDir ? [baseDir] : [
       session.batches.add(body.batchId);
       await manifest(); return status();
     })),
+    orderEvents: body => serialize(() => guarded(async () => {
+      if (!session?.active || !deidentification || body?.sessionId !== session.sessionId) throw new Error('De-identified session changed.');
+      if (!Array.isArray(body.events) || body.events.length > 250) throw new Error('Invalid order events.');
+      for (const raw of body.events) {
+        const order = deidentification.orderEvent(raw);
+        if (order) await append('workflow', 'erx.stage', { order });
+      }
+      if (Number.isSafeInteger(body.dropped) && body.dropped > 0) {
+        const count = Math.min(body.dropped, 100000);
+        session.orderEventDrops = (session.orderEventDrops || 0) + count;
+        await append('workflow', 'erx.stage_gap', { fields: safeFields({ count }) });
+      }
+      await manifest();
+      return status();
+    })),
     workflow: (raw, expectedSessionId) => serialize(() => guarded(async () => {
       if (!session?.active || !session.observeDesktop || session.sessionId !== expectedSessionId) return false;
       const kinds = new Set(['order_visible', 'order_changed', 'view_changed', 'fields_changed', 'button_invoked', 'observation_unavailable', 'observation_gap']);
@@ -169,6 +230,9 @@ export function createPilotJournal({ baseDir, baseDirs = baseDir ? [baseDir] : [
         observation = normalizeWorkflowSnapshot(raw);
         if (!observation.ok) return false;
         observation.evidence = 'visible_fields';
+      }
+      if (deidentification) for (const field of ['changed', 'removed']) if (Array.isArray(raw[field])) {
+        observation[field] = [...new Set(raw[field].filter(role => observationRoles.has(role)))];
       }
       if (Number.isFinite(raw.readDurationMs) && raw.readDurationMs >= 0) observation.readDurationMs = Math.min(60000, Math.round(raw.readDurationMs));
       const saved = await append('translation', 'framework.observation', { observation: { ...observation, id: raw.id, kind: raw.kind, outcome: 'unverified', observedAt: /^\d{4}-\d\d-\d\dT[0-9:.]+Z$/.test(raw.observedAt || '') ? raw.observedAt : new Date(now()).toISOString() } });
@@ -198,17 +262,21 @@ export function createPilotJournal({ baseDir, baseDirs = baseDir ? [baseDir] : [
     stop: (reason = 'TECHNICIAN_STOPPED') => serialize(() => guarded(async () => {
       if (session?.active) {
         await append('workflow', 'session.stop', { reason: reason === 'CONNECTOR_CLOSED' ? reason : 'TECHNICIAN_STOPPED' });
-        session.active = false; session.stoppedAt = new Date(now()).toISOString(); session.stopReason = reason === 'CONNECTOR_CLOSED' ? reason : 'TECHNICIAN_STOPPED'; await manifest();
+        session.active = false; session.stoppedAt = new Date(now()).toISOString(); session.stopReason = reason === 'CONNECTOR_CLOSED' ? reason : 'TECHNICIAN_STOPPED'; clearLinkage(); await manifest();
       }
       return status();
     })),
     saveBundle: () => serialize(() => guarded(async () => {
       if (!session) throw new Error('No pilot recording exists.');
-      const name = `TEMPORARY-INTENSIFIED-review-${randomUUID()}.jsonl`;
+      const name = deidentification ? `SIG-ASSIST-DEIDENTIFIED-${randomUUID()}.jsonl` : `TEMPORARY-INTENSIFIED-review-${randomUUID()}.jsonl`;
       const file = await open(path.join(session.directory, name), 'wx', 0o600);
       try {
-        await file.writeFile(JSON.stringify({ code: 'session.manifest', ...status(), directory: undefined }) + '\n');
-        for (const part of session.files) for await (const chunk of createReadStream(path.join(session.directory, part))) await file.writeFile(chunk);
+        await file.writeFile(JSON.stringify({ code: 'session.manifest', ...exportMetadata() }) + '\n');
+        if (deidentification) {
+          for await (const row of deidentifiedBundleRows(await recordingFiles())) await file.writeFile(row);
+        } else {
+          for (const part of session.files) for await (const chunk of createReadStream(path.join(session.directory, part))) await file.writeFile(chunk);
+        }
         if (sync) await file.sync();
       } finally { await file.close(); }
       session.bundleFile = name; await manifest(); return status();
@@ -216,10 +284,8 @@ export function createPilotJournal({ baseDir, baseDirs = baseDir ? [baseDir] : [
     export: () => serialize(async () => {
       if (!session) throw new Error('No pilot recording exists in this connector session.');
       // Snapshot only acknowledged files; export has no key, directory, source text or raw exceptions.
-      const metadata = { ...status(), directory: undefined };
-      const files = [];
-      for (const name of session.files) { const filename = path.join(session.directory, name); files.push({ filename, bytes: (await stat(filename)).size }); }
-      return { metadata, files };
+      const metadata = exportMetadata();
+      return { metadata, files: await recordingFiles() };
     }),
   };
 }

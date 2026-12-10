@@ -34,3 +34,16 @@ Regression files: `tests/reviewSessionReconnect.test.tsx`, `tests/splitApprovalS
 In a temporary jsdom test on the packaged code, the existing synthetic NewRx fixture supplied directions without an indication and a separate primary diagnosis. The normal translator included the diagnosis, and `orderDatasetInput` omitted the description. Replaying matching synthetic `source_received` and accepted `technician_confirmed` rows without that context translated the order without the diagnosis and scored `literalFinalMatch: false`. This is a replay-input gap, not a change to the technician-reviewed instructions. No production export was used.
 
 Acceptance for a future fix: distinguish older exports with unknown context from cases with known absence; exclude cases whose required context cannot be reconstructed from the match denominator. Review a bounded provenance signal before considering any expansion of exported data. Preserve current translation behavior and old export readability.
+
+## De-identified workflow monitor
+
+The recorder now has a separate de-identified mode for troubleshooting. The
+[operator instructions](../docs/TEMPORARY-INTENSIFIED-LOGGING.md) identify the
+specific JSONL bundle to review and share. The connector projects allowlisted
+metadata before writing, supplies session-scoped fictional aliases, and keeps
+both raw clinical values and identity lookup keys out of the bundle. Native PON
+grouping is a candidate relationship, separate from verified patient/order
+identity. Browser order stages, native workflow and failure/gap records remain
+distinguishable. The private recorder and earlier artifacts are separate. All
+validation used synthetic evidence. Validate real Framework coverage and review
+disclosure requirements before relying on a site export.

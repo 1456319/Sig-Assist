@@ -12,6 +12,7 @@ on:
       - scripts/smoke-fullauto-owned-capture.mjs
       - scripts/framework-observer.mjs
       - scripts/pilot-journal.mjs
+      - scripts/pilot-deidentification.mjs
       - scripts/smoke-pilot-journal.mjs
       - src/components/IntensifiedLogging.tsx
       - src/components/AutomaticObservationSamples.tsx

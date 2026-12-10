@@ -1,3 +1,4 @@
+import { recordIntakeWorkflow } from '../lib/diagnostics/orderWorkflow';
 import { receivedTimeFallbackHold } from '../../scripts/framework-erx-context.mjs';
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { toast } from 'sonner';
@@ -95,6 +96,7 @@ export function IguanaConnectorPanel({ onSelect, searchQuery, onSearchChange, on
     const decodeFailures = (diagnostics.counts['decode.failed'] ?? 0) - failedBefore;
     result.summary.quarantined += decodeFailures;
     if (decodeFailures) diagnostics.emit('error', 'intake.decode.quarantine', 'Undecodable source logs need investigation', { logs: decodeFailures });
+    recordIntakeWorkflow(before, result.orders);
     latestOrders.current = result.orders;
     setOrders(result.orders);
     setSummary(result.summary);

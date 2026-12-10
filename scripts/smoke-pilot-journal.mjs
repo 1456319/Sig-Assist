@@ -45,7 +45,8 @@ try {
   await page.waitForFunction(() => localStorage.getItem('sig_assist_intensified_outbox_v1_synthetic-legacy') === null);
   await page.getByText('1 saved discrepancy reports', { exact: true }).waitFor();
   assert.equal(await page.getByLabel('Recording checkpoint', { exact: true }).count(), 0, 'No checkpoint UI in normal processing');
-  await page.getByRole('button', { name: 'Start automatic recording', exact: true }).click();
+  await page.getByRole('button', { name: 'Open recording controls', exact: true }).click();
+  await page.getByRole('button', { name: 'Start private clinical recording', exact: true }).click();
   await page.getByText('Framework window selected.', { exact: false }).waitFor();
   await until(() => recorded.some(frame => frame.pon === 'SYNTHETIC:1'));
   currentPon = 'SYNTHETIC:2'; currentSig = '2T PO BID'; emitNative({ kind: 'changed' });
@@ -67,9 +68,9 @@ try {
   await page.getByLabel('Recording checkpoint', { exact: true }).selectOption('sig-reviewed');
   await page.getByRole('button', { name: 'Mark checkpoint', exact: true }).click();
   await page.getByRole('button', { name: 'Stop and save recording', exact: true }).click();
-  await page.getByRole('button', { name: 'Start automatic recording', exact: true }).waitFor({ state: 'visible' });
-  await page.getByRole('button', { name: 'Save review bundle in recording folder', exact: true }).click();
-  await page.getByText('Review bundle saved inside the recording folder:', { exact: false }).waitFor();
+  await page.getByRole('button', { name: 'Start de-identified recording', exact: true }).waitFor({ state: 'visible' });
+  await page.getByRole('button', { name: 'Save private clinical bundle', exact: true }).click();
+  await page.getByText('Private clinical bundle saved in the recording folder:', { exact: false }).waitFor();
   const status = journal.status(); assert.equal(status.active, false); assert.equal(path.dirname(status.directory), root);
   const output = await readFile(path.join(status.directory, status.bundleFile), 'utf8');
   assert.match(output, /TEMPORARY_INTENSIFIED_LOGGING_REMOVAL_PRIORITY_HIGH/);
@@ -78,6 +79,30 @@ try {
   assert.doesNotMatch(output, /\"outcome\":\"(?:saved|completed)\"/);
   assert.doesNotMatch(output, /PRIVATE-FIELD-VALUE|PRIVATE-RESIDENT-NAME/);
   assert.ok(status.workflowEvents > 3); assert.equal(errors.length, 0, errors.join('\n'));
+  // The sharing mode uses the same observer but never copies clinical text.
+  const priorObservations = recorded.length;
+  await page.getByRole('button', { name: 'Start de-identified recording', exact: true }).click();
+  await until(() => recorded.length > priorObservations);
+  await page.getByText(/Automatic observer: OBSERVING/).waitFor();
+  const safeSession = journal.status();
+  assert.equal(safeSession.recordingMode, 'deidentified');
+  await page.evaluate(async sessionId => {
+    const response = await fetch('/connector/pilot/order-events', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sessionId, events: [{ stage: 'intake_added', facility: 'PRIVATE-SITE',
+        patientRef: 'PRIVATE-RESIDENT-ID', pon: 'SYNTHETIC:3', revision: 1 }] }),
+    });
+    if (!response.ok) throw new Error('Synthetic order workflow was rejected.');
+  }, safeSession.sessionId);
+  await page.getByRole('button', { name: 'Stop and save recording', exact: true }).click();
+  await page.getByRole('button', { name: 'Save de-identified workflow bundle', exact: true }).click();
+  await page.getByText('De-identified workflow bundle saved in the recording folder:', { exact: false }).waitFor();
+  const safeStatus = journal.status();
+  const safeOutput = await readFile(path.join(safeStatus.directory, safeStatus.bundleFile), 'utf8');
+  assert.match(safeOutput, /\(DEIDENTIFIED\)/);
+  assert.match(safeOutput, /intake_added/);
+  assert.match(safeOutput, /draft_sig/);
+  assert.doesNotMatch(safeOutput, /SYNTHETIC:3|PRIVATE-SITE|PRIVATE-RESIDENT-ID|SYNTHETIC DIRECTIONS|3T PO QD/);
   // Exercise the actual browser quota boundary, not a mocked setItem failure.
   await page.evaluate(() => {
     let low = 0, high = 6 * 1024 * 1024;

@@ -7,7 +7,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawn } from 'node:child_process';
 import { createDesktopSession, desktopBuildId, advancementHelperId, captureSyntheticIncidentImage, normalizeWorkflowSnapshot, workQueueFolders, workQueueMessageTypes } from './framework-desktop.mjs';
-import { createPilotJournal } from './pilot-journal.mjs';
+import { createPilotJournal, deidentifiedBundleRows } from './pilot-journal.mjs';
 import { createWorkflowObserver } from './framework-observer.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -759,6 +759,7 @@ export function createBridge({ htmlPath = defaultHtmlPath(), fetchImpl = fetch, 
   let observationTimer;
   const journalRecord = (code, fields) => { void journal.record(code, fields).catch(() => {}); };
   const observer = createWorkflowObserver({ ...observerOptions, desktop, fallbackMs: observationIntervalMs,
+    retainFrames: () => journal.status().recordingMode !== 'deidentified',
     onRecord: (frame, sessionId) => journal.workflow(frame, sessionId) });
   const record = (version, result) => {
     if (version === generation) connection = { state: result.ok ? 'connected' : 'unavailable', checkedAt: new Date().toISOString(), code: result.code, authSource: result.authSource };
@@ -789,7 +790,7 @@ export function createBridge({ htmlPath = defaultHtmlPath(), fetchImpl = fetch, 
       } else response.end(localHtml);
       return;
     }
-    if (request.method === 'POST' && /^\/connector\/pilot\/(status|start|stop|events|checkpoint|export|bundle|observations)$/.test(request.url ?? '')) {
+    if (request.method === 'POST' && /^\/connector\/pilot\/(status|start|stop|events|order-events|checkpoint|export|bundle|observations)$/.test(request.url ?? '')) {
       if (request.headers['content-type'] !== 'application/json' || (request.headers.origin && request.headers.origin !== `http://${request.headers.host}`) || request.headers['sec-fetch-site'] === 'cross-site') {
         send(403, { ok: false, error: 'Open this recorder through its local Sig-Assist connector.' }); return;
       }
@@ -802,27 +803,38 @@ export function createBridge({ htmlPath = defaultHtmlPath(), fetchImpl = fetch, 
           if (!status.active) observer.stop();
           // A metadata-only session must not replay a previous clinical session's ring.
           if (!status.observeDesktop) { send(200, { ok: true, active: false, sessionId: status.sessionId, status: 'DESKTOP_OBSERVATION_OFF', eventSource: 'off', cursor: 0, gaps: 0, dropped: 0, frames: [] }); return; }
-          send(200, { ok: true, ...observer.updates(body.after, body.sessionId) }); return;
+          const updates = observer.updates(body.after, body.sessionId);
+          // The legacy browser dataset collector consumes this ring. Sanitized
+          // sessions only expose its status, keeping raw frame values in memory.
+          send(200, { ok: true, ...updates, ...(status.recordingMode === 'deidentified' ? { frames: [], gaps: 0 } : {}) }); return;
         }
         if (action === 'start') {
-          const status = await journal.start({ ...body, bridgeBuildId, desktopBuildId: await desktopBuildId() }); clearInterval(observationTimer);
+          const page = body.recordingMode === 'deidentified' ? (await portablePage(htmlPath)).profile : undefined;
+          const status = await journal.start({ ...body,
+            ...(page ? { appVersion: page.appVersion, appBuildId: page.buildId } : {}),
+            bridgeBuildId, desktopBuildId: await desktopBuildId() });
+          clearInterval(observationTimer);
           if (status.active && status.observeDesktop) observer.start(status.sessionId);
           observationTimer = setInterval(() => { if (!journal.status().active) observer.stop(); journalRecord('recorder.heartbeat', {}); }, observationIntervalMs); observationTimer.unref();
           send(200, { ...status, selectionRequired: status.observeDesktop && !desktop.observationBinding?.() }); return;
         }
         if (action === 'stop') { clearInterval(observationTimer); await observer.finish(); send(200, await journal.stop()); return; }
+        if (action === 'order-events') { send(200, await journal.orderEvents(body)); return; }
         if (action === 'events') { send(200, await journal.ingest(body)); return; }
         if (action === 'checkpoint') { await journal.record('checkpoint', body); observer.request(); send(200, journal.status()); return; }
         if (action === 'bundle') { send(200, await journal.saveBundle()); return; }
         const exported = await journal.export();
-        response.writeHead(200, { 'Content-Type': 'application/x-ndjson', 'Cache-Control': 'no-store', 'Content-Disposition': `attachment; filename="sig-assist-TEMPORARY-INTENSIFIED-${exported.metadata.sessionId}.jsonl"` });
+        response.writeHead(200, { 'Content-Type': 'application/x-ndjson', 'Cache-Control': 'no-store', 'Content-Disposition': `attachment; filename="${exported.metadata.recordingMode === 'deidentified' ? 'SIG-ASSIST-DEIDENTIFIED' : 'SIG-ASSIST-PRIVATE'}-${randomUUID()}.jsonl"` });
         response.write(JSON.stringify({ code: 'session.manifest', ...exported.metadata }) + '\n');
-        for (const file of exported.files) {
-          if (file.bytes === 0) continue;
-          for await (const chunk of createReadStream(file.filename, { end: file.bytes - 1 })) {
-            if (response.destroyed) return;
-            if (!response.write(chunk)) await new Promise(resolve => { response.once('drain', resolve); response.once('close', resolve); });
+        const privateChunks = async function* () {
+          for (const file of exported.files) if (file.bytes > 0) {
+            yield* createReadStream(file.filename, { end: file.bytes - 1 });
           }
+        };
+        const chunks = exported.metadata.recordingMode === 'deidentified' ? deidentifiedBundleRows(exported.files) : privateChunks();
+        for await (const chunk of chunks) {
+          if (response.destroyed) return;
+          if (!response.write(chunk)) await new Promise(resolve => { response.once('drain', resolve); response.once('close', resolve); });
         }
         response.end();
       } catch {

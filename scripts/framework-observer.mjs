@@ -39,7 +39,7 @@ export async function startNativeEvents(binding, emit, { executable = helperExec
 }
 
 export function createWorkflowObserver({ desktop, onRecord, subscribeNative = startNativeEvents, now = Date.now,
-  fallbackMs = 5000, settleMs = 500, minReadMs = 1000, maxWaitMs = 2000, ringLimit = 300 } = {}) {
+  retainFrames = () => true, fallbackMs = 5000, settleMs = 500, minReadMs = 1000, maxWaitMs = 2000, ringLimit = 300 } = {}) {
   let sessionId, running = false, accepting = false, generation = 0, sequence = 0, ring = [], ringDropped = 0, queueDropped = 0, reportedDrops = 0;
   let timer, fallback, unsubscribe, bindingKey, subscribing = false, subscriptionRetryAt = 0, subscriptionGeneration = 0;
   let reading = false, requested = false, firstRequestAt = 0, lastReadAt = -Infinity, resumeAt = 0, failures = 0;
@@ -61,13 +61,13 @@ export function createWorkflowObserver({ desktop, onRecord, subscribeNative = st
           const gap = { sessionId: frameSession, id: ++sequence, observedAt: iso(), kind: 'observation_gap', dropped, evidence: 'queue_overflow', outcome: 'unverified' };
           if (await onRecord(gap, frameSession) === false) { status = 'LOCAL_WRITE_STOPPED'; stop(); return; }
           if (version !== generation || !running) return;
-          reportedDrops += dropped; ring.push(gap);
+          reportedDrops += dropped; if (retainFrames()) ring.push(gap);
         }
         const record = { ...frame, sessionId: frameSession, id: ++sequence, observedAt: frame.observedAt || iso() };
         const saved = await onRecord(record, frameSession);
         if (version !== generation || !running) return;
         if (saved === false) { status = 'LOCAL_WRITE_STOPPED'; stop(); return; }
-        ring.push(record);
+        if (retainFrames()) ring.push(record);
         while (ring.length > ringLimit) { ring.shift(); ringDropped++; }
       } catch { if (version === generation) { status = 'LOCAL_WRITE_FAILED'; stop(); } }
     }).finally(() => { queuedWrites--; });

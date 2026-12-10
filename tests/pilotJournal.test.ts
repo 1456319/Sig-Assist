@@ -200,3 +200,99 @@ it('saves the preview and read phase while discarding incomplete order fields', 
   expect(journal.status()).toMatchObject({ failedObservationReads: 1, previewSnapshots: 1 });
   await journal.stop();
 });
+
+it('writes only shareable workflow structure, separates duplicate PONs, and forgets identity across sessions', async () => {
+  const journal = createPilotJournal({ baseDir: await root(), sync: false, now: () => Date.UTC(2026, 11, 9) });
+  const session = await journal.start({ recordingMode: 'deidentified', observeDesktop: true });
+  const identity = { facility: 'PRIVATE-SITE', patientRef: 'PRIVATE-PATIENT', pon: 'PRIVATE-PON', revision: 1 };
+  const orderEvent = (other = {}) => ({ ...identity, stage: 'intake_added', name: 'PRIVATE-PATIENT-NAME', ...other });
+  await journal.orderEvents({ sessionId: session.sessionId, events: [
+    orderEvent(), orderEvent({ stage: 'sig_reviewed', split: true }), orderEvent({ pon: 'PRIVATE-SECOND' }),
+    orderEvent({ patientRef: 'PRIVATE-OTHER-PATIENT' }), orderEvent({ facility: 'PRIVATE-OTHER-SITE' }),
+    orderEvent({ stage: 'PRIVATE-CUSTOM-EVENT' }), orderEvent({ patientRef: 'UNKNOWN' }),
+  ], dropped: 2 });
+  const snap = { id: 1, kind: 'fields_changed', ok: true, code: 'OK', pon: identity.pon, view: 'directions',
+    fields: { message_sig: 'PRIVATE-SIG-NARRATIVE', draft_sig: 'PRIVATE-DRAFT', start_date: 'PRIVATE-DATE',
+      drug: 'PRIVATE-DRUG', quantity: '42', writtenDrug: 'PRIVATE-PRODUCT', password: 'PRIVATE-PASSWORD' },
+    changed: ['draft_sig', 'PRIVATE-ROLE'], removed: ['drug'], observedAt: '2026-12-09T11:22:33Z', readDurationMs: 123,
+    unavailable: ['batch'], previewChanged: true, preview: { code: 'OK', text: 'PRIVATE-PREVIEW', dialogId: 'PRIVATE-DIALOG' } };
+  await journal.workflow(snap, session.sessionId);
+  await journal.workflow({ id: 2, kind: 'button_invoked', control: 'save', candidatePon: identity.pon }, session.sessionId);
+  await journal.record('desktop.end', { operation: 'detect', orderRef: journal.pseudonym(identity.pon) });
+  await journal.ingest({ sessionId: session.sessionId, batchId: 'PRIVATE-BATCH', events: [{ code: 'trace',
+    clientRef: 'b'.repeat(32), at: '2026-12-09T11:22:33Z',
+    fields: { traceRef: 'trace-123456', component: 'clinicalEngine', rawProseLength: 21, rawText: 'PRIVATE-TRACE' } }] });
+  await journal.stop();
+  const status = await journal.saveBundle();
+  expect(status).toMatchObject({ rawClinicalText: false, orderEventDrops: 2 });
+  expect(status.bundleFile).toMatch(/^SIG-ASSIST-DEIDENTIFIED-/);
+  expect(path.basename(status.directory)).toMatch(/^deidentified-/);
+  const output = await readFile(path.join(status.directory, status.bundleFile), 'utf8');
+  expect(output).not.toMatch(/PRIVATE|2026-12-09|11:22:33|trace-123456|"quantity":"42"|bbbbbbbb|timezoneOffset|"sessionId"/);
+  const manifestText = await readFile(path.join(status.directory, 'manifest.json'), 'utf8');
+  expect(manifestText).not.toMatch(/PRIVATE|2026-12-09|"directory"|"sessionId"|startedAt/);
+  const events = output.trim().split('\n').map(row => JSON.parse(row));
+  expect(events.slice(1).map(row => row.seq)).toEqual(events.slice(1).map((_, i) => i + 1));
+  const stages = events.filter(row => row.code === 'erx.stage').map(row => row.order);
+  expect(stages).toHaveLength(6);
+  expect(stages[5]).not.toHaveProperty('patient');
+  expect(stages[5]).not.toHaveProperty('orderRef');
+  expect(stages[0].patient.name).toMatch(/^[A-Za-z]+ [A-Za-z]+ \(DEIDENTIFIED\)$/);
+  expect(stages[1]).toMatchObject({ patient: stages[0].patient, orderRef: stages[0].orderRef, split: true });
+  expect(stages[2].patient).toEqual(stages[0].patient);
+  expect(stages[2].orderRef).not.toBe(stages[0].orderRef);
+  for (const other of stages.slice(3, 5)) {
+    expect(other.orderRef).not.toBe(stages[0].orderRef);
+    expect(other.patient.name).not.toBe(stages[0].patient.name);
+    expect(other.ponGroup).toBe(stages[0].ponGroup);
+  }
+  const [frame, button] = events.filter(row => row.code === 'framework.observation').map(row => row.observation);
+  expect(frame).toMatchObject({ ponGroup: stages[0].ponGroup, view: 'directions', outcome: 'unverified',
+    changed: ['draft_sig'], removed: ['drug'], unavailable: ['batch'],
+    preview: { code: 'OK', association: 'unpaired' }, readDurationMs: 100 });
+  expect(frame.present).toContain('draft_sig');
+  expect(frame).not.toHaveProperty('fields');
+  expect(button).toMatchObject({ control: 'save', ponGroup: stages[0].ponGroup, association: 'preceding_observation_only', outcome: 'unverified' });
+  expect(events.find(row => row.code === 'desktop.end').ponGroup).toBe(stages[0].ponGroup);
+  expect(journal.pseudonym(identity.pon)).toBeUndefined();
+
+  const next = await journal.start({ recordingMode: 'deidentified' });
+  await expect(journal.orderEvents({ sessionId: session.sessionId, events: [orderEvent()] })).rejects.toThrow();
+  await journal.orderEvents({ sessionId: next.sessionId, events: [orderEvent()] });
+  const newOrder = (await lines(next.directory)).find(row => row.code === 'erx.stage').order;
+  expect(newOrder.ponGroup).not.toBe(stages[0].ponGroup);
+  expect(newOrder.patient.id).not.toBe(stages[0].patient.id);
+  await journal.stop();
+});
+
+it('keeps native value frames and private IDs out of the de-identified HTTP export', async () => {
+  const journal = createPilotJournal({ baseDir: await root(), sync: false });
+  const field = { ok: true, code: 'OK', view: 'rx_entry', pon: 'PRIVATE-HTTP-PON', fields: { draft_sig: 'PRIVATE-HTTP-SIG' } };
+  const server: Server = createBridge({ journal, desktop: async () => field,
+    fetchImpl: () => { throw new Error('NO UPSTREAM'); }, observerOptions: { settleMs: 0, minReadMs: 0 } });
+  servers.push(server);
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+  const base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+  const post = (action: string, body = {}, origin = base) => fetch(`${base}/connector/pilot/${action}`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json', Origin: origin }, body: JSON.stringify(body),
+  });
+  const session = await (await post('start', { recordingMode: 'deidentified' })).json();
+  const payload = { sessionId: session.sessionId, events: [{ stage: 'queue_selected', facility: 'PRIVATE-HTTP-SITE', patientRef: 'PRIVATE-HTTP-ID', pon: field.pon }] };
+  expect((await post('order-events', payload, 'https://other.example')).status).toBe(403);
+  expect((await post('order-events', { ...payload, sessionId: 'stale' })).status).toBe(400);
+  expect((await post('order-events', payload)).status).toBe(200);
+  await vi.waitFor(async () => {
+    expect((await (await post('status')).json()).observationEvents).toBeGreaterThan(0);
+  });
+  expect(await (await post('observations')).json()).toMatchObject({ active: true, frames: [] });
+  const stopped = await post('stop');
+  expect(stopped.ok).toBe(true);
+  const exportResponse = await post('export');
+  expect(exportResponse.headers.get('content-disposition')).toMatch(/SIG-ASSIST-DEIDENTIFIED-/);
+  const output = await exportResponse.text();
+  const [manifest, ...entries] = output.trim().split('\n').map(line => JSON.parse(line));
+  expect(manifest).toMatchObject({ rawClinicalText: false, recordingMode: 'deidentified' });
+  expect(entries.some(row => row.observation?.present?.includes('draft_sig'))).toBe(true);
+  expect(output).toContain('(DEIDENTIFIED)');
+  expect(output).not.toMatch(/PRIVATE-HTTP|directory|startedAt|stoppedAt/);
+});
