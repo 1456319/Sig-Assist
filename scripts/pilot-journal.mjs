@@ -213,7 +213,7 @@ export function createPilotJournal({ baseDir, baseDirs = baseDir ? [baseDir] : [
     })),
     workflow: (raw, expectedSessionId) => serialize(() => guarded(async () => {
       if (!session?.active || !session.observeDesktop || session.sessionId !== expectedSessionId) return false;
-      const kinds = new Set(['order_visible', 'order_changed', 'view_changed', 'fields_changed', 'button_invoked', 'observation_unavailable', 'observation_gap']);
+      const kinds = new Set(['order_visible', 'order_changed', 'view_changed', 'fields_changed', 'queue_scope_changed', 'button_invoked', 'observation_unavailable', 'observation_gap']);
       if (!kinds.has(raw?.kind) || !Number.isSafeInteger(raw.id) || raw.id < 1) return false;
       let observation;
       if (raw.kind === 'observation_gap') {
@@ -221,7 +221,7 @@ export function createPilotJournal({ baseDir, baseDirs = baseDir ? [baseDir] : [
         observation = { dropped: raw.dropped, evidence: 'queue_overflow' };
         session.observationDropped = (session.observationDropped || 0) + raw.dropped;
       } else if (raw.kind === 'button_invoked') {
-        const allowed = new Set(['BackButton', 'NextButton', 'CancelButton', 'PreviewSigButton', 'PreviewLinkedSigButton', 'AddSplitButton', 'RemoveSplitButton', 'NewBatchButton', 'EditButton', 'save', 'done', 'save and close', 'process request', 'refuse request', 'preview sig', 'quit', 'cancel', 'next', 'back', 'button']);
+        const allowed = new Set(['BackButton', 'NextButton', 'CancelButton', 'PreviewSigButton', 'PreviewLinkedSigButton', 'AddSplitButton', 'RemoveSplitButton', 'NewBatchButton', 'EditButton', 'AppendDefaultButton', 'save', 'done', 'save and close', 'process request', 'refuse request', 'preview sig', 'quit', 'cancel', 'next', 'back', 'button']);
         observation = { control: allowed.has(raw.control) ? raw.control : 'button', evidence: 'invoke_event', candidatePon: typeof raw.candidatePon === 'string' && /^[A-Za-z0-9][A-Za-z0-9_.:/-]{0,99}$/.test(raw.candidatePon) ? raw.candidatePon : null, association: 'preceding_observation_only' };
       } else if (raw.kind === 'observation_unavailable') observation = {
         ...normalizeWorkflowSnapshot({ ok: false, code: raw.code, preview: raw.preview, previewChanged: raw.previewChanged, readPhase: raw.readPhase }), evidence: 'read_attempt',

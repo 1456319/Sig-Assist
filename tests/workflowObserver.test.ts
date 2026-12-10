@@ -245,3 +245,43 @@ it('normalizes only fixed work queue folder and message type enums, preserving a
   expect(normalizeWorkflowSnapshot({ ...raw, workQueueFolder: 'Inbound', fields: { workQueueFolder: 'Refills' } }).workQueueFolder).toBe('unknown');
   expect(normalizeWorkflowSnapshot({ ...raw, workQueueMessageType: 'Denial' })).toMatchObject({ wizardButtonInversion: 'PROCESS_DENIAL', wizardNavigationBlocked: true });
 });
+
+it('persists a queue folder/message-type transition with unchanged PON and fields', async () => {
+  const { desktop, records, event } = setup();
+  const queue = (workQueueFolder: string, workQueueMessageType: string) => ({
+    ok: true, code: 'OK', pon: 'DUMMY:1', view: 'work_queue',
+    fields: { draft_sig: '1T PO QD', message_sig: 'Take one tablet daily' }, unavailable: [], sigMode: 'order',
+    workQueueFolder, workQueueMessageType,
+  });
+  desktop.mockResolvedValue(queue('Inbound', 'NewRx') as unknown as ReturnType<typeof snapshot>);
+  await vi.advanceTimersByTimeAsync(500);
+  expect(records).toHaveLength(1);
+  expect(records[0]).toMatchObject({ kind: 'order_visible', workQueueFolder: 'Inbound', workQueueMessageType: 'NewRx' });
+  desktop.mockResolvedValue(queue('Change', 'ChangeRx') as unknown as ReturnType<typeof snapshot>);
+  event({ kind: 'changed' });
+  await vi.advanceTimersByTimeAsync(1500);
+  expect(records).toHaveLength(2);
+  expect(records[1]).toMatchObject({ kind: 'queue_scope_changed', pon: 'DUMMY:1', workQueueFolder: 'Change', workQueueMessageType: 'ChangeRx', changed: [] });
+});
+
+it('keeps AppendDefaultButton recognizable while unknown controls collapse to button', async () => {
+  expect(nativeObservationEvent({ kind: 'invoked', control: 'AppendDefaultButton' })).toMatchObject({ control: 'AppendDefaultButton' });
+  expect(nativeObservationEvent({ kind: 'invoked', control: 'PRIVATE-CANARY' })).toMatchObject({ control: 'button' });
+  const { records, event, observer } = setup();
+  await vi.advanceTimersByTimeAsync(500);
+  event({ kind: 'invoked', control: 'AppendDefaultButton' });
+  await observer.drain();
+  expect(records.at(-1)).toMatchObject({ kind: 'button_invoked', control: 'AppendDefaultButton', outcome: 'unverified' });
+});
+
+it('expedites the read on an invocation edge so a short-lived modal is captured while open', async () => {
+  const { desktop, records, event } = setup();
+  await vi.advanceTimersByTimeAsync(500);
+  expect(desktop).toHaveBeenCalledTimes(1);
+  await vi.advanceTimersByTimeAsync(1500);
+  desktop.mockResolvedValue({ ...snapshot(), preview: { code: 'BLOCKING_ERROR_MODAL' } } as unknown as ReturnType<typeof snapshot>);
+  event({ kind: 'invoked', control: 'PreviewSigButton' });
+  await vi.advanceTimersByTimeAsync(10);
+  expect(desktop).toHaveBeenCalledTimes(2);
+  expect(records.at(-1)).toMatchObject({ preview: { code: 'BLOCKING_ERROR_MODAL' }, previewBlocked: true });
+});

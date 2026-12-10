@@ -16,6 +16,9 @@ it('preserves SIG roles and local metadata without promoting observed PONs or dr
 });
 it('records changed SIGs only and retains observations without readable PONs as unpaired', () => {
   expect(workflowFrameSamples({ ...frame, kind: 'fields_changed', changed: ['quantity'] })).toHaveLength(0);
+  // A queue-scope-only transition must not re-emit duplicate SIG samples.
+  expect(workflowFrameSamples({ ...frame, kind: 'queue_scope_changed', changed: [] })).toHaveLength(0);
+  expect(workflowFrameSamples({ ...frame, kind: 'queue_scope_changed', changed: ['draft_sig'] })).toHaveLength(1);
   const samples = workflowFrameSamples({ ...frame, pon: null, kind: 'fields_changed', changed: ['draft_sig'] });
   expect(samples).toHaveLength(1); expect(samples[0].sourceMatch).toBe('unpaired');
   expect(workflowFrameSamples(frame)[1].partId).not.toBe(workflowFrameSamples({ ...frame, id: 13 })[1].partId);

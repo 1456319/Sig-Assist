@@ -296,3 +296,20 @@ it('keeps native value frames and private IDs out of the de-identified HTTP expo
   expect(output).toContain('(DEIDENTIFIED)');
   expect(output).not.toMatch(/PRIVATE-HTTP|directory|startedAt|stoppedAt/);
 });
+
+it('preserves AppendDefaultButton and queue-scope transitions through the journal allowlists', async () => {
+  const journal = createPilotJournal({ baseDir: await root(), sync: false });
+  const session = await journal.start({ observeDesktop: true });
+  expect(await journal.workflow({ id: 1, kind: 'button_invoked', control: 'AppendDefaultButton', candidatePon: null }, session.sessionId)).toBe(true);
+  expect(await journal.workflow({ id: 2, kind: 'button_invoked', control: 'PRIVATE-CANARY', candidatePon: null }, session.sessionId)).toBe(true);
+  expect(await journal.workflow({ id: 3, kind: 'queue_scope_changed', ok: true, code: 'OK', pon: 'SYNTHETIC:9', view: 'work_queue',
+    fields: { draft_sig: '1T PO QD' }, unavailable: [], sigMode: 'order', workQueueFolder: 'Change', workQueueMessageType: 'ChangeRx',
+    observedAt: '2026-12-09T11:22:33Z' }, session.sessionId)).toBe(true);
+  const saved = await lines(session.directory);
+  const observations = saved.filter(row => row.code === 'framework.observation').map(row => row.observation);
+  expect(observations[0]).toMatchObject({ control: 'AppendDefaultButton' });
+  expect(observations[1]).toMatchObject({ control: 'button' });
+  expect(observations[2]).toMatchObject({ kind: 'queue_scope_changed', workQueueFolder: 'Change', workQueueMessageType: 'ChangeRx' });
+  expect(JSON.stringify(saved)).not.toContain('PRIVATE-CANARY');
+  await journal.stop();
+});
