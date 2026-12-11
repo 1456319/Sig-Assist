@@ -395,3 +395,17 @@ it('carries active-path READ_LIMIT diagnostics (reason/counts) and drops bogus r
   expect(JSON.stringify(saved)).not.toContain('PRIVATE-CANARY');
   await journal.stop();
 });
+
+it('records modal lifecycle edges with unknown category and no outcome inflation', async () => {
+  const journal = createPilotJournal({ baseDir: await root(), sync: false });
+  const session = await journal.start({ observeDesktop: true });
+  expect(await journal.workflow({ id: 1, kind: 'modal_transition', phase: 'open', category: 'PRIVATE-CANARY', control: 'PRIVATE-CANARY' }, session.sessionId)).toBe(true);
+  expect(await journal.workflow({ id: 2, kind: 'modal_transition', phase: 'close' }, session.sessionId)).toBe(true);
+  const saved = await lines(session.directory);
+  const observations = saved.filter(row => row.code === 'framework.observation').map(row => row.observation);
+  expect(observations[0]).toMatchObject({ kind: 'modal_transition', phase: 'open', category: 'unknown', evidence: 'owned_lifecycle', outcome: 'unverified', association: 'unpaired' });
+  expect(observations[1]).toMatchObject({ kind: 'modal_transition', phase: 'close', category: 'unknown' });
+  expect(JSON.stringify(saved)).not.toContain('PRIVATE-CANARY');
+  expect(journal.status()).toMatchObject({ observationEvents: 2 });
+  await journal.stop();
+});

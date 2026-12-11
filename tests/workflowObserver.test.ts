@@ -298,3 +298,16 @@ it('normalizes active-path read-limit diagnostics and drops bogus reasons/counts
   const ok = normalizeWorkflowSnapshot({ ...snapshot(), visitedCount: 120, elapsedMs: 450 });
   expect(ok).toMatchObject({ visitedCount: 120, elapsedMs: 450 });
 });
+
+it('publishes owner-verified modal lifecycle edges immediately, category unknown, even with no snapshot', async () => {
+  expect(nativeObservationEvent({ kind: 'modal_transition', phase: 'open' })).toMatchObject({ kind: 'modal_transition', phase: 'open' });
+  expect(nativeObservationEvent({ kind: 'modal_transition', phase: 'PRIVATE-CANARY' })).toBeNull();
+  const { desktop, records, event, observer } = setup();
+  await vi.advanceTimersByTimeAsync(500);
+  expect(desktop).toHaveBeenCalledTimes(1);
+  event({ kind: 'modal_transition', phase: 'open' });
+  event({ kind: 'modal_transition', phase: 'close' });
+  await observer.drain();
+  expect(records.at(-2)).toMatchObject({ kind: 'modal_transition', phase: 'open', category: 'unknown', evidence: 'owned_lifecycle', outcome: 'unverified', association: 'unpaired' });
+  expect(records.at(-1)).toMatchObject({ kind: 'modal_transition', phase: 'close', category: 'unknown' });
+});

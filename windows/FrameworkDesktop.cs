@@ -1996,15 +1996,26 @@ public static class FrameworkDesktop {
         var root = RememberedRoot(entry, testProcess); uint threadId = GetCurrentThreadId();
         var gate = new object(); var clock = Stopwatch.StartNew(); long lastGeneric = -1000; int suppressed = 0;
         bool uia = false; var parent = parentPid > 0 ? Process.GetProcessById(parentPid) : null;
-        Action<string, string> emit = (kind, control) => {
+        Action<string, string, string> emitPhase = (kind, control, phase) => {
             lock (gate) {
                 if (kind == "changed" && clock.ElapsedMilliseconds - lastGeneric < 100) { suppressed++; return; }
                 if (kind == "changed") lastGeneric = clock.ElapsedMilliseconds;
-                Console.WriteLine(Serialize(new { kind, control, uia, suppressed })); Console.Out.Flush(); suppressed = 0;
+                Console.WriteLine(Serialize(new { kind, control, uia, suppressed, phase })); Console.Out.Flush(); suppressed = 0;
             }
         };
+        Action<string, string> emit = (kind, control) => emitPhase(kind, control, null);
         WatchCallback callback = (hook, ev, hwnd, obj, child, tid, time) => {
-            if (ev != 0x800B && WatchOwned(hwnd, entry)) emit("changed", "");
+            if (ev == 0x800B || !WatchOwned(hwnd, entry)) return;
+            // Owner-verified modal lifecycle: window-object SHOW/HIDE on a
+            // non-root owned window. No title is read here, so downstream
+            // category stays unknown unless a snapshot independently
+            // classifies the dialog. This survives snapshots that miss the
+            // dialog entirely (open+close between reads).
+            if (obj == 0 && hwnd.ToInt64() != entry.handle && (ev == 0x8002 || ev == 0x8003)) {
+                emitPhase("modal_transition", "", ev == 0x8002 ? "open" : "close");
+                return;
+            }
+            emit("changed", "");
         };
         var hook1 = SetWinEventHook(0x8002, 0x800E, IntPtr.Zero, callback, (uint)entry.pid, 0, 0);
         var hook2 = SetWinEventHook(3, 3, IntPtr.Zero, callback, (uint)entry.pid, 0, 0);

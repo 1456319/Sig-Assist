@@ -213,7 +213,7 @@ export function createPilotJournal({ baseDir, baseDirs = baseDir ? [baseDir] : [
     })),
     workflow: (raw, expectedSessionId) => serialize(() => guarded(async () => {
       if (!session?.active || !session.observeDesktop || session.sessionId !== expectedSessionId) return false;
-      const kinds = new Set(['order_visible', 'order_changed', 'view_changed', 'fields_changed', 'queue_scope_changed', 'button_invoked', 'observation_unavailable', 'observation_gap']);
+      const kinds = new Set(['order_visible', 'order_changed', 'view_changed', 'fields_changed', 'queue_scope_changed', 'button_invoked', 'modal_transition', 'observation_unavailable', 'observation_gap']);
       if (!kinds.has(raw?.kind) || !Number.isSafeInteger(raw.id) || raw.id < 1) return false;
       let observation;
       if (raw.kind === 'observation_gap') {
@@ -223,6 +223,8 @@ export function createPilotJournal({ baseDir, baseDirs = baseDir ? [baseDir] : [
       } else if (raw.kind === 'button_invoked') {
         const allowed = new Set(['BackButton', 'NextButton', 'CancelButton', 'PreviewSigButton', 'PreviewLinkedSigButton', 'AddSplitButton', 'RemoveSplitButton', 'NewBatchButton', 'EditButton', 'AppendDefaultButton', 'save', 'done', 'save and close', 'process request', 'refuse request', 'preview sig', 'quit', 'cancel', 'next', 'back', 'button']);
         observation = { control: allowed.has(raw.control) ? raw.control : 'button', evidence: 'invoke_event', candidatePon: typeof raw.candidatePon === 'string' && /^[A-Za-z0-9][A-Za-z0-9_.:/-]{0,99}$/.test(raw.candidatePon) ? raw.candidatePon : null, association: 'preceding_observation_only' };
+      } else if (raw.kind === 'modal_transition') {
+        observation = { phase: raw.phase === 'open' || raw.phase === 'close' ? raw.phase : 'unknown', category: 'unknown', evidence: 'owned_lifecycle', association: 'unpaired' };
       } else if (raw.kind === 'observation_unavailable') observation = {
         ...normalizeWorkflowSnapshot({ ok: false, code: raw.code, preview: raw.preview, previewChanged: raw.previewChanged, readPhase: raw.readPhase, limitedReason: raw.limitedReason, visitedCount: raw.visitedCount, elapsedMs: raw.elapsedMs }), evidence: 'read_attempt',
       };
@@ -238,7 +240,7 @@ export function createPilotJournal({ baseDir, baseDirs = baseDir ? [baseDir] : [
       const saved = await append('translation', 'framework.observation', { observation: { ...observation, id: raw.id, kind: raw.kind, outcome: 'unverified', observedAt: /^\d{4}-\d\d-\d\dT[0-9:.]+Z$/.test(raw.observedAt || '') ? raw.observedAt : new Date(now()).toISOString() } });
       const hasFields = Object.values(observation.fields || {}).some(value => value.trim());
       const hasPreview = observation.preview?.code === 'OK';
-      if (raw.kind !== 'button_invoked' && raw.kind !== 'observation_gap') session.desktopCode = raw.kind === 'observation_unavailable' ? observation.code : hasFields ? 'OBSERVING' : observation.pon ? 'IDENTITY_ONLY' : 'VIEW_ONLY';
+      if (raw.kind !== 'button_invoked' && raw.kind !== 'modal_transition' && raw.kind !== 'observation_gap') session.desktopCode = raw.kind === 'observation_unavailable' ? observation.code : hasFields ? 'OBSERVING' : observation.pon ? 'IDENTITY_ONLY' : 'VIEW_ONLY';
       session.observationEvents = (session.observationEvents || 0) + (saved ? 1 : 0);
       if (saved) {
         if (hasFields) session.fieldSnapshots = (session.fieldSnapshots || 0) + 1;

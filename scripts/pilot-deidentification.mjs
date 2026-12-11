@@ -40,7 +40,7 @@ const metadataKeys = ['outcome', 'screen', 'operation', 'metric', 'layer', 'leve
   'droppedTranslation', 'retryAfterMs', 'verified', 'uncertain', 'checked', 'hasFilter'];
 const observationKeys = ['id', 'kind', 'code', 'ok', 'view', 'sigMode', 'previewChanged', 'previewBlocked', 'readPhase', 'retryAfterMs',
   'control', 'dropped', 'evidence', 'outcome', 'association', 'workQueueFolder', 'workQueueMessageType', 'wizardNavigationBlocked',
-  'wizardButtonInversion', 'limitedReason', 'visitedCount', 'elapsedMs'];
+  'wizardButtonInversion', 'limitedReason', 'visitedCount', 'elapsedMs', 'phase', 'category'];
 const manifestKeys = ['active', 'appVersion', 'appBuildId', 'bridgeBuildId', 'desktopBuildId', 'observeDesktop', 'workflowEvents',
   'translationEvents', 'observationEvents', 'observationDropped', 'fieldSnapshots', 'previewSnapshots', 'buttonEvents',
   'screenOnlySnapshots', 'failedObservationReads', 'browserDroppedWorkflow', 'browserDroppedTranslation', 'droppedWorkflow',

@@ -5,10 +5,12 @@ import { randomUUID } from 'node:crypto';
 import { helperExecutable, normalizeWorkflowSnapshot } from './framework-desktop.mjs';
 
 const controls = new Set(['BackButton', 'NextButton', 'CancelButton', 'PreviewSigButton', 'PreviewLinkedSigButton', 'AddSplitButton', 'RemoveSplitButton', 'NewBatchButton', 'EditButton', 'AppendDefaultButton', 'save', 'done', 'save and close', 'process request', 'refuse request', 'preview sig', 'quit', 'cancel', 'next', 'back', 'button']);
-const kinds = new Set(['ready', 'changed', 'invoked', 'uia_unavailable', 'provider_unavailable', 'heartbeat']);
+const kinds = new Set(['ready', 'changed', 'invoked', 'modal_transition', 'uia_unavailable', 'provider_unavailable', 'heartbeat']);
 export function nativeObservationEvent(raw) {
   if (!raw || !kinds.has(raw.kind)) return null;
+  if (raw.kind === 'modal_transition' && raw.phase !== 'open' && raw.phase !== 'close') return null;
   return { kind: raw.kind, ...(raw.kind === 'invoked' ? { control: controls.has(raw.control) ? raw.control : 'button' } : {}),
+    ...(raw.kind === 'modal_transition' ? { phase: raw.phase } : {}),
     ...(typeof raw.uia === 'boolean' ? { uia: raw.uia } : {}), suppressed: Number.isSafeInteger(raw.suppressed) && raw.suppressed >= 0 ? Math.min(raw.suppressed, 1000000) : 0 };
 }
 
@@ -86,6 +88,11 @@ export function createWorkflowObserver({ desktop, onRecord, subscribeNative = st
     }
     if (event.kind === 'invoked') publish({ kind: 'button_invoked', control: event.control, evidence: 'invoke_event', outcome: 'unverified',
       candidatePon: previous?.pon ?? null, association: 'preceding_observation_only' }, version);
+    // Owner-verified modal lifecycle edges publish immediately and survive
+    // even when no snapshot ever sees the dialog. Category stays unknown:
+    // only a snapshot preview can classify it. Still expedite a read to
+    // capture the after-state.
+    if (event.kind === 'modal_transition') publish({ kind: 'modal_transition', phase: event.phase, category: 'unknown', evidence: 'owned_lifecycle', outcome: 'unverified', association: 'unpaired' }, version);
     // Expedite the first edge of a burst (invocation, or a change after a
     // quiet period): a modal that opens and closes within the settle window
     // is otherwise read only after it has already disappeared. Later burst

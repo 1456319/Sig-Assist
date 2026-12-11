@@ -27,9 +27,12 @@ export interface StoredObservation {
   view?: string;
   outcome?: string;
   association?: string;
+  evidence?: string;
   previewBlocked?: boolean;
   preview?: { code?: string; association?: string; evidence?: string };
   control?: string;
+  phase?: string;
+  category?: string;
   workQueueFolder?: string;
   workQueueMessageType?: string;
   dropped?: number;
@@ -63,6 +66,8 @@ export interface TimelineEntry {
   workQueueMessageType?: string;
   previewCode?: string;
   previewBlocked?: boolean;
+  phase?: string;
+  category?: string;
   /** Missing journal sequence numbers (seq jump) or dropped-event count. */
   count?: number;
   association?: string;
@@ -160,6 +165,8 @@ export function buildOrderTimelines(events: readonly StoredJournalEvent[]): Buil
         workQueueMessageType: observation.workQueueMessageType,
         previewCode: observation.preview?.code,
         previewBlocked: observation.previewBlocked,
+        phase: observation.phase,
+        category: observation.category,
       });
     }
   }

@@ -122,5 +122,16 @@ describe('buildOrderTimelines synthetic replay', () => {
     expect(unpaired[1]).toMatchObject({ stage: 'button_invoked', control: 'AppendDefaultButton' });
     expect(unpaired[2]).toMatchObject({ previewCode: 'BLOCKING_ERROR_MODAL', previewBlocked: true });
     expect(unpaired[3]).toMatchObject({ previewCode: 'NONE', previewBlocked: false });
+    // Owner-verified lifecycle-only modal (no snapshot survived): phase and
+    // unknown category survive in the unpaired lane, never joined to the order.
+    const lifecycle = buildOrderTimelines([
+      stage(1, { stage: 'queue_selected', orderRef: 'order-A', ponGroup: 'pon-1', revision: 1 }),
+      observation(2, { kind: 'modal_transition', phase: 'open', category: 'unknown', evidence: 'owned_lifecycle', outcome: 'unverified', association: 'unpaired', ponGroup: 'pon-1' }),
+      observation(3, { kind: 'modal_transition', phase: 'close', category: 'unknown', evidence: 'owned_lifecycle', outcome: 'unverified', association: 'unpaired' }),
+    ]);
+    expect(lifecycle.orders[0].entries).toHaveLength(1);
+    expect(lifecycle.unpaired).toHaveLength(2);
+    expect(lifecycle.unpaired[0]).toMatchObject({ stage: 'modal_transition', phase: 'open', category: 'unknown' });
+    expect(lifecycle.unpaired[1]).toMatchObject({ stage: 'modal_transition', phase: 'close', category: 'unknown' });
   });
 });
