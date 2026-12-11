@@ -316,7 +316,7 @@ it('marks identity loss/restoration explicitly instead of false order_changed tr
   const { desktop, records, event } = setup();
   await vi.advanceTimersByTimeAsync(500);
   expect(records.at(-1)).toMatchObject({ kind: 'order_visible', pon: 'DUMMY:1' });
-  desktop.mockResolvedValue({ ...snapshot(), pon: null });
+  desktop.mockResolvedValue(snapshot(''));
   event({ kind: 'changed' });
   await vi.advanceTimersByTimeAsync(1500);
   expect(records.at(-1)).toMatchObject({ kind: 'identity_unavailable', pon: null, association: 'unpaired' });
