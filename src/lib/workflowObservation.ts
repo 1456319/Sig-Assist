@@ -27,7 +27,7 @@ export async function readWorkflowUpdates(after: number, sessionId?: string, sig
 /** Observations retain their role. Neither PON equality nor button events certify a save. */
 export function workflowFrameSamples(frame: WorkflowFrame): SigDatasetInput[] {
   const unavailable = frame.kind === 'observation_unavailable';
-  if ((!unavailable && !['order_visible', 'order_changed', 'view_changed', 'fields_changed', 'queue_scope_changed'].includes(frame.kind)) || !Number.isSafeInteger(frame.id) || frame.id < 1 || typeof frame.sessionId !== 'string' || !Number.isFinite(Date.parse(frame.observedAt))) return [];
+  if ((!unavailable && !['order_visible', 'order_changed', 'view_changed', 'fields_changed', 'queue_scope_changed', 'identity_unavailable', 'identity_restored'].includes(frame.kind)) || !Number.isSafeInteger(frame.id) || frame.id < 1 || typeof frame.sessionId !== 'string' || !Number.isFinite(Date.parse(frame.observedAt))) return [];
   const fields = unavailable ? {} : frame.fields ?? {};
   // With no observed PON, only the fields inside this one frame can be grouped.
   const orderKey = frame.pon
@@ -35,7 +35,7 @@ export function workflowFrameSamples(frame: WorkflowFrame): SigDatasetInput[] {
     : `observer-unpaired:${JSON.stringify([frame.sessionId, frame.id])}`;
   const sigs = ['order_sig', 'message_sig', 'draft_sig', 'linked_sig', 'default_sig', 'structured_sig'];
   const metadata = Object.fromEntries(Object.entries(fields).filter(([role, value]) => ['quantity', 'days_supply', 'start_date', 'delivery_date', 'delivery_id', 'batch', 'drug', 'package_type', 'admin_times'].includes(role) && typeof value === 'string' && value.length <= 4000));
-  const samples: SigDatasetInput[] = sigs.filter(role => typeof fields[role] === 'string' && fields[role].trim() && fields[role].length <= 4000 && (!['fields_changed', 'queue_scope_changed'].includes(frame.kind) || !frame.changed || frame.changed.includes(role))).map(role => ({
+  const samples: SigDatasetInput[] = sigs.filter(role => typeof fields[role] === 'string' && fields[role].trim() && fields[role].length <= 4000 && (!['fields_changed', 'queue_scope_changed', 'identity_unavailable', 'identity_restored'].includes(frame.kind) || !frame.changed || frame.changed.includes(role))).map(role => ({
     orderKey, partId: `${frame.id}:${role}`, revision: 1,
     drug: metadata.drug || '', rawSig: role === 'draft_sig' && fields.message_sig?.trim() ? fields.message_sig : fields[role],
     ...(role === 'draft_sig' ? { finalSig: fields[role] } : {}),

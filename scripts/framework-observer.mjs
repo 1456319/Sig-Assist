@@ -161,7 +161,9 @@ export function createWorkflowObserver({ desktop, onRecord, subscribeNative = st
       const changed = Object.keys(snapshot.fields).filter(role => previous?.fields?.[role] !== snapshot.fields[role]);
       const removed = previous ? Object.keys(previous.fields).filter(role => !(role in snapshot.fields)) : [];
       const scopeChanged = !!previous && (snapshot.workQueueFolder !== previous.workQueueFolder || snapshot.workQueueMessageType !== previous.workQueueMessageType);
-      const boundary = !previous ? 'order_visible' : snapshot.pon !== previous.pon ? 'order_changed' : snapshot.view !== previous.view ? 'view_changed' : scopeChanged ? 'queue_scope_changed' : 'fields_changed';
+      const identityLost = !!previous && !!previous.pon && !snapshot.pon;
+      const identityRestored = !!previous && !previous.pon && !!snapshot.pon;
+      const boundary = !previous ? 'order_visible' : identityLost ? 'identity_unavailable' : identityRestored ? 'identity_restored' : snapshot.pon !== previous.pon ? 'order_changed' : snapshot.view !== previous.view ? 'view_changed' : scopeChanged ? 'queue_scope_changed' : 'fields_changed';
       if (!previous || changed.length || removed.length || previewStateChanged || scopeChanged || snapshot.pon !== previous.pon || snapshot.view !== previous.view || snapshot.sigMode !== previous.sigMode || JSON.stringify(snapshot.unavailable) !== JSON.stringify(previous.unavailable)) {
         publish({ kind: boundary, ...snapshot, changed, removed, previewChanged, readDurationMs: Math.max(0, now() - lastReadAt), evidence: 'visible_fields', outcome: 'unverified' }, version);
       }

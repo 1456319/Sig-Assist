@@ -213,7 +213,7 @@ export function createPilotJournal({ baseDir, baseDirs = baseDir ? [baseDir] : [
     })),
     workflow: (raw, expectedSessionId) => serialize(() => guarded(async () => {
       if (!session?.active || !session.observeDesktop || session.sessionId !== expectedSessionId) return false;
-      const kinds = new Set(['order_visible', 'order_changed', 'view_changed', 'fields_changed', 'queue_scope_changed', 'button_invoked', 'modal_transition', 'observation_unavailable', 'observation_gap']);
+      const kinds = new Set(['order_visible', 'order_changed', 'view_changed', 'fields_changed', 'queue_scope_changed', 'button_invoked', 'modal_transition', 'identity_unavailable', 'identity_restored', 'observation_unavailable', 'observation_gap']);
       if (!kinds.has(raw?.kind) || !Number.isSafeInteger(raw.id) || raw.id < 1) return false;
       let observation;
       if (raw.kind === 'observation_gap') {

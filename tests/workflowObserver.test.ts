@@ -311,3 +311,18 @@ it('publishes owner-verified modal lifecycle edges immediately, category unknown
   expect(records.at(-2)).toMatchObject({ kind: 'modal_transition', phase: 'open', category: 'unknown', evidence: 'owned_lifecycle', outcome: 'unverified', association: 'unpaired' });
   expect(records.at(-1)).toMatchObject({ kind: 'modal_transition', phase: 'close', category: 'unknown' });
 });
+
+it('marks identity loss/restoration explicitly instead of false order_changed transitions (Kimi K-LIFE #1)', async () => {
+  const { desktop, records, event } = setup();
+  await vi.advanceTimersByTimeAsync(500);
+  expect(records.at(-1)).toMatchObject({ kind: 'order_visible', pon: 'DUMMY:1' });
+  desktop.mockResolvedValue({ ...snapshot(), pon: null });
+  event({ kind: 'changed' });
+  await vi.advanceTimersByTimeAsync(1500);
+  expect(records.at(-1)).toMatchObject({ kind: 'identity_unavailable', pon: null, association: 'unpaired' });
+  desktop.mockResolvedValue(snapshot('DUMMY:1'));
+  event({ kind: 'changed' });
+  await vi.advanceTimersByTimeAsync(1500);
+  expect(records.at(-1)).toMatchObject({ kind: 'identity_restored', pon: 'DUMMY:1' });
+  expect(records.some(row => row.kind === 'order_changed')).toBe(false);
+});
