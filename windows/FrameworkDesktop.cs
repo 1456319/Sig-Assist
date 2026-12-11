@@ -726,7 +726,13 @@ public static class FrameworkDesktop {
                 info.method += " + viewport recovery";
                 RecoverViewport(control.element, info, scroll, "initial-recovery", budget, readDeadline, handle);
             }
-            if (!HasPon(info) && info.rows.Count > 0 && grid != null && info.columnCount == 2) {
+            // Direct GridPattern enumeration must also run when tree/point
+            // recovery found ZERO rows: that is exactly the phenotype where
+            // cells exist only through the provider (Dec 11 captures: 86-96
+            // advertised rows, 0 extracted, 60 null cells). Gating this on
+            // rows>0 made the sweep dead code in the failing case. The loop
+            // stays bounded by readDeadline and the consecutive-failure cap.
+            if (!HasPon(info) && grid != null && info.columnCount == 2) {
                 info.method += " + GridPattern + refreshed accessibility snapshots";
                 int consecutiveFailures = 0;
                 for (int row = 0; row < Math.Min(info.rowCount, 512) && !HasPon(info) && budget.ElapsedMilliseconds < readDeadline; row++) {
