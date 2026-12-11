@@ -180,12 +180,22 @@ export function TraceLogDrawer({ isOpen, onClose }: TraceLogDrawerProps) {
       const res = await traceLogger.flush(currentDest);
       const effectiveDest = res.destination !== 'storage' ? res.destination : currentMode;
       const destLabel = effectiveDest === 'file_system' ? 'Citrix Share (sig-assist-trace.jsonl)' : 'Browser Storage';
+      const pending = res.pendingCount ?? traceLogger.getPendingFlushCount(effectiveDest);
       if (res.flushedCount > 0) {
         setFlushFeedback({
           status: 'success',
-          message: `Flushed ${res.flushedCount} record${res.flushedCount === 1 ? '' : 's'} to ${destLabel}`,
+          message: `Flushed ${res.flushedCount} record${res.flushedCount === 1 ? '' : 's'} to ${destLabel}` +
+            (pending > 0 ? `; ${pending} still pending${res.droppedCount ? ` (${res.droppedCount} dropped by retention)` : ''}` : ''),
         });
         toast.success(`Flushed ${res.flushedCount} trace events to ${destLabel}`);
+      } else if (pending > 0) {
+        // flushedCount=0 with pending records is a retention/accounting
+        // gap, never "already synchronized" (Kimi P1-F03).
+        setFlushFeedback({
+          status: 'error',
+          message: `0 new saved; ${pending} still pending${res.droppedCount ? ` (${res.droppedCount} dropped by retention)` : ''} — not synchronized to ${destLabel}`,
+        });
+        toast.warning(`${pending} trace events still pending — not synchronized`);
       } else {
         setFlushFeedback({
           status: 'idle',

@@ -650,6 +650,15 @@ describe('citrixStorage', () => {
     expect(afterRetry.length).toBe(500);
     expect(afterRetry[0].id).toBe('trc_21');
     expect(afterRetry.at(-1)?.id).toBe('trc_520');
+    // Exact-ID accounting: retry acknowledges nothing, drops all 20;
+    // an already-present ID is acknowledged with recordsSaved=0.
+    expect(retry.acknowledgedIds).toEqual([]);
+    expect(retry.droppedIds).toHaveLength(20);
+    const again = await adapter.appendTraceLogs([events[519]]);
+    expect(again.recordsSaved).toBe(0);
+    expect(again.droppedCount).toBe(0);
+    expect(again.acknowledgedIds).toEqual(['trc_520']);
+    expect(again.droppedIds).toEqual([]);
   });
 });
 

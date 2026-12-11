@@ -395,22 +395,78 @@ describe('traceLogger', () => {
     expect(flushedToShare.map(e => e.id)).toEqual(['bc1', 'bc2']);
   });
 
-  it('acknowledges only the retained suffix on a partial flush (520 submitted, 500 retained)', async () => {
+  it('acknowledges only retained IDs on a partial flush (520 submitted, 500 retained)', async () => {
     const logger = new TraceLogger(1000);
     for (let i = 1; i <= 520; i++) logger.info('ui', 'demo', `event ${i}`);
-    let retainAll = false;
-    logger.setOnFlushHook(async (batch) => ({
-      destination: 'browser_cache' as const,
-      destinationId: 'browser_cache',
-      recordsSaved: retainAll ? batch.length : 500,
-    }));
+    let exact = false;
+    logger.setOnFlushHook(async (batch) => exact
+      ? { destination: 'browser_cache' as const, destinationId: 'browser_cache', recordsSaved: batch.length, acknowledgedIds: batch.map(e => e.id), droppedIds: [] }
+      : {
+          destination: 'browser_cache' as const,
+          destinationId: 'browser_cache',
+          recordsSaved: 500,
+          acknowledgedIds: batch.slice(20).map(e => e.id),
+          droppedIds: batch.slice(0, 20).map(e => e.id),
+        });
     const first = await logger.flush('browser_cache');
     expect(first.flushedCount).toBe(500);
+    expect(first.pendingCount).toBe(20);
+    expect(first.droppedCount).toBe(20);
     // The 20 evicted head events must NOT be acknowledged as saved.
     expect(logger.getPendingFlushCount('browser_cache')).toBe(20);
-    retainAll = true;
+    exact = true;
     const second = await logger.flush('browser_cache');
     expect(second.flushedCount).toBe(20);
     expect(logger.getPendingFlushCount('browser_cache')).toBe(0);
+  });
+
+  it('never guesses identity for count-only partial hooks (Kimi P1-F01/F02)', async () => {
+    const logger = new TraceLogger(1000);
+    for (let i = 1; i <= 520; i++) logger.info('ui', 'demo', `event ${i}`);
+    logger.setOnFlushHook(async () => ({ destination: 'browser_cache' as const, destinationId: 'browser_cache', recordsSaved: 500 }));
+    const res = await logger.flush('browser_cache');
+    expect(res.flushedCount).toBe(0);
+    expect(res.pendingCount).toBe(520);
+    expect(res.droppedCount).toBe(20);
+  });
+
+  it('acknowledges by exact ID after out-of-order hydration (Kimi acceptance 2)', async () => {
+    const logger = new TraceLogger(1000);
+    logger.hydratePersistedEvents([
+      { id: 'persisted-521', seq: 521, traceId: 'T', timestamp: new Date().toISOString(), layer: 'ui', level: 'INFO', component: 'demo', message: 'persisted' },
+    ], 'browser_cache');
+    const current = logger.info('ui', 'demo', 'current seq1'); // seq starts at hydrated max+1 in this logger
+    const submitted: string[][] = [];
+    let ackPersisted = true;
+    logger.setOnFlushHook(async (batch) => {
+      submitted.push(batch.map(e => e.id));
+      return ackPersisted
+        ? { destination: 'file_system' as const, destinationId: 'dir-A', recordsSaved: 1, acknowledgedIds: ['persisted-521'], droppedIds: [current.id] }
+        : { destination: 'file_system' as const, destinationId: 'dir-A', recordsSaved: batch.length, acknowledgedIds: batch.map(e => e.id), droppedIds: [] };
+    });
+    const first = await logger.flush('dir-A');
+    expect(submitted[0]).toEqual(expect.arrayContaining(['persisted-521', current.id]));
+    expect(first.flushedCount).toBe(1);
+    ackPersisted = false;
+    await logger.flush('dir-A');
+    // Second flush submits ONLY the dropped current record, not the retained persisted one.
+    expect(submitted[1]).toEqual([current.id]);
+    expect(logger.getPendingFlushCount('dir-A')).toBe(0);
+  });
+
+  it('acknowledges already-present IDs with recordsSaved=0 (Kimi acceptance 3)', async () => {
+    const logger = new TraceLogger(1000);
+    const event = logger.info('ui', 'demo', 'already present');
+    const batches: string[][] = [];
+    logger.setOnFlushHook(async (batch) => {
+      batches.push(batch.map(e => e.id));
+      return { destination: 'browser_cache' as const, destinationId: 'browser_cache', recordsSaved: 0, acknowledgedIds: [event.id], droppedIds: [] };
+    });
+    const res = await logger.flush('browser_cache');
+    expect(res.flushedCount).toBe(1);
+    expect(res.droppedCount).toBe(0);
+    expect(logger.getPendingFlushCount('browser_cache')).toBe(0);
+    await logger.flush('browser_cache');
+    expect(batches).toHaveLength(1); // never resubmitted
   });
 });

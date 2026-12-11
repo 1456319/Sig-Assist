@@ -48,7 +48,7 @@ export interface CitrixStorageAdapter {
   appendFeedback(report: TechnicianFeedback): Promise<'file_system' | 'browser_cache'>;
   readPreferences(options?: { bypassPending?: boolean }): Promise<TechnicianPreferences>;
   writePreferences(prefs: TechnicianPreferences, options?: { immediate?: boolean; debounceMs?: number }): Promise<void>;
-  appendTraceLogs(events: TraceEvent[]): Promise<{ destination: 'file_system' | 'browser_cache'; destinationId: string; recordsSaved: number; droppedCount?: number }>;
+  appendTraceLogs(events: TraceEvent[]): Promise<{ destination: 'file_system' | 'browser_cache'; destinationId: string; recordsSaved: number; droppedCount?: number; acknowledgedIds?: string[]; droppedIds?: string[] }>;
   readTraceLogs(): Promise<TraceEvent[]>;
   flushPendingWrites(): Promise<void>;
   flush(): Promise<void>;
@@ -596,12 +596,12 @@ class MemoryCitrixStorageAdapter implements CitrixStorageAdapter {
     await Promise.all(promises);
   }
 
-  async appendTraceLogs(events: TraceEvent[]): Promise<{ destination: 'file_system' | 'browser_cache'; destinationId: string; recordsSaved: number; droppedCount?: number }> {
+  async appendTraceLogs(events: TraceEvent[]): Promise<{ destination: 'file_system' | 'browser_cache'; destinationId: string; recordsSaved: number; droppedCount?: number; acknowledgedIds?: string[]; droppedIds?: string[] }> {
     if (!events || events.length === 0) {
       return { destination: this.getStorageMode(), destinationId: this.getDestinationId(), recordsSaved: 0 };
     }
 
-    return new Promise<{ destination: 'file_system' | 'browser_cache'; destinationId: string; recordsSaved: number; droppedCount?: number }>((resolve, reject) => {
+    return new Promise<{ destination: 'file_system' | 'browser_cache'; destinationId: string; recordsSaved: number; droppedCount?: number; acknowledgedIds?: string[]; droppedIds?: string[] }>((resolve, reject) => {
       this.writeQueueItems.push(async () => {
         let fileSystemError: unknown = null;
         if (this.dirHandle) {
@@ -618,7 +618,7 @@ class MemoryCitrixStorageAdapter implements CitrixStorageAdapter {
               await writable.write(existing + newLines);
             }
             await writable.close();
-            resolve({ destination: 'file_system', destinationId: this.getDestinationId(), recordsSaved: events.length, droppedCount: 0 });
+            resolve({ destination: 'file_system', destinationId: this.getDestinationId(), recordsSaved: events.length, droppedCount: 0, acknowledgedIds: events.map(e => e.id), droppedIds: [] });
             return;
           } catch (err) {
             fileSystemError = err;
@@ -642,8 +642,17 @@ class MemoryCitrixStorageAdapter implements CitrixStorageAdapter {
           // Honest retention accounting: the 500-record tail slice can evict
           // the oldest submitted events. Report only fresh events actually
           // retained in the cache, never the submitted count.
+          // Exact-ID accounting: acknowledged = already-present submitted
+          // IDs (confirmed present, nothing new saved) + fresh IDs retained
+          // after the slice; dropped = fresh submitted IDs evicted.
           const retainedIds = new Set(combined.map((e) => e.id));
-          const retainedFresh = fresh.filter((e) => retainedIds.has(e.id)).length;
+          const retainedFreshIds = fresh.filter((e) => retainedIds.has(e.id)).map((e) => e.id);
+          const acknowledgedIds = [
+            ...events.filter((e) => existingIds.has(e.id)).map((e) => e.id),
+            ...retainedFreshIds,
+          ];
+          const droppedIds = fresh.filter((e) => !retainedIds.has(e.id)).map((e) => e.id);
+          const retainedFresh = retainedFreshIds.length;
           const saved = this.writeLocalStorage('citrix_storage_trace_logs', combined);
           if (!saved) {
             const errorMsg = fileSystemError
@@ -652,7 +661,7 @@ class MemoryCitrixStorageAdapter implements CitrixStorageAdapter {
             reject(new Error(errorMsg));
             return;
           }
-          resolve({ destination: 'browser_cache', destinationId: 'browser_cache', recordsSaved: retainedFresh, droppedCount: fresh.length - retainedFresh });
+          resolve({ destination: 'browser_cache', destinationId: 'browser_cache', recordsSaved: retainedFresh, droppedCount: droppedIds.length, acknowledgedIds, droppedIds });
         } catch (err) {
           reject(err);
         }
