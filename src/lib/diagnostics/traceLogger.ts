@@ -279,15 +279,27 @@ export class TraceLogger {
       const actualDest = result && 'destination' in result && result.destination ? result.destination : destKey;
       const destId = result && typeof result === 'object' && 'destinationId' in result && result.destinationId ? (result.destinationId as string) : actualDest;
 
-      this.acknowledge(destId, unflushed);
-      if (actualDest === 'browser_cache' || destId === actualDest) this.acknowledge(actualDest, unflushed);
+      // Partial-save honesty: a hook may report fewer recordsSaved than the
+      // submitted batch (e.g. the 500-record browser-cache tail slice evicts
+      // the oldest submitted events). The adapter contract appends at the
+      // end and retains the tail, so retained records are the submitted
+      // suffix. Acknowledge ONLY those; evicted head events stay pending
+      // and visible instead of being silently marked saved. Hooks returning
+      // void (legacy) keep the acknowledge-all behaviour.
+      const reported = result && typeof result === 'object' && typeof result.recordsSaved === 'number' && Number.isFinite(result.recordsSaved)
+        ? Math.max(0, Math.min(unflushed.length, Math.floor(result.recordsSaved)))
+        : undefined;
+      const retained = reported === undefined ? unflushed : unflushed.slice(unflushed.length - reported);
+
+      this.acknowledge(destId, retained);
+      if (actualDest === 'browser_cache' || destId === actualDest) this.acknowledge(actualDest, retained);
       if (destKey === 'storage') {
-        this.acknowledge('storage', unflushed);
+        this.acknowledge('storage', retained);
       }
       this.pruneAcknowledgements();
 
       return {
-        flushedCount: unflushed.length,
+        flushedCount: retained.length,
         destination: actualDest
       };
     };

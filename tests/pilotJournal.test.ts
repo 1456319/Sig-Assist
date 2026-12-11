@@ -378,3 +378,20 @@ it('combined deidentified export: queue transition, shared caption, invocation-t
   expect(output).not.toMatch(/PRIVATE-PON-9|PRIVATE-DRAFT-9|PRIVATE-EDITED-9|PRIVATE-SOURCE-9|PRIVATE-SCRIPT-CANARY|PRIVATE-HL7-CANARY|PRIVATE-CONTROL-CANARY|PRIVATE-MODAL-CANARY|PRIVATE-DIALOG|sourceType|"pon":|"fields":/);
   expect(output).not.toMatch(/saved|completed/i);
 });
+
+it('carries active-path READ_LIMIT diagnostics (reason/counts) and drops bogus reasons', async () => {
+  const journal = createPilotJournal({ baseDir: await root(), sync: false });
+  const session = await journal.start({ observeDesktop: true });
+  expect(await journal.workflow({ id: 1, kind: 'observation_unavailable', ok: false, code: 'READ_LIMIT', readPhase: 'field_traversal',
+    limitedReason: 'nodes', visitedCount: 641, elapsedMs: 2900, preview: { code: 'BLOCKING_ERROR_MODAL' } }, session.sessionId)).toBe(true);
+  expect(await journal.workflow({ id: 2, kind: 'observation_unavailable', ok: false, code: 'READ_LIMIT', readPhase: 'scope_discovery',
+    limitedReason: 'PRIVATE-CANARY', visitedCount: -5, elapsedMs: 'PRIVATE' }, session.sessionId)).toBe(true);
+  const saved = await lines(session.directory);
+  const observations = saved.filter(row => row.code === 'framework.observation').map(row => row.observation);
+  expect(observations[0]).toMatchObject({ code: 'READ_LIMIT', readPhase: 'field_traversal', limitedReason: 'nodes', visitedCount: 641, elapsedMs: 2900, previewBlocked: true });
+  expect(observations[1]).toMatchObject({ code: 'READ_LIMIT', readPhase: 'scope_discovery' });
+  expect(observations[1]).not.toHaveProperty('limitedReason');
+  expect(observations[1]).not.toHaveProperty('visitedCount');
+  expect(JSON.stringify(saved)).not.toContain('PRIVATE-CANARY');
+  await journal.stop();
+});

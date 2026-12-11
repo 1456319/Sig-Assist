@@ -181,9 +181,17 @@ export function normalizeWorkflowSnapshot(raw) {
   const code = codes.has(raw?.code) ? raw.code : 'WORKFLOW_SNAPSHOT_FAILED';
   const preview = normalizeOrdinaryPreview(raw?.preview);
   const previewFields = preview ? { preview, previewBlocked: preview.code !== 'NONE', ...(preview.code === 'OK' ? { previewKind: 'EXPANDED_SIG_TEXT' } : {}), ...(raw.previewChanged === true ? { previewChanged: true } : {}) } : {};
+  // Read-limit measurement diagnostics (active workflow-snapshot path only):
+  // enum + bounded counts, never free text. Unknown reasons drop entirely.
+  const limitedReasons = ['time', 'nodes', 'siblings', 'depth', 'scopes'];
+  const diagnostics = {
+    ...(limitedReasons.includes(raw?.limitedReason) ? { limitedReason: raw.limitedReason } : {}),
+    ...(Number.isSafeInteger(raw?.visitedCount) && raw.visitedCount >= 0 ? { visitedCount: Math.min(raw.visitedCount, 1000000) } : {}),
+    ...(Number.isSafeInteger(raw?.elapsedMs) && raw.elapsedMs >= 0 ? { elapsedMs: Math.min(raw.elapsedMs, 600000) } : {}),
+  };
   if (raw?.ok !== true || code !== 'OK' || raw.partial === true) {
     const readPhase = ['scope_discovery', 'field_traversal', 'field_read', 'order_identity'].includes(raw?.readPhase) ? raw.readPhase : undefined;
-    return { ok: false, code: code === 'OK' ? 'READ_LIMIT' : code, ...previewFields, ...(raw?.view === 'work_queue' ? { wizardNavigationBlocked: true } : {}), ...(readPhase ? { readPhase } : {}),
+    return { ok: false, code: code === 'OK' ? 'READ_LIMIT' : code, ...previewFields, ...diagnostics, ...(raw?.view === 'work_queue' ? { wizardNavigationBlocked: true } : {}), ...(readPhase ? { readPhase } : {}),
       ...(raw?.retryAfterMs > 0 ? { retryAfterMs: Math.min(60000, raw.retryAfterMs) } : {}) };
   }
   const fields = Object.fromEntries(Object.entries(raw.fields ?? {}).filter(([role, value]) => observationRoles.has(role) && typeof value === 'string' && value.length <= 4000 && !/[\x00-\x08\x0b\x0c\x0e-\x1f]/.test(value)));
@@ -200,7 +208,7 @@ export function normalizeWorkflowSnapshot(raw) {
   const reasons = new Set(['AMBIGUOUS_CONTROLS', 'TEXT_OR_LINEAGE_UNAVAILABLE']);
   const unavailableReasons = Object.fromEntries(Object.entries(raw.unavailableReasons ?? {}).filter(([role, reason]) => observationRoles.has(role) && reasons.has(reason)));
   return { ok: true, code: 'OK', view, pon, fields, unavailable: Array.isArray(raw.unavailable) ? [...new Set(raw.unavailable.filter(role => observationRoles.has(role)))] : [],
-    ...previewFields,
+    ...previewFields, ...diagnostics,
     ...(wizardButtonInversion ? { wizardButtonInversion, wizardNavigationBlocked: true } : {}),
     ...(folder !== undefined ? { workQueueFolder: folder } : {}), ...(messageType !== undefined ? { workQueueMessageType: messageType } : {}),
     ...(Object.keys(unavailableReasons).length ? { unavailableReasons } : {}),

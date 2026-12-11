@@ -285,3 +285,16 @@ it('expedites the read on an invocation edge so a short-lived modal is captured 
   expect(desktop).toHaveBeenCalledTimes(2);
   expect(records.at(-1)).toMatchObject({ preview: { code: 'BLOCKING_ERROR_MODAL' }, previewBlocked: true });
 });
+
+it('normalizes active-path read-limit diagnostics and drops bogus reasons/counts', () => {
+  const failed = normalizeWorkflowSnapshot({ ok: false, code: 'READ_LIMIT', partial: true, readPhase: 'field_traversal',
+    limitedReason: 'siblings', visitedCount: 641, elapsedMs: 2990, preview: { code: 'BLOCKING_ERROR_MODAL' } });
+  expect(failed).toMatchObject({ ok: false, code: 'READ_LIMIT', readPhase: 'field_traversal', limitedReason: 'siblings', visitedCount: 641, elapsedMs: 2990 });
+  expect(failed.preview).toMatchObject({ code: 'BLOCKING_ERROR_MODAL' });
+  const bogus = normalizeWorkflowSnapshot({ ok: false, code: 'READ_LIMIT', partial: true, limitedReason: 'PRIVATE-CANARY', visitedCount: -1, elapsedMs: 'PRIVATE' });
+  expect(bogus).not.toHaveProperty('limitedReason');
+  expect(bogus).not.toHaveProperty('visitedCount');
+  expect(bogus).not.toHaveProperty('elapsedMs');
+  const ok = normalizeWorkflowSnapshot({ ...snapshot(), visitedCount: 120, elapsedMs: 450 });
+  expect(ok).toMatchObject({ visitedCount: 120, elapsedMs: 450 });
+});

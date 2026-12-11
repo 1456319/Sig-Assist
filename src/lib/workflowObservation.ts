@@ -3,6 +3,7 @@ import type { SigDatasetInput } from './sigDataset';
 export interface WorkflowFrame {
   id: number; sessionId: string; kind: string; observedAt: string;
   pon?: string | null; view?: string; fields?: Record<string, string>; changed?: string[]; sigMode?: string | null;
+  limitedReason?: string; visitedCount?: number; elapsedMs?: number;
   preview?: { code: string; text?: string; dialogId?: string; association?: string };
   previewChanged?: boolean;
 }

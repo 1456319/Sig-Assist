@@ -394,4 +394,23 @@ describe('traceLogger', () => {
     expect(flushedToShare.length).toBe(2);
     expect(flushedToShare.map(e => e.id)).toEqual(['bc1', 'bc2']);
   });
+
+  it('acknowledges only the retained suffix on a partial flush (520 submitted, 500 retained)', async () => {
+    const logger = new TraceLogger(1000);
+    for (let i = 1; i <= 520; i++) logger.info('ui', 'demo', `event ${i}`);
+    let retainAll = false;
+    logger.setOnFlushHook(async (batch) => ({
+      destination: 'browser_cache' as const,
+      destinationId: 'browser_cache',
+      recordsSaved: retainAll ? batch.length : 500,
+    }));
+    const first = await logger.flush('browser_cache');
+    expect(first.flushedCount).toBe(500);
+    // The 20 evicted head events must NOT be acknowledged as saved.
+    expect(logger.getPendingFlushCount('browser_cache')).toBe(20);
+    retainAll = true;
+    const second = await logger.flush('browser_cache');
+    expect(second.flushedCount).toBe(20);
+    expect(logger.getPendingFlushCount('browser_cache')).toBe(0);
+  });
 });

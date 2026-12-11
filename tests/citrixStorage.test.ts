@@ -618,5 +618,27 @@ describe('citrixStorage', () => {
     expect(logs[0].id).toBe('evt_1');
     expect(logs[1].id).toBe('evt_2');
   });
+
+  it('reports honest retention when the 500-record browser cache evicts the oldest submitted events (Sol 520-event repro)', async () => {
+    const adapter = getCitrixStorageAdapter();
+    expect(adapter.isConnected()).toBe(false);
+    const events = Array.from({ length: 520 }, (_, i) => ({
+      id: `trc_${i + 1}`,
+      traceId: 'ORD_520',
+      timestamp: new Date().toISOString(),
+      layer: 'ui' as const,
+      level: 'INFO' as const,
+      component: 'TraceDrawer',
+      message: `event ${i + 1}`,
+    }));
+    const res = await adapter.appendTraceLogs(events);
+    expect(res.destination).toBe('browser_cache');
+    expect(res.recordsSaved).toBe(500);
+    expect(res.droppedCount).toBe(20);
+    const logs = await adapter.readTraceLogs();
+    expect(logs.length).toBe(500);
+    expect(logs[0].id).toBe('trc_21');
+    expect(logs.at(-1)?.id).toBe('trc_520');
+  });
 });
 

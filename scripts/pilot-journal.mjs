@@ -224,7 +224,7 @@ export function createPilotJournal({ baseDir, baseDirs = baseDir ? [baseDir] : [
         const allowed = new Set(['BackButton', 'NextButton', 'CancelButton', 'PreviewSigButton', 'PreviewLinkedSigButton', 'AddSplitButton', 'RemoveSplitButton', 'NewBatchButton', 'EditButton', 'AppendDefaultButton', 'save', 'done', 'save and close', 'process request', 'refuse request', 'preview sig', 'quit', 'cancel', 'next', 'back', 'button']);
         observation = { control: allowed.has(raw.control) ? raw.control : 'button', evidence: 'invoke_event', candidatePon: typeof raw.candidatePon === 'string' && /^[A-Za-z0-9][A-Za-z0-9_.:/-]{0,99}$/.test(raw.candidatePon) ? raw.candidatePon : null, association: 'preceding_observation_only' };
       } else if (raw.kind === 'observation_unavailable') observation = {
-        ...normalizeWorkflowSnapshot({ ok: false, code: raw.code, preview: raw.preview, previewChanged: raw.previewChanged, readPhase: raw.readPhase }), evidence: 'read_attempt',
+        ...normalizeWorkflowSnapshot({ ok: false, code: raw.code, preview: raw.preview, previewChanged: raw.previewChanged, readPhase: raw.readPhase, limitedReason: raw.limitedReason, visitedCount: raw.visitedCount, elapsedMs: raw.elapsedMs }), evidence: 'read_attempt',
       };
       else {
         observation = normalizeWorkflowSnapshot(raw);

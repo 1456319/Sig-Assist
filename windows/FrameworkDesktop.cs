@@ -1838,8 +1838,8 @@ public static class FrameworkDesktop {
         }
         return false;
     }
-    static object WorkflowFailure(string code, object preview, string readPhase, bool partial = false) {
-        return new { ok = false, code, partial, preview, readPhase };
+    static object WorkflowFailure(string code, object preview, string readPhase, bool partial = false, string limitedReason = null, int visitedCount = 0, long elapsedMs = 0) {
+        return new { ok = false, code, partial, preview, readPhase, limitedReason, visitedCount, elapsedMs };
     }
     static object WorkflowSnapshot(EntryWindow entry, string testProcess) {
         if (entry == null) return DatasetFailure("SELECTION_REQUIRED");
@@ -1861,23 +1861,23 @@ public static class FrameworkDesktop {
             discovery.Push(new KeyValuePair<AutomationElement, int>(root.GetUpdatedCache(request), 0));
             int discoveryVisited = 0;
             while (discovery.Count > 0) {
-                if (++discoveryVisited > 640 || watch.ElapsedMilliseconds > 3000) return WorkflowFailure("READ_LIMIT", preview, readPhase, true);
+                if (++discoveryVisited > 640 || watch.ElapsedMilliseconds > 3000) return WorkflowFailure("READ_LIMIT", preview, readPhase, true, watch.ElapsedMilliseconds > 3000 ? "time" : "nodes", discoveryVisited, watch.ElapsedMilliseconds);
                 var nextScope = discovery.Pop(); var candidate = nextScope.Key;
                 if (ObservationBoolean(candidate, AutomationElement.IsPasswordProperty) || !Object.Equals(Cached(candidate, AutomationElement.ProcessIdProperty), entry.pid)) continue;
                 string candidateId = Text(Cached(candidate, AutomationElement.AutomationIdProperty)), candidateClass = Text(Cached(candidate, AutomationElement.ClassNameProperty));
                 bool isScope = DatasetView(candidateId) || DatasetView(candidateClass) || WorkflowPage(candidateId, "", candidateClass) != "";
                 if (isScope) {
                     if (WorkflowWithin(candidate, entry.id, entry)) candidates.Add(candidate);
-                    if (candidates.Count > 32) return WorkflowFailure("READ_LIMIT", preview, readPhase, true);
+                    if (candidates.Count > 32) return WorkflowFailure("READ_LIMIT", preview, readPhase, true, "scopes", discoveryVisited, watch.ElapsedMilliseconds);
                     continue;
                 }
                 if (candidateId == "ERxTriageManagerView" || candidateClass == "ERxTriageManagerView" || Cached(candidate, AutomationElement.ControlTypeProperty) as ControlType == ControlType.DataGrid
                     || new[] { "ERxGrid", "ERxOrderGrid", "ERxPatientOrderGrid", "PatientOrdersGrid", "FolderGridControl" }.Contains(candidateId)) continue;
                 var descendant = TreeWalker.RawViewWalker.GetFirstChild(candidate, request);
-                if (nextScope.Value >= 24 && descendant != null) return WorkflowFailure("READ_LIMIT", preview, readPhase, true);
+                if (nextScope.Value >= 24 && descendant != null) return WorkflowFailure("READ_LIMIT", preview, readPhase, true, "depth", discoveryVisited, watch.ElapsedMilliseconds);
                 int siblings = 0;
                 while (descendant != null) {
-                    if (++siblings > 640 || watch.ElapsedMilliseconds > 3000) return WorkflowFailure("READ_LIMIT", preview, readPhase, true);
+                    if (++siblings > 640 || watch.ElapsedMilliseconds > 3000) return WorkflowFailure("READ_LIMIT", preview, readPhase, true, watch.ElapsedMilliseconds > 3000 ? "time" : "siblings", discoveryVisited, watch.ElapsedMilliseconds);
                     discovery.Push(new KeyValuePair<AutomationElement, int>(descendant, nextScope.Value + 1));
                     descendant = TreeWalker.RawViewWalker.GetNextSibling(descendant, request);
                 }
@@ -1890,7 +1890,7 @@ public static class FrameworkDesktop {
             var fields = new Dictionary<string, List<AutomationElement>>(); var pages = new HashSet<string>();
             var modes = new HashSet<string>(); int visited = 0;
             while (pending.Count > 0) {
-                if (++visited > 640 || watch.ElapsedMilliseconds > 3000) return WorkflowFailure("READ_LIMIT", preview, readPhase, true);
+                if (++visited > 640 || watch.ElapsedMilliseconds > 3000) return WorkflowFailure("READ_LIMIT", preview, readPhase, true, watch.ElapsedMilliseconds > 3000 ? "time" : "nodes", visited, watch.ElapsedMilliseconds);
                 var next = pending.Pop(); var element = next.Key;
                 if (ObservationBoolean(element, AutomationElement.IsPasswordProperty) || !Object.Equals(Cached(element, AutomationElement.ProcessIdProperty), entry.pid)) continue;
                 string id = Text(Cached(element, AutomationElement.AutomationIdProperty)), name = Text(Cached(element, AutomationElement.NameProperty)), cls = Text(Cached(element, AutomationElement.ClassNameProperty));
@@ -1929,10 +1929,10 @@ public static class FrameworkDesktop {
                     }
                 }
                 var child = TreeWalker.RawViewWalker.GetFirstChild(element, request);
-                if (next.Value >= 24 && child != null) return WorkflowFailure("READ_LIMIT", preview, readPhase, true);
+                if (next.Value >= 24 && child != null) return WorkflowFailure("READ_LIMIT", preview, readPhase, true, "depth", visited, watch.ElapsedMilliseconds);
                 int siblings = 0;
                 while (child != null) {
-                    if (++siblings > 640 || watch.ElapsedMilliseconds > 3000) return WorkflowFailure("READ_LIMIT", preview, readPhase, true);
+                    if (++siblings > 640 || watch.ElapsedMilliseconds > 3000) return WorkflowFailure("READ_LIMIT", preview, readPhase, true, watch.ElapsedMilliseconds > 3000 ? "time" : "siblings", visited, watch.ElapsedMilliseconds);
                     pending.Push(new KeyValuePair<AutomationElement, int>(child, next.Value + 1)); child = TreeWalker.RawViewWalker.GetNextSibling(child, request);
                 }
             }
@@ -1954,7 +1954,7 @@ public static class FrameworkDesktop {
                 aliasesCollapsed += unique.Length - editors.Length;
                 if (editors.Length != 1) { unavailable.Add(pair.Key); unavailableReasons[pair.Key] = "AMBIGUOUS_CONTROLS"; continue; }
                 try {
-                    if (watch.ElapsedMilliseconds > 3000) return WorkflowFailure("READ_LIMIT", preview, readPhase, true);
+                    if (watch.ElapsedMilliseconds > 3000) return WorkflowFailure("READ_LIMIT", preview, readPhase, true, "time", visited, watch.ElapsedMilliseconds);
                     bool wizardButton = pair.Key == "backButtonText" || pair.Key == "nextButtonText" || pair.Key == "cancelButtonText";
                     string enabledRole = wizardButton ? pair.Key.Replace("Text", "Enabled") : null;
                     bool enabledBefore = wizardButton && editors[0].Current.IsEnabled;
@@ -1971,7 +1971,7 @@ public static class FrameworkDesktop {
             string mode = modes.Count != 1 ? "unknown" : modes.First() == "UseOrderSigRadioButton" ? "order" : modes.First() == "DirectionsFromTheMessageRadioButton" ? "message" : modes.First() == "DirectionsFromLinkedOrderRadioButton" ? "linked" : "default";
             return new { ok = true, code = "OK", view = pages.FirstOrDefault() ?? "order_window", pon = before.FirstOrDefault(),
                 fields = values, unavailable, unavailableReasons, aliasesCollapsed, sigMode = mode, partial = false,
-                association = before.Length == 1 ? "pon_observed" : "unpaired", preview, elapsedMs = watch.ElapsedMilliseconds };
+                association = before.Length == 1 ? "pon_observed" : "unpaired", preview, visitedCount = visited, elapsedMs = watch.ElapsedMilliseconds };
         } catch { return WorkflowFailure("WINDOW_UNAVAILABLE", preview, readPhase); }
     }
     [StructLayout(LayoutKind.Sequential)] struct WatchMessage { public IntPtr hwnd; public uint message; public UIntPtr wParam; public IntPtr lParam; public uint time; public int x, y; public uint reserved; }
@@ -2020,7 +2020,7 @@ public static class FrameworkDesktop {
                             var element = (AutomationElement)sender; var c = element.Cached;
                             if (c.ProcessId != entry.pid || c.IsPassword) return;
                             string name = c.AutomationId, value = (c.Name ?? "").Replace("&", "").Replace("_", "").Trim();
-                            var known = new[] { "BackButton", "NextButton", "CancelButton", "PreviewSigButton", "PreviewLinkedSigButton", "AddSplitButton", "RemoveSplitButton", "NewBatchButton", "EditButton" };
+                            var known = new[] { "BackButton", "NextButton", "CancelButton", "PreviewSigButton", "PreviewLinkedSigButton", "AddSplitButton", "RemoveSplitButton", "NewBatchButton", "EditButton", "AppendDefaultButton" };
                             if (!known.Contains(name)) name = known.Contains(c.Name) ? c.Name :
                                 Regex.IsMatch(value, @"^(?:Save|Done|Save and Close|Process Request|Refuse Request|Preview Sig|Quit|Cancel|Next|Back)$", RegexOptions.IgnoreCase) ? value.ToLowerInvariant() : "button";
                             emit("invoked", name);
