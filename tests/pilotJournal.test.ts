@@ -313,3 +313,68 @@ it('preserves AppendDefaultButton and queue-scope transitions through the journa
   expect(JSON.stringify(saved)).not.toContain('PRIVATE-CANARY');
   await journal.stop();
 });
+
+it('combined deidentified export: queue transition, shared caption, invocation-then-edit, unknown control, modal open/close stay distinct and shareable', async () => {
+  const journal = createPilotJournal({ baseDir: await root(), sync: false, now: () => Date.UTC(2026, 11, 9) });
+  const session = await journal.start({ recordingMode: 'deidentified', observeDesktop: true });
+  const pon = 'PRIVATE-PON-9';
+  const queueFrame = (id: number, kind: string, workQueueFolder: string, workQueueMessageType: string, extra = {}) => ({
+    id, kind, ok: true, code: 'OK', pon, view: 'work_queue',
+    fields: { draft_sig: 'PRIVATE-DRAFT-9', message_sig: 'PRIVATE-SOURCE-9' },
+    unavailable: [], sigMode: 'order', workQueueFolder, workQueueMessageType,
+    observedAt: '2026-12-09T11:22:33Z', readDurationMs: 100, ...extra,
+  });
+  // 1) Queue transition, same PON and fields (Kimi case 1).
+  expect(await journal.workflow(queueFrame(1, 'order_visible', 'Inbound', 'NewRx'), session.sessionId)).toBe(true);
+  expect(await journal.workflow(queueFrame(2, 'queue_scope_changed', 'Change', 'ChangeRx', { changed: [] }), session.sessionId)).toBe(true);
+  // 2) Shared SCRIPT/HL7 caption: identical displayed class, injected sourceType must drop (Kimi case 2).
+  expect(await journal.workflow(queueFrame(3, 'view_changed', 'Change', 'NewRx', { sourceType: 'PRIVATE-SCRIPT-CANARY' }), session.sessionId)).toBe(true);
+  expect(await journal.workflow(queueFrame(4, 'view_changed', 'Change', 'NewRx', { sourceType: 'PRIVATE-HL7-CANARY' }), session.sessionId)).toBe(true);
+  // Raw unmapped caption text never becomes a proven type: normalizes to unknown.
+  expect(await journal.workflow(queueFrame(5, 'view_changed', 'Change', 'New Prescription Request'), session.sessionId)).toBe(true);
+  // 3) Append Default invocation, THEN a separate field observation (Kimi case 3).
+  expect(await journal.workflow({ id: 6, kind: 'button_invoked', control: 'AppendDefaultButton', candidatePon: pon }, session.sessionId)).toBe(true);
+  expect(await journal.workflow({ id: 7, kind: 'fields_changed', ok: true, code: 'OK', pon, view: 'directions',
+    fields: { draft_sig: 'PRIVATE-EDITED-9', message_sig: 'PRIVATE-SOURCE-9' }, changed: ['draft_sig'], removed: [],
+    unavailable: [], sigMode: 'order', observedAt: '2026-12-09T11:22:34Z' }, session.sessionId)).toBe(true);
+  // 4) Unknown control collapses to generic (Kimi case 4).
+  expect(await journal.workflow({ id: 8, kind: 'button_invoked', control: 'PRIVATE-CONTROL-CANARY', candidatePon: pon }, session.sessionId)).toBe(true);
+  // 5) Modal open, then observed close (Kimi case 5).
+  expect(await journal.workflow({ id: 9, kind: 'fields_changed', ok: true, code: 'OK', pon, view: 'directions',
+    fields: { draft_sig: 'PRIVATE-EDITED-9' }, changed: [], removed: [], unavailable: [], sigMode: 'order',
+    preview: { code: 'BLOCKING_ERROR_MODAL', text: 'PRIVATE-MODAL-CANARY', dialogId: 'PRIVATE-DIALOG' },
+    observedAt: '2026-12-09T11:22:35Z' }, session.sessionId)).toBe(true);
+  expect(await journal.workflow({ id: 10, kind: 'fields_changed', ok: true, code: 'OK', pon, view: 'directions',
+    fields: { draft_sig: 'PRIVATE-EDITED-9' }, changed: [], removed: [], unavailable: [], sigMode: 'order',
+    preview: { code: 'NONE' }, observedAt: '2026-12-09T11:22:36Z' }, session.sessionId)).toBe(true);
+  await journal.stop();
+  const status = await journal.saveBundle();
+  expect(status).toMatchObject({ rawClinicalText: false });
+  const output = await readFile(path.join(status.directory, status.bundleFile), 'utf8');
+  const events = output.trim().split('\n').map(row => JSON.parse(row));
+  const observations = events.filter(row => row.code === 'framework.observation').map(row => row.observation);
+  expect(observations).toHaveLength(10);
+  // Chronology preserved in bundle seq order.
+  expect(observations.map(row => row.kind)).toEqual([
+    'order_visible', 'queue_scope_changed', 'view_changed', 'view_changed', 'view_changed',
+    'button_invoked', 'fields_changed', 'button_invoked', 'fields_changed', 'fields_changed',
+  ]);
+  expect(observations[0]).toMatchObject({ kind: 'order_visible', workQueueFolder: 'Inbound', workQueueMessageType: 'NewRx', outcome: 'unverified' });
+  expect(observations[1].ponGroup).toBe(observations[0].ponGroup);
+  expect(observations[1]).toMatchObject({ kind: 'queue_scope_changed', workQueueFolder: 'Change', workQueueMessageType: 'ChangeRx', changed: [] });
+  expect(observations[2]).toMatchObject({ workQueueMessageType: 'NewRx' });
+  expect(observations[3]).toMatchObject({ workQueueMessageType: 'NewRx' });
+  expect(observations[4]).toMatchObject({ workQueueMessageType: 'unknown' });
+  // Invocation and later field change are separate claims; nothing inferred.
+  expect(observations[5]).toMatchObject({ kind: 'button_invoked', control: 'AppendDefaultButton', association: 'preceding_observation_only', outcome: 'unverified' });
+  expect(observations[6]).toMatchObject({ kind: 'fields_changed', changed: ['draft_sig'], outcome: 'unverified' });
+  expect(observations[6]).not.toHaveProperty('origin');
+  expect(observations[6]).not.toHaveProperty('partOrdinal');
+  expect(observations[7]).toMatchObject({ kind: 'button_invoked', control: 'button' });
+  expect(observations[8]).toMatchObject({ previewBlocked: true, preview: { code: 'BLOCKING_ERROR_MODAL' }, outcome: 'unverified' });
+  expect(observations[9]).toMatchObject({ preview: { code: 'NONE' } });
+  expect(observations[9].previewBlocked).not.toBe(true);
+  // Shareable bundle contains only allowlisted structure: no canary of any kind.
+  expect(output).not.toMatch(/PRIVATE-PON-9|PRIVATE-DRAFT-9|PRIVATE-EDITED-9|PRIVATE-SOURCE-9|PRIVATE-SCRIPT-CANARY|PRIVATE-HL7-CANARY|PRIVATE-CONTROL-CANARY|PRIVATE-MODAL-CANARY|PRIVATE-DIALOG|sourceType|"pon":|"fields":/);
+  expect(output).not.toMatch(/saved|completed/i);
+});
