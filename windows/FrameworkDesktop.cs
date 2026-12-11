@@ -726,6 +726,16 @@ public static class FrameworkDesktop {
                 info.method += " + viewport recovery";
                 RecoverViewport(control.element, info, scroll, "initial-recovery", budget, readDeadline, handle);
             }
+            // The pattern fetched right after accessibility refresh can be
+            // momentarily unavailable while the provider rebuilds (Dec 11
+            // captures on build 2b692172: patterns+columnCount from the
+            // initial element, refreshedGridId set, yet the sweep never ran).
+            // Re-acquire from the CURRENT element before deciding, and
+            // refresh counts from it.
+            if (!HasPon(info) && grid == null) {
+                grid = control.element.TryGetCurrentPattern(GridPattern.Pattern, out pattern) ? (GridPattern)pattern : null;
+                if (grid != null) { info.rowCount = grid.Current.RowCount; info.columnCount = grid.Current.ColumnCount; }
+            }
             // Direct GridPattern enumeration must also run when tree/point
             // recovery found ZERO rows: that is exactly the phenotype where
             // cells exist only through the provider (Dec 11 captures: 86-96
