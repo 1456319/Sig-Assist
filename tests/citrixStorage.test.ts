@@ -624,6 +624,7 @@ describe('citrixStorage', () => {
     expect(adapter.isConnected()).toBe(false);
     const events = Array.from({ length: 520 }, (_, i) => ({
       id: `trc_${i + 1}`,
+      seq: i + 1,
       traceId: 'ORD_520',
       timestamp: new Date().toISOString(),
       layer: 'ui' as const,
@@ -639,6 +640,16 @@ describe('citrixStorage', () => {
     expect(logs.length).toBe(500);
     expect(logs[0].id).toBe('trc_21');
     expect(logs.at(-1)?.id).toBe('trc_520');
+    // Retry of the evicted head (Codex repeat-flush baseline): must NOT
+    // displace seq21-40. Retention is newest-500-by-sequence, so the retry
+    // retains nothing and the loss stays visible as droppedCount.
+    const retry = await adapter.appendTraceLogs(events.slice(0, 20));
+    expect(retry.recordsSaved).toBe(0);
+    expect(retry.droppedCount).toBe(20);
+    const afterRetry = await adapter.readTraceLogs();
+    expect(afterRetry.length).toBe(500);
+    expect(afterRetry[0].id).toBe('trc_21');
+    expect(afterRetry.at(-1)?.id).toBe('trc_520');
   });
 });
 

@@ -630,7 +630,15 @@ class MemoryCitrixStorageAdapter implements CitrixStorageAdapter {
           const existing = this.readLocalStorage<TraceEvent[]>('citrix_storage_trace_logs', []);
           const existingIds = new Set(existing.map((e) => e.id));
           const fresh = events.filter((e) => !existingIds.has(e.id));
-          const combined = [...existing, ...fresh].slice(-500);
+          // Retention is by sequence, not arrival: re-submitting evicted
+          // older events on retry must not displace newer retained records
+          // (append+tail-slice would oscillate evictions forward). Keep the
+          // newest 500 by seq; seq-less legacy records sort first stably.
+          const combined = [...existing, ...fresh]
+            .map((e, i) => [e, i] as const)
+            .sort((a, b) => ((a[0].seq ?? 0) - (b[0].seq ?? 0)) || a[1] - b[1])
+            .map(([e]) => e)
+            .slice(-500);
           // Honest retention accounting: the 500-record tail slice can evict
           // the oldest submitted events. Report only fresh events actually
           // retained in the cache, never the submitted count.
