@@ -47,11 +47,11 @@ export function IguanaConnectorPanel({ onSelect, searchQuery, onSearchChange, on
   const [status, setStatus] = useState('Enter a PON and find the E‑Rx, or load recent orders. Choose the correct order below.');
   // Detected and DocuTrack PONs identify one order; retain that mode on retry.
   const [emptyLookup, setEmptyLookup] = useState<{ query: string; exactPon: boolean }>();
-  const [emptyTimeFallback, setEmptyTimeFallback] = useState<{ messageReceived: string; facilityCode?: string; halfWindowMinutes: number }>();
+  const [timeSearchHelp, setTimeSearchHelp] = useState<{ messageReceived: string; facilityCode?: string; halfWindowMinutes: number; facilityMismatch: boolean }>();
   const [candidateView, setCandidateView] = useState(false);
   const lookupGeneration = useRef(0);
   const clearCandidates = useCallback(() => {
-    lookupGeneration.current++; setCandidateView(false); onCandidatesChange?.(undefined); setEmptyTimeFallback(undefined);
+    lookupGeneration.current++; setCandidateView(false); onCandidatesChange?.(undefined); setTimeSearchHelp(undefined);
   }, [onCandidatesChange]);
   const [summary, setSummary] = useState<IntakeSummary & { unmatchedCancellations: number; unreadableMessages: number; otherHolds: number }>();
   const [includePayloads, setIncludePayloads] = useState(false);
@@ -138,6 +138,7 @@ export function IguanaConnectorPanel({ onSelect, searchQuery, onSearchChange, on
       const intake = applyLogs(result.logs, !!lookup, tf);
       let matching = 0;
       let appliedFacilityFilter = '';
+      let facilityMismatch = false;
       if (tf) {
         const facilityCode = tf.facilityCode?.trim() || '';
         const candidates = intake.candidates;
@@ -153,21 +154,25 @@ export function IguanaConnectorPanel({ onSelect, searchQuery, onSearchChange, on
         }
         onCandidatesChange?.(facilityMatches ? facilityCandidates : candidates);
         setEmptyLookup(undefined);
-        setEmptyTimeFallback(matching === 0 ? { messageReceived: tf.messageReceived, facilityCode: tf.facilityCode, halfWindowMinutes: tf.halfWindowMinutes } : undefined);
-        diagnostics.emit('info', 'lookup.results', 'Fallback time-window candidates are ready for selection', { messageReceived: tf.messageReceived, facilityCode: appliedFacilityFilter || undefined, halfWindowMinutes: tf.halfWindowMinutes, candidates: matching, logs: result.logs.length, saturated: result.saturated, ...recovery?.stats });
+        facilityMismatch = !!facilityCode && matching > 0 && !facilityMatches;
+        setTimeSearchHelp(!matching || facilityMismatch ? {
+          messageReceived: tf.messageReceived, facilityCode: tf.facilityCode, halfWindowMinutes: tf.halfWindowMinutes, facilityMismatch,
+        } : undefined);
+        diagnostics.emit('info', 'lookup.results', 'Fallback time-window candidates are ready for selection', { messageReceived: tf.messageReceived, facilityCode: appliedFacilityFilter || undefined, halfWindowMinutes: tf.halfWindowMinutes, candidates: matching, logs: result.logs.length, saturated: result.saturated, facilityMismatch, ...recovery?.stats });
       } else if (lookup) {
-        setEmptyTimeFallback(undefined);
+        setTimeSearchHelp(undefined);
         matching = intake.orders.filter(order => lookup.exactPon ? order.pon.trim() === lookup.query : matchesOrderQuery(order, lookup.query)).length;
         setEmptyLookup(matching || !lookup.query ? undefined : { query: lookup.query, exactPon: !!lookup.exactPon });
         diagnostics.emit('info', 'lookup.results', 'Matching saved orders are ready for selection', { query: lookup.query, exactPon: !!lookup.exactPon, candidates: matching, logs: result.logs.length, saturated: result.saturated });
       }
+      const matchLabel = facilityMismatch ? `${matching} by time only` : `${matching} matching`;
       failures.current = 0;
       if (tf && result.saturated) {
         setPolling(false);
         const warning = intake.summary.quarantined ? ' Some intake events also need investigation.' : '';
-        setStatus(`Log limit reached. Results may be incomplete.${retryNote} ${matching} matching. Verify the order in Framework.${warning}`);
+        setStatus(`Log limit reached. Results may be incomplete.${retryNote} ${matchLabel}. Verify the order in Framework.${warning}`);
       } else if (intake.summary.quarantined) {
-        setPolling(false); setStatus(lookup ? `Search returned ${matching} matching. Review the intake warnings below.` : 'Intake paused for review. The cursor has not advanced.');
+        setPolling(false); setStatus(lookup ? `Search returned ${matchLabel}. Review the intake warnings below.` : 'Intake paused for review. The cursor has not advanced.');
       } else if (result.saturated) {
         setPolling(false); setStatus('Paused: log query limit reached. Narrow the time window or increase the limit.');
       } else {
@@ -181,7 +186,7 @@ export function IguanaConnectorPanel({ onSelect, searchQuery, onSearchChange, on
         const windowLabel = tf ? (tf.halfWindowMinutes >= 60 ? `±${Math.round(tf.halfWindowMinutes / 60)} hr` : `±${tf.halfWindowMinutes} min`) : '';
         const facilityNote = appliedFacilityFilter ? ` · facility ${appliedFacilityFilter}` : '';
         setStatus(tf
-          ? `Fallback time search (${windowLabel} around ${tf.messageReceived}${facilityNote}): ${result.logs.length} logs · ${intake.summary.added} added · ${matching} matching. Choose the matching E‑Rx below.`
+          ? `Fallback time search (${windowLabel} around ${tf.messageReceived}${facilityNote}): ${result.logs.length} logs · ${intake.summary.added} added · ${matchLabel}.${matching && !facilityMismatch ? ' Choose the matching E‑Rx below.' : ''}`
           : lookup
             ? `Search complete: ${result.logs.length} logs · ${intake.summary.added} added · ${matching} matching. Choose a matching E‑Rx below.`
             : `Last fetch: ${result.logs.length} logs · ${intake.summary.added} added · ${intake.summary.quarantined} need investigation`);
@@ -260,7 +265,7 @@ export function IguanaConnectorPanel({ onSelect, searchQuery, onSearchChange, on
     <h3 className="font-semibold">Find E‑Rx</h3>
     <div className="mt-3 space-y-3">
       <FrameworkDetect disabled={!canLive || busy || polling || ready === false}
-        onStart={() => { clearCandidates(); setEmptyTimeFallback(undefined); onDesktopDetected?.(undefined); }}
+        onStart={() => { clearCandidates(); setTimeSearchHelp(undefined); onDesktopDetected?.(undefined); }}
         onDetected={result => {
           onDesktopDetected?.(result);
           if (result.pon) {
@@ -280,7 +285,15 @@ export function IguanaConnectorPanel({ onSelect, searchQuery, onSearchChange, on
       </form>
       <p className="text-sm text-muted-foreground">One field is enough. Saved orders filter as you type; Find E-Rx also checks Iguana. Select the matching order to load its details and SIG.</p>
       {emptyLookup !== undefined && emptyLookup.query === searchQuery.trim() && <div className="text-sm space-y-2" role="status"><p>No matching orders are loaded for the current time window.</p><button className={reviewButtonClass} disabled={!canLive || busy || polling} onClick={() => lookup(searchQuery, 7, emptyLookup.exactPon)}>Search the last 7 days</button></div>}
-      {emptyTimeFallback && <div className="text-sm space-y-2" role="status"><p>No eligible E-Rx candidates were returned within ±{emptyTimeFallback.halfWindowMinutes >= 60 ? `${Math.round(emptyTimeFallback.halfWindowMinutes / 60)} hours` : `${emptyTimeFallback.halfWindowMinutes} minutes`} of Framework’s Received time ({emptyTimeFallback.messageReceived}).</p><div className="flex flex-wrap gap-2">{emptyTimeFallback.halfWindowMinutes < 120 && <button type="button" className={reviewButtonClass} disabled={!canLive || busy || polling} onClick={() => lookupByReceivedTime(emptyTimeFallback.messageReceived, emptyTimeFallback.facilityCode, 120)}>Widen time search (±2 hours)</button>}<button type="button" className={reviewButtonClass} disabled={!canLive || busy || polling} onClick={() => { onSearchChange(''); lookup('', 2, false); }}>Search the last 2 days</button></div></div>}
+      {timeSearchHelp && <div className="text-sm space-y-2" role="status">
+        {timeSearchHelp.facilityMismatch
+          ? <p className="font-semibold text-amber-800 dark:text-amber-300">No result matches the Framework facility. The list shows nearby times only. Verify the facility and PON in Framework.</p>
+          : <p>No eligible E-Rx candidates were returned within ±{timeSearchHelp.halfWindowMinutes >= 60 ? `${Math.round(timeSearchHelp.halfWindowMinutes / 60)} hours` : `${timeSearchHelp.halfWindowMinutes} minutes`} of Framework’s Received time ({timeSearchHelp.messageReceived}).</p>}
+        <div className="flex flex-wrap gap-2">
+          {timeSearchHelp.halfWindowMinutes < 120 && <button type="button" className={reviewButtonClass} disabled={!canLive || busy || polling} onClick={() => lookupByReceivedTime(timeSearchHelp.messageReceived, timeSearchHelp.facilityCode, 120)}>Widen time search (±2 hours)</button>}
+          <button type="button" className={reviewButtonClass} disabled={!canLive || busy || polling} onClick={() => { onSearchChange(''); lookup('', 2, false); }}>Search the last 2 days</button>
+        </div>
+      </div>}
       <p className="text-sm" role="status">{polling ? 'Polling · ' : ''}{status}</p>
       {summary && summary.quarantined > 0 && <div role="alert" className="rounded-md border border-destructive p-3 text-sm space-y-1">
         <p className="font-semibold">{summary.quarantined} intake {summary.quarantined === 1 ? 'event needs' : 'events need'} investigation across the last batch.</p>

@@ -123,6 +123,9 @@ export function OrderQueueView() {
         return [{ order, logTime }];
       });
 
+  const facilityHint = desktop?.erxContext?.facilityCode?.trim().toLowerCase();
+  const timeOnly = !!facilityHint && !!candidates?.length && !candidates.some(c => c.facility.trim().toLowerCase() === facilityHint);
+
   function submit(event: FormEvent) {
     event.preventDefault();
     try {
@@ -253,9 +256,10 @@ export function OrderQueueView() {
     <FullAutoIncidentPanel />
     <div className="grid lg:grid-cols-[280px_minmax(0,1fr)] gap-5">
       <section aria-label="Orders" className="space-y-3">
-        <h3 className="font-semibold">Choose the matching E‑Rx</h3>
-        <p className="text-xs text-muted-foreground">{filtered.length} matching · {orders.length} saved orders · {orders.filter(order => status(order) === 'Needs review').length} need review</p>
-        {!!candidates?.length && <p className="text-xs">Closest Iguana log times first. Verify the patient, facility and order before choosing.</p>}
+        <h3 className="font-semibold">{timeOnly ? 'Nearby times at other facilities' : 'Choose the matching E‑Rx'}</h3>
+        <p className="text-xs text-muted-foreground">{filtered.length} {timeOnly ? 'by time only' : 'matching'} · {orders.length} saved orders · {orders.filter(order => status(order) === 'Needs review').length} need review</p>
+        {timeOnly && <p className="text-sm font-semibold text-amber-800 dark:text-amber-300">Facility mismatch. Confirm the PON in Framework before choosing.</p>}
+        {!!candidates?.length && !timeOnly && <p className="text-xs">Closest Iguana log times first. Verify the patient, facility and order before choosing.</p>}
         <ul className="space-y-2">{filtered.map(({ order, logTime }) => <li key={order.id}><button onClick={() => setSelectedId(order.id)} aria-pressed={selectedId === order.id} className={`w-full text-left rounded-lg border p-3 ${selectedId === order.id ? 'border-primary bg-primary/10' : 'border-border bg-card'}`}>
           <span className="block font-semibold">{order.drug || 'Drug not supplied'}</span>
           <span className="block font-mono font-semibold break-all">{order.pon}</span>

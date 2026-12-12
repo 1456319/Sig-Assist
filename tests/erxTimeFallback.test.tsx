@@ -193,7 +193,9 @@ describe('Framework WorkQueueView Received-time fallback', () => {
 
     await screen.findByText(/No eligible E-Rx candidates were returned within ±15 minutes/);
     fireEvent.click(screen.getByRole('button', { name: 'Widen time search (±2 hours)' }));
-    await screen.findByText(/Fallback time search \(±2 hr around 12\/02\/2026 04:20:01\): 1 logs · 1 added · 1 matching/);
+    await screen.findByText(/Fallback time search \(±2 hr around 12\/02\/2026 04:20:01\): 1 logs · 1 added · 1 by time only/);
+    expect(screen.getByText(/No result matches the Framework facility/)).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Widen time search (±2 hours)' })).toBeNull();
     const widenedBody = JSON.parse(fetcher.mock.calls[2][1].body);
     expect(widenedBody).toMatchObject({
       after: '2026/12/02 02:20:01',
@@ -336,17 +338,27 @@ describe('Hidden grid recovery with many possible orders', () => {
     detect();
     await screen.findByText('SYN-NEAR');
     expect(list().queryByText('DEMO-SITE-IN-PON')).toBeNull();
+    expect(screen.queryByText(/No result matches the Framework facility/)).toBeNull();
     expect(list().getAllByRole('button')[0].textContent).toContain('SYN-NEAR');
     expect(list().getAllByRole('button')[0].textContent).toContain('04:20:00.750');
     expect(screen.queryByLabelText('Final SIG · editable, uppercase')).toBeNull();
   });
 
   it('keeps all eligible orders when the facility hint only matched another field', async () => {
-    prepare([attributeExport([near, far])], 'FAR');
+    prepare([attributeExport([near, far]), attributeExport([{ ...near, payload: near.payload.replace('>DEMO-SITE<', '>FAR<').replace('msg-near', 'msg-found').replace('SYN-NEAR', 'SYN-FOUND') }])], 'FAR');
     detect();
     await screen.findByText('SYN-FAR');
+    expect(screen.getByText(/No result matches the Framework facility/)).toBeTruthy();
+    expect(list().getByText(/Facility mismatch/)).toBeTruthy();
+    expect(list().getByText(/2 by time only/)).toBeTruthy();
     expect(list().getAllByRole('button')).toHaveLength(2);
     expect(list().getAllByRole('button')[0].textContent).toContain('SYN-NEAR');
+    fireEvent.click(screen.getByRole('button', { name: 'Widen time search (±2 hours)' }));
+    await screen.findByText('SYN-FOUND');
+    expect(screen.queryByText(/No result matches the Framework facility/)).toBeNull();
+    expect(list().queryByText(/Facility mismatch/)).toBeNull();
+    expect(list().getAllByRole('button')).toHaveLength(1);
+    expect(screen.queryByLabelText('Final SIG · editable, uppercase')).toBeNull();
   });
 
   it('makes one centered retry when the first page fills before Received, preserving both responses', async () => {
@@ -384,7 +396,7 @@ describe('Hidden grid recovery with many possible orders', () => {
     expect(screen.getByText(/Unreadable messages 1 · Other holds 0/)).toBeTruthy();
     expect(screen.queryByLabelText('Final SIG · editable, uppercase')).toBeNull();
     expect(traceLogger.getEvents().filter(e => e.details?.stage === 'lookup.results').slice(-1)[0].details)
-      .toEqual({ stage: 'lookup.results', candidates: 1, logs: 3, saturated: true, requests: 6, cappedPages: 4, overlaps: 6, retryFailed: false, budgetReached: false });
+      .toEqual({ stage: 'lookup.results', candidates: 1, logs: 3, facilityMismatch: false, saturated: true, requests: 6, cappedPages: 4, overlaps: 6, retryFailed: false, budgetReached: false });
   });
 
   it('applies a cancellation even when its source arrives in a later response without comparable timestamps', async () => {

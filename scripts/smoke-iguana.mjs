@@ -132,6 +132,13 @@ try {
   // Exercise the packaged chooser through the HTTP bridge. An earlier page
   // is full and contains an unrelated order with the site code in its PON.
   const actions = [], windows = [];
+  // A high-volume minute can fill the two-minute retry before the
+  // incoming order. Exercise chronological truncation at the default cap.
+  const dense = Array.from({ length: 1250 }, (_, i) => ({
+    time: '2026-12-02 04:18:' + String(2 + Math.floor(i / 25)).padStart(2, '0') + '.000',
+    payload: i === 0 ? '<Message><Body><NewRx>' : 'Synthetic status',
+  }));
+  dense.push({ time: '2026-12-02 04:20:01.000', payload: newRx({ id: 'dense', pon: 'SYN-TARGET' }) });
   const desktop = createDesktopSession({ run: async ({ action }) => {
     actions.push(action);
     return { ok: true, pons: [], openErxWindows: 1, diagnostics: { windows: [{
@@ -146,7 +153,10 @@ try {
     if (url.pathname === '/login.html') return new Response('<form><input name="username"><input name="password"></form>', { headers: { 'content-type': 'text/html' } });
     const params = url.searchParams;
     windows.push([url.pathname, params.get('after'), params.get('before'), params.get('limit'), params.get('filter')]);
-    const batch = windows.length === 1 ? [
+    const batch = params.get('limit') === '1000' ? dense.filter(item => {
+      const stamp = item.time.replace(/-/g, '/');
+      return stamp >= params.get('after') && stamp < params.get('before');
+    }).slice(0, 1000) : windows.length === 1 ? [
       { payload: newRx({ id: 'far', pon: 'SYN-FAR' }), time: '2026-12-02 04:09:00.000' },
       { payload: newRx({ id: 'wrong', pon: 'DEMO-SITE-IN-PON' }).replace('>DEMO-SITE<', '>OTHER-SITE<'), time: '2026-12-02 04:11:00.000' },
     ] : [{ payload: newRx({ id: 'near', pon: 'SYN-NEAR' }), time: '2026-12-02 04:20:00.750' }];
@@ -168,7 +178,24 @@ try {
   assert.match(cards[0], /SYN-NEAR.*04:20:00\.750/);
   assert.match(cards[1], /SYN-FAR/);
   assert.equal(await recoveryPage.getByLabel('Final SIG · editable, uppercase').count(), 0);
-  assert.deepEqual(actions, ['detect']);
+  await recoveryPage.getByLabel(/Log limit/).fill('1000');
+  await recoveryPage.getByRole('button', { name: 'Detect open E-Rx' }).click();
+  await recoveryPage.getByText('SYN-TARGET', { exact: true }).waitFor();
+  assert.equal(windows.length, 7);
+  assert.deepEqual(windows[4], ['/api_query', '2026/12/02 04:19:51', '2026/12/02 04:20:11', '1000', null]);
+  assert.match(await recoveryPage.getByRole('alert').filter({ hasText: 'Unreadable messages' }).innerText(), /Unreadable messages 1 · Other holds 0/);
+  assert.equal(await recoveryPage.getByRole('region', { name: 'Orders' }).getByRole('button').count(), 1);
+  assert.equal(await recoveryPage.getByLabel('Final SIG · editable, uppercase').count(), 0);
+  await recoveryPage.getByText('Capture import and diagnostics', { exact: true }).click();
+  const searchExport = recoveryPage.waitForEvent('download');
+  await recoveryPage.getByRole('button', { name: 'Export connector diagnostics', exact: true }).click();
+  const report = JSON.parse(await readFile(await (await searchExport).path(), 'utf8'));
+  const lookup = report.events.filter(e => e.stage === 'lookup.results').at(-1).details;
+  assert.equal(lookup.requests, 5);
+  assert.equal(lookup.cappedPages, 3);
+  assert.equal(lookup.overlaps, 2000);
+  assert.equal(report.summary.unreadableMessages, 1);
+  assert.deepEqual(actions, ['detect', 'detect']);
   assert.deepEqual(errors, []);
   await recoveryPage.close();
   console.log('Hidden grid recovery passed through the packaged page and connector with technician selection pending.');

@@ -2,10 +2,46 @@
 
 The review branch starts at `Prototype-FullAuto` commit `4f40c3c`. Its
 portable build `8d593988` remains the baseline for the installed Detect
-retest. The current review package is v0.1.42 build `655d145f6c8a`.
-It supersedes the recorder-only review package `378e15a18caa`.
+retest. The current review package is v0.1.42 build `fe5f37171643`.
+It supersedes `655d145f6c8a` and the recorder-only build `378e15a18caa`.
 
-## Hidden E-Rx grid recovery
+## December 12 follow-up for Ember
+
+The [recovery checkpoint](https://github.com/1456319/Sig-Assist/commit/2a4baa68e48f063a711a28a8c5a920d208de7a0b)
+adds bounded retries, a persistent review breakdown and a direct probe when
+scrolling exposes no new row indices. The follow-up package labels an
+unmatched facility as **by time only** and offers a wider search. Ember
+retains integration on [PR #49](https://github.com/1456319/Sig-Assist/pull/49).
+
+- Two new reports advertised 94 rows and returned zero. Another grid
+  repeatedly exposed just the first 30 of 122. On Windows, the synthetic
+  stale-grid test recovered row 40 after scrolling. The native checks
+  [passed](https://github.com/1456319/Sig-Assist/actions/runs/48937025181).
+  Recovery on the installed provider remains unverified.
+- In a synthetic replay, 1,250 earlier logs filled both original windows.
+  Build `655d145f6c8a` missed the target. Build `fe5f37171643` found it on
+  request three and ranked it first of eight with no automatic selection.
+  The real reports do not prove that a limit caused every miss.
+- The rolling trace retained 24 unmatched cancellation notices and eight
+  decode failures. It cannot account for the full reported 37. The separate
+  indication warnings do not contribute to that total. New reports record
+  per-batch review counts and per-search request and overlap counts. Keep
+  raw exports private. See [the retest guide](../docs/FRAMEWORK-DESKTOP.md#when-the-details-grid-hides-the-pon).
+- Local verification passed 1,770 tests plus four bounds tests, typechecking,
+  ZIP comparison and the packaged browser exercise. The latter verified
+  2,000 overlapping copies and one unreadable message counted once. Lint
+  has one existing hook warning. Follow [the latest Windows and Ubuntu
+  checks](https://github.com/1456319/Sig-Assist/pull/49/checks) for this
+  package. The earlier [push](https://github.com/1456319/Sig-Assist/actions/runs/48937025132)
+  and [PR](https://github.com/1456319/Sig-Assist/actions/runs/48937028691)
+  passed both Windows grid steps and the Ubuntu jobs at checkpoint time.
+- On the next ordinary failure, distinguish direct PON recovery from finding
+  the correct candidate. Record the build prefix, advertised and read row
+  counts, stale pages, number of requests, capped pages, overlaps, warning
+  breakdown and whether the target was listed. A time match leaves Send
+  blocked. The read budget and the per-request limit are unchanged.
+
+## Earlier hidden E-Rx grid recovery on 655d145f
 
 Four earlier failed reports advertised 101 or 127 rows, exposed no cells and
 still had a consistent visible Received time. These reports cannot establish

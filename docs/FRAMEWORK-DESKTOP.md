@@ -12,11 +12,23 @@
 
 ## When the details grid hides the PON
 
-Detect tries the middle of each measured page before its edges. Some grids advertise every row while returning empty cells near the edges. The three consecutive misses limit and overall time budget still apply.
+Detect tries the middle of each measured page before its edges. If the scrollbar advances but the grid keeps returning previously read rows, Detect probes the new page directly. The three consecutive misses limit and overall time budget still apply.
 
-If the PON stays hidden and the selected E-Rx has an eligible Received time, Detect searches Iguana within 15 minutes on either side. If the first response reaches the log limit, it tries once more within two minutes on either side. It checks both responses together for duplicates, cancellations and conflicts. A limit warning means the list may still be incomplete.
+When the PON stays hidden and the selected E-Rx has an eligible Received time, Detect searches Iguana automatically.
 
-The closest Iguana log times appear first. An exact facility code narrows the list only if it matches a candidate's facility. A code found in a PON or patient reference does not count. Check the patient, facility, medication and order before choosing, even when only one result appears. If no order matches, use the wider search when offered or enter the PON manually. **Show all saved** leaves the time search. A time match cannot authorize Send.
+1. Start with 15 minutes on either side of Received. A full response triggers a two-minute search on either side.
+2. If that fills too, check ten seconds on each side, then one second if needed. Check the nearby time bands as well. Detect makes at most six requests including the first. It stops starting retries after 12 seconds of additional work or roughly 50 million characters of log payload. **Stop intake** discards the pending search.
+3. Combine the results before checking for conflicts and cancellations. Overlapping copies of the same log count once. The list remains marked incomplete if the first request reached the limit. The original time range can contain unseen messages.
+
+The server limit remains configurable under **Live connection settings** and defaults to 1,000 per request. Automatic retries apply to searches around Received, including **Widen time search**. Polling still pauses on a full page without advancing its cursor.
+
+The closest Iguana log times appear first. An exact Facility ID from the detail grid can narrow the list. A code found in a PON or patient reference does not count. If no facility matches, results are marked **by time only**. Check the patient, facility, medication and order before choosing. Use the wider search when offered or enter the PON manually. **Show all saved** leaves the time search. A time match cannot authorize Send.
+
+### Intake warnings
+
+The count covers the entire last batch. It includes unmatched cancellation notices, messages the connector could not decode and other holds such as source conflicts. Multiple notices may concern one order. Verify the current order and cancellation status in Framework.
+
+The general diagnostics bundle includes the build ID and limited numeric or boolean search and review fields. For the detailed report, use **Capture import and diagnostics → Export connector diagnostics**. Both exports can contain sensitive information. Keep them in approved private storage. Payload capture is unnecessary for the counts.
 
 ## Technician authority
 
@@ -44,7 +56,7 @@ When the selected grid advertises rows but exposes no cells, detection automatic
 
 For a failed Detect, keep the raw report local. When coordinating a retest,
 share only the build prefix, row counts, `ponFound` flag, `stopReason`,
-`gridSweepRowsAttempted` and whether the method includes `+ GridPattern`.
+`gridSweepRowsAttempted`, `staleGridPages` and whether the method includes `+ GridPattern`.
 Omit all identifiers, row values, window text and screenshots.
 
 The direct sweep counts each row once when its first `GetItem` starts,

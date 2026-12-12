@@ -18,7 +18,7 @@ export class ConnectorDiagnostics {
     const shared: Record<string, unknown> = { stage };
     if (stage === 'intake.review' || stage === 'lookup.results') {
       for (const key of ['unmatchedCancellations', 'unreadableMessages', 'otherHolds', 'quarantined',
-        'requests', 'cappedPages', 'overlaps', 'retryFailed', 'budgetReached', 'candidates', 'logs', 'saturated']) {
+        'facilityMismatch', 'requests', 'cappedPages', 'overlaps', 'retryFailed', 'budgetReached', 'candidates', 'logs', 'saturated']) {
         const value = details[key];
         if (typeof value === 'boolean' || Number.isSafeInteger(value)) shared[key] = value;
       }
