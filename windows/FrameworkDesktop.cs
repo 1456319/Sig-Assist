@@ -42,6 +42,7 @@ public sealed class GridInfo {
     public string id, method = "visible rows";
     public string[] patterns = new string[0];
     public int rowCount = -1, columnCount = -1, pages, initialRows, nullCells, rowFailures;
+    public int gridSweepRowsAttempted, staleGridPages;
     public bool complete, expanded, anchorVisible, ponFound;
     public string stopReason = "not-expanded";
     public string reviewPosition = "unchanged";
@@ -486,7 +487,8 @@ public static class FrameworkDesktop {
         return null;
     }
     static bool CompleteGrid(GridInfo info) {
-        return info.rowCount >= 0 && info.rowCount <= 512 && info.rows.Count == info.rowCount;
+        // An empty provider gives no evidence that all detail rows were read.
+        return info.rowCount > 0 && info.rowCount <= 512 && info.rows.Count == info.rowCount;
     }
     static bool HasPon(GridInfo info) { return info.rows.Any(r => PonTitle(r.title) && ValidPon(r.value)); }
     static void DescribeViewport(GridViewport view, AutomationElement element, ScrollPattern scroll) {
@@ -500,6 +502,23 @@ public static class FrameworkDesktop {
             }
         } catch (Exception error) { view.error = error.GetType().Name + ": " + error.Message; }
     }
+    static IEnumerable<int> ViewportRows(int count, double percent, double size) {
+        if (count <= 0) yield break;
+        // The two-row margin can be entirely virtualized. Starting there
+        // spends the three-miss allowance before reaching the first full row.
+        // Probe the interior first, then expand to both edges of this page.
+        bool measured = size > 0 && size <= 100;
+        double visible = measured ? count * size / 100 : Math.Min(count, 32);
+        double top = percent >= 0 && percent <= 100 ? (count - visible) * percent / 100 : 0;
+        int first = Math.Max(0, (int)Math.Floor(top) - 2);
+        int end = Math.Min(count, (int)Math.Ceiling(top + visible) + 2);
+        int center = Math.Min(count - 1, (int)Math.Floor(top + visible / 2));
+        yield return center;
+        for (int offset = 1; center - offset >= first || center + offset < end; offset++) {
+            if (center - offset >= first) yield return center - offset;
+            if (center + offset < end) yield return center + offset;
+        }
+    }
     static void IndexedViewport(AutomationElement element, GridInfo info, ScrollPattern scroll, string stage, Stopwatch budget, int deadline) {
         // Retry AFTER scrolling. Some providers expose neither tree children nor
         // offscreen indexed cells. Do not abandon them because rows 0..2 were
@@ -512,15 +531,12 @@ public static class FrameworkDesktop {
             var grid = (GridPattern)pattern;
             int count = Math.Min(grid.Current.RowCount, 512);
             if (grid.Current.ColumnCount != 2) return;
-            int start = 0;
-            if (view.verticalPercent >= 0 && view.verticalViewSize > 0 && view.verticalViewSize <= 100)
-                start = Math.Max(0, Math.Min(count - 1, (int)Math.Floor(count * (1 - view.verticalViewSize / 100) * view.verticalPercent / 100) - 2));
             // GetItem itself can scroll DevExpress grids, even when it returns
             // null. Probe only near this viewport, allow realization to settle,
             // and stop after three misses instead of racing through every row.
-            int span = view.verticalViewSize > 0 ? Math.Min(count, (int)Math.Ceiling(count * view.verticalViewSize / 100) + 4) : Math.Min(count, 32);
             int failures = 0;
-            for (int row = start; row < Math.Min(count, start + span) && !HasPon(info) && budget.ElapsedMilliseconds < deadline; row++) {
+            foreach (int row in ViewportRows(count, view.verticalPercent, view.verticalViewSize)) {
+                if (HasPon(info) || budget.ElapsedMilliseconds >= deadline) break;
                 view.probes++;
                 try {
                     var title = grid.GetItem(row, 0); var value = grid.GetItem(row, 1);
@@ -730,11 +746,13 @@ public static class FrameworkDesktop {
             // momentarily unavailable while the provider rebuilds (Dec 11
             // captures on build 2b692172: patterns+columnCount from the
             // initial element, refreshedGridId set, yet the sweep never ran).
-            // Re-acquire from the CURRENT element before deciding, and
-            // refresh counts from it.
-            if (!HasPon(info) && grid == null) {
-                grid = control.element.TryGetCurrentPattern(GridPattern.Pattern, out pattern) ? (GridPattern)pattern : null;
-                if (grid != null) { info.rowCount = grid.Current.RowCount; info.columnCount = grid.Current.ColumnCount; }
+            // Requery even a non-null pattern after a completely empty
+            // read. Only replace it with a pattern from this same element.
+            if (!HasPon(info) && (grid == null || info.rows.Count == 0) && budget.ElapsedMilliseconds < readDeadline) {
+                if (control.element.TryGetCurrentPattern(GridPattern.Pattern, out pattern)) {
+                    grid = (GridPattern)pattern;
+                    info.rowCount = grid.Current.RowCount; info.columnCount = grid.Current.ColumnCount;
+                }
             }
             // Direct GridPattern enumeration must also run when tree/point
             // recovery found ZERO rows: that is exactly the phenotype where
@@ -743,12 +761,17 @@ public static class FrameworkDesktop {
             // rows>0 made the sweep dead code in the failing case. The loop
             // stays bounded by readDeadline and the consecutive-failure cap.
             if (!HasPon(info) && grid != null && info.columnCount == 2) {
-                info.method += " + GridPattern + refreshed accessibility snapshots";
                 int consecutiveFailures = 0;
                 for (int row = 0; row < Math.Min(info.rowCount, 512) && !HasPon(info) && budget.ElapsedMilliseconds < readDeadline; row++) {
                     try {
                         AutomationElement title = null, value = null;
                         for (int attempt = 0; attempt < 2 && budget.ElapsedMilliseconds < readDeadline; attempt++) {
+                            // Count actual probes, including throws. A skipped
+                            // loop or a retry must not claim another row.
+                            if (attempt == 0) {
+                                info.gridSweepRowsAttempted++;
+                                if (info.gridSweepRowsAttempted == 1) info.method += " + GridPattern + refreshed accessibility snapshots";
+                            }
                             title = grid.GetItem(row, 0); value = grid.GetItem(row, 1);
                             if (title != null && value != null) break;
                             info.nullCells += (title == null ? 1 : 0) + (value == null ? 1 : 0);
@@ -766,13 +789,19 @@ public static class FrameworkDesktop {
                     }
                 }
             }
-            if (!HasPon(info) && !CompleteGrid(info) && scroll != null && scroll.Current.VerticallyScrollable && budget.ElapsedMilliseconds < readDeadline) {
+            // Preserve the no-scroll behavior for an explicitly empty provider.
+            if (!HasPon(info) && info.rowCount != 0 && !CompleteGrid(info) && scroll != null && scroll.Current.VerticallyScrollable && budget.ElapsedMilliseconds < readDeadline) {
                 info.method += " + settled scroll";
                 scroll.SetScrollPercent(ScrollPattern.NoScroll, 0);
                 Pause(budget, readDeadline, 350);
                 for (int page = 0; page < 40 && !HasPon(info) && budget.ElapsedMilliseconds < readDeadline; page++) {
+                    int previousRowCount = info.rows.Count;
                     var visible = CaptureRows(control.element, info, scroll, "page-" + page, budget, readDeadline, true); info.pages++;
-                    if (visible.Count == 0 && !HasPon(info)) RecoverViewport(control.element, info, scroll, "page-" + page + "-recovery", budget, readDeadline, handle);
+                    // A scroll can advance while the accessibility tree keeps
+                    // returning the first page. Try the current viewport directly.
+                    bool stale = page > 0 && visible.Count > 0 && previousRowCount == info.rows.Count && !CompleteGrid(info) && !HasPon(info);
+                    if (stale) info.staleGridPages++;
+                    if ((visible.Count == 0 || stale) && !HasPon(info)) RecoverViewport(control.element, info, scroll, "page-" + page + "-recovery", budget, readDeadline, handle);
                     if (HasPon(info)) break;
                     double before = scroll.Current.VerticalScrollPercent;
                     if (before >= 99.99) break;
@@ -1999,6 +2028,7 @@ public static class FrameworkDesktop {
     [DllImport("user32.dll")] static extern IntPtr DispatchMessage(ref WatchMessage message);
     [DllImport("user32.dll")] static extern bool PostThreadMessage(uint thread, uint message, UIntPtr wParam, IntPtr lParam);
     [DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
+    [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr hwnd, uint flags);
     static bool WatchOwned(IntPtr hwnd, EntryWindow entry) {
         for (int depth = 0; hwnd != IntPtr.Zero && depth < 32; depth++) {
             uint pid; GetWindowThreadProcessId(hwnd, out pid); if (pid != entry.pid) return false;
@@ -2022,12 +2052,12 @@ public static class FrameworkDesktop {
         Action<string, string> emit = (kind, control) => emitPhase(kind, control, null);
         WatchCallback callback = (hook, ev, hwnd, obj, child, tid, time) => {
             if (ev == 0x800B || !WatchOwned(hwnd, entry)) return;
-            // Owner-verified modal lifecycle: window-object SHOW/HIDE on a
-            // non-root owned window. No title is read here, so downstream
-            // category stays unknown unless a snapshot independently
-            // classifies the dialog. This survives snapshots that miss the
-            // dialog entirely (open+close between reads).
-            if (obj == 0 && hwnd.ToInt64() != entry.handle && (ev == 0x8002 || ev == 0x8003)) {
+            // WatchOwned also accepts ordinary child controls for generic
+            // wakeups. GA_ROOT follows parents only, so an owned top-level
+            // window is its own root. Ownership alone does not prove modality.
+            const uint GA_ROOT = 2;
+            if ((ev == 0x8002 || ev == 0x8003) && obj == 0 && child == 0 &&
+                hwnd.ToInt64() != entry.handle && GetAncestor(hwnd, GA_ROOT) == hwnd) {
                 emitPhase("modal_transition", "", ev == 0x8002 ? "open" : "close");
                 return;
             }

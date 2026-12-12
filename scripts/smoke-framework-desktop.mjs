@@ -196,6 +196,28 @@ try {
   assert.equal(besideGrid.fields.draft_sig, 'OLD SIG', 'A dense adjacent detail table must not starve field capture.');
   await command({ observationGrid: 'false' });
   const events = []; let eventBuffer = '';
+  async function checkWindowEdges() {
+    const from = events.length;
+    const edges = () => events.slice(from).filter(event => event.kind === 'modal_transition');
+    // An ordinary child HWND should wake the reader, never claim a popup.
+    await command({ deliveryDate: 'true' });
+    await command({ deliveryDate: 'false' });
+    await until(() => events.slice(from).some(event => event.kind === 'changed'));
+    await command({ preview: 'unowned' });
+    await command({ preview: 'closed' });
+    assert.deepEqual(edges(), [], 'Child and unowned windows must not create lifecycle events.');
+
+    // No workflow snapshot runs during this entire open/hide interval.
+    // Show(owner) is deliberately modeless. The hook cannot classify it.
+    await command({ preview: 'owned' });
+    await until(() => edges().some(event => event.phase === 'open'));
+    await command({ hidePreview: 'true' });
+    await until(() => edges().some(event => event.phase === 'close'));
+    await command({ preview: 'closed' });
+    assert.equal((await workflow()).preview.code, 'NONE');
+    assert.deepEqual(edges().map(event => event.phase), ['open', 'close']);
+    assert.doesNotMatch(JSON.stringify(edges()), /SYNTHETIC|PRIVATE|Expanded Sig Text|patient|pon|category/i);
+  }
   eventWatcher = spawn(helper, ['--test-process', 'SigAssistFrameworkFixture'], { stdio: ['pipe', 'pipe', 'pipe'] });
   eventWatcher.stdout.setEncoding('utf8');
   eventWatcher.stdout.on('data', chunk => {
@@ -207,6 +229,7 @@ try {
   });
   eventWatcher.stdin.end(JSON.stringify({ action: 'watch', entryWindow: entry.entryWindow, parentPid: process.pid }));
   await until(() => events.some(event => event.kind === 'ready'));
+  await checkWindowEdges();
   const eventCount = events.length;
   await command({ preview: 'owned' });
   await until(() => events.slice(eventCount).some(event => event.kind === 'changed'));
@@ -231,6 +254,7 @@ try {
   });
   eventWatcher.stdin.end(JSON.stringify({ action: 'watch', entryWindow: entry.entryWindow, parentPid: process.pid, testUiaUnavailable: true }));
   await until(() => events.some(event => event.kind === 'uia_unavailable'));
+  await checkWindowEdges();
   const degradedCount = events.length;
   await command({ sig: 'WINDOWS EVENT FALLBACK SYNTHETIC SIG' });
   await until(() => events.slice(degradedCount).some(event => event.kind === 'changed'));

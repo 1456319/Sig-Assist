@@ -951,6 +951,7 @@ export function createBridge({ htmlPath = defaultHtmlPath(), fetchImpl = fetch, 
         const action = request.url.split('/').pop(); const body = JSON.parse(await limitedText(request, 64 * 1024)); const started = Date.now();
         journalRecord('desktop.begin', { operation: action, orderRef: journal.pseudonym(body.pon) });
         const result = await desktop(action, body);
+        if (action === 'detect' && result.ok) observer.refreshSelection();
         journalRecord('desktop.end', { operation: action, outcome: result.ok ? 'ok' : 'failed', durationMs: Date.now() - started, uncertain: result.uncertain, verified: result.verified, count: result.pons?.length, orderRef: journal.pseudonym(result.pon || body.pon) });
         send(200, result);
       }

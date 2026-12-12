@@ -39,7 +39,7 @@ export async function queryIguana(config: ConnectorConfig, emit: DiagnosticSink,
   if (typeof result.body !== 'string') throw new Error('Bridge response has no log export body.');
   const logs = parseApiQuery(result.body, emit);
   const saturated = logs.length >= config.limit;
-  if (saturated) emit('error', 'query.limit', 'Query limit reached; automatic polling pauses to avoid silently skipping orders', { entries: logs.length, limit: config.limit, action: 'Narrow the server-time window or increase the limit, then fetch again.' });
+  if (saturated) emit('warn', 'query.limit', 'Request reached the configured log limit.', { entries: logs.length, limit: config.limit, action: 'Narrow the server-time window or increase the limit, then fetch again.' });
   emit('info', 'query.result', 'Log query parsed', { entries: logs.length, saturated, channels: [...new Set(logs.map(log => log.channel))], logTypes: [...new Set(logs.map(log => log.logType))] });
   const matching = logs.filter(log => {
     if (!log.channel || log.channel === config.channel) return true;

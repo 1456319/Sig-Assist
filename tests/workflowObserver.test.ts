@@ -326,3 +326,63 @@ it('marks identity loss/restoration explicitly instead of false order_changed tr
   expect(records.at(-1)).toMatchObject({ kind: 'identity_restored', pon: 'DUMMY:1' });
   expect(records.some(row => row.kind === 'order_changed')).toBe(false);
 });
+
+it.each(['DUMMY:1', 'DUMMY:2'])('rejects old events and pending reads when a replacement opens %s', async pon => {
+  const listeners: Array<(event: unknown) => void> = [];
+  const close = vi.fn();
+  const { desktop, observer, records } = setup({
+    subscribeNative: async (_: unknown, emit: (event: unknown) => void) => { listeners.push(emit); return close; },
+  });
+  await vi.advanceTimersByTimeAsync(500);
+  let finish!: (data: ReturnType<typeof snapshot>) => void;
+  desktop.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+  observer.request();
+  await vi.advanceTimersByTimeAsync(1000);
+  desktop.observationBinding.mockReturnValue({ pid: 123, started: '1', id: 'replacement', handle: 789 });
+  desktop.mockResolvedValue(snapshot(pon));
+  // The old sidecar can deliver events before the next fallback refresh.
+  listeners[0]({ kind: 'invoked', control: 'save' });
+  listeners[0]({ kind: 'modal_transition', phase: 'open' });
+  finish(snapshot('DUMMY:STALE'));
+  await vi.advanceTimersByTimeAsync(5500);
+  expect(records.map(row => [row.kind, row.pon])).toEqual([['order_visible', 'DUMMY:1'], ['order_visible', pon]]);
+  expect(close).toHaveBeenCalledTimes(1);
+  listeners[0]({ kind: 'invoked', control: 'save' });
+  listeners[1]({ kind: 'invoked', control: 'NextButton' });
+  await observer.drain();
+  expect(records.filter(row => row.kind === 'button_invoked').map(row => row.control)).toEqual(['NextButton']);
+});
+
+it('keeps an unavailable interval when the same E-Rx reopens unchanged', async () => {
+  const { desktop, observer, records } = setup();
+  await vi.advanceTimersByTimeAsync(500);
+  desktop.mockResolvedValueOnce({ ok: false, code: 'WINDOW_UNAVAILABLE' } as ReturnType<typeof snapshot>);
+  observer.request();
+  await vi.advanceTimersByTimeAsync(1000);
+  observer.request();
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(records.map(row => row.kind)).toEqual(['order_visible', 'observation_unavailable', 'order_visible']);
+  expect(records[1]).toMatchObject({ code: 'WINDOW_UNAVAILABLE', outcome: 'unverified' });
+  expect(records[1]).not.toHaveProperty('pon');
+  expect(records[2]).toMatchObject({ pon: 'DUMMY:1', outcome: 'unverified' });
+});
+
+it.each(['resolve', 'reject'])('ignores the first read after a fast A-B-A selection even on %s', async outcome => {
+  let finish!: () => void;
+  const { desktop, observer, records, close } = setup();
+  const original = desktop.observationBinding();
+  desktop.mockImplementationOnce(() => new Promise((resolve, reject) => {
+    finish = () => outcome === 'resolve' ? resolve(snapshot('DUMMY:OLD')) : reject(new Error('old provider'));
+  }));
+  await vi.advanceTimersByTimeAsync(500);
+  expect(observer.refreshSelection()).toBe(false);
+  desktop.observationBinding.mockReturnValue({ ...original, handle: 789 });
+  observer.refreshSelection();
+  desktop.observationBinding.mockReturnValue(original);
+  observer.refreshSelection();
+  finish();
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(close).toHaveBeenCalledTimes(2);
+  expect(records.map(row => row.pon)).toEqual(['DUMMY:1']);
+  expect(observer.updates().status).toBe('OBSERVING');
+});

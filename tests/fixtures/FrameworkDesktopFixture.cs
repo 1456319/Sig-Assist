@@ -80,6 +80,11 @@ public static class FrameworkDesktopFixture {
                 }
                 if (command.ContainsKey("wizardState")) File.WriteAllText(Path.Combine(args[0], "wizard-state.json"),
                     new JavaScriptSerializer().Serialize(new { invocations = wizardInvocations }));
+                // Keep the HWND and its owner alive until the out-of-process
+                // WinEvent listener has observed HIDE. Dispose on "closed".
+                if (command.ContainsKey("hidePreview")) {
+                    foreach (var window in previewWindows) window.Hide();
+                }
                 if (command.ContainsKey("preview")) {
                     foreach (var window in previewWindows) { window.Close(); window.Dispose(); }
                     previewWindows.Clear(); previewText = null;
