@@ -122,6 +122,15 @@ try {
   const indexedGrid = indexedVisible.diagnostics.windows.find(w => w.openErx).grids[0];
   assert.equal(indexedGrid.initialRows, 0);
   assert.ok(indexedGrid.viewports.some(v => v.view === 'indexed-viewport' && v.rows > 0));
+  await stop(opened.app); opened = await launch('interior-only', 'open', 'interior-only');
+  const interior = await run({ action: 'detect' });
+  const interiorGrid = interior.diagnostics.windows.find(w => w.openErx).grids[0];
+  assert.equal(interiorGrid.initialRows, 0);
+  assert.equal(interiorGrid.rowCount, 127);
+  assert.equal(interiorGrid.gridSweepRowsAttempted, 3);
+  assert.equal(interiorGrid.stopReason, 'pon-found', summary(interior));
+  assert.deepEqual(interior.pons, ['SYNTHETIC-OPEN']);
+  assert.ok(interiorGrid.viewports.some(v => v.view === 'indexed-viewport' && v.visibleRows.includes(64)));
   for (const mode of ['point-only', 'point-narrow']) {
     await stop(opened.app); opened = await launch(mode, 'open', mode);
     const pointed = await run({ action: 'detect' });

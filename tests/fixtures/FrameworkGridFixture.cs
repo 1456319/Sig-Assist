@@ -25,7 +25,7 @@ public class ViewPeer : FrameworkElementAutomationPeer {
 public class DetailGrid : FrameworkElement {
     public string Folder, Pon;
     public bool ScrollOnly, FailScroll, RawOnly, Empty, NoAnchor, IndexedVisible, PointOnly, PointConnected, Ready = true;
-    public bool AutoScrollNull, DelayedIndex, ZeroCount;
+    public bool AutoScrollNull, DelayedIndex, ZeroCount, InteriorOnly;
     public bool AccessibilityTest, ScreenReaderRequired, AccessibilityFault;
     public int RequestedRow = -1, PonRow = -1;
     public int IndexedRow = -1;
@@ -103,6 +103,7 @@ public class DetailGridPeer : FrameworkElementAutomationPeer, IGridProvider, ISc
         if (row < 0 || row >= grid.RowCount || column < 0 || column > 1) throw new ArgumentOutOfRangeException();
         if (grid.IndexedVisible) {
             if (row < grid.Start || row >= grid.Start + 30) return null;
+            if (grid.InteriorOnly && row < grid.Start + 3) return null;
             grid.IndexedRow = row; Refresh(); GetChildren();
         }
         if (grid.ScrollOnly && (row < grid.Start || row >= grid.Start + 30)) throw new InvalidOperationException("Row is not realized.");
@@ -192,6 +193,12 @@ public static class Fixture {
             grid.FailScroll = mode == "fail"; grid.RawOnly = mode == "raw-delay"; grid.Empty = mode == "empty" || mode == "point-overlay"; grid.NoAnchor = mode == "noanchor";
             if (mode == "zero-count") { grid.ZeroCount = true; grid.Empty = true; }
             grid.IndexedVisible = mode == "indexed-visible"; grid.PointOnly = mode == "point-only" || mode == "point-narrow";
+            if (mode == "interior-only") {
+                // The grid has no cell children until a realized row is requested.
+                // At every scroll position the first three rows return null.
+                grid.IndexedVisible = true; grid.InteriorOnly = true;
+                grid.RowCount = 127; grid.Start = 97; grid.PonRow = 64;
+            }
             if (mode.StartsWith("accessibility")) {
                 grid.AccessibilityTest = true;
                 grid.ScreenReaderRequired = mode != "accessibility-lost";

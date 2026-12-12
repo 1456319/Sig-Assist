@@ -502,6 +502,23 @@ public static class FrameworkDesktop {
             }
         } catch (Exception error) { view.error = error.GetType().Name + ": " + error.Message; }
     }
+    static IEnumerable<int> ViewportRows(int count, double percent, double size) {
+        if (count <= 0) yield break;
+        // The two-row margin can be entirely virtualized. Starting there
+        // spends the three-miss allowance before reaching the first full row.
+        // Probe the interior first, then expand to both edges of this page.
+        bool measured = size > 0 && size <= 100;
+        double visible = measured ? count * size / 100 : Math.Min(count, 32);
+        double top = percent >= 0 && percent <= 100 ? (count - visible) * percent / 100 : 0;
+        int first = Math.Max(0, (int)Math.Floor(top) - 2);
+        int end = Math.Min(count, (int)Math.Ceiling(top + visible) + 2);
+        int center = Math.Min(count - 1, (int)Math.Floor(top + visible / 2));
+        yield return center;
+        for (int offset = 1; center - offset >= first || center + offset < end; offset++) {
+            if (center - offset >= first) yield return center - offset;
+            if (center + offset < end) yield return center + offset;
+        }
+    }
     static void IndexedViewport(AutomationElement element, GridInfo info, ScrollPattern scroll, string stage, Stopwatch budget, int deadline) {
         // Retry AFTER scrolling. Some providers expose neither tree children nor
         // offscreen indexed cells. Do not abandon them because rows 0..2 were
@@ -514,15 +531,12 @@ public static class FrameworkDesktop {
             var grid = (GridPattern)pattern;
             int count = Math.Min(grid.Current.RowCount, 512);
             if (grid.Current.ColumnCount != 2) return;
-            int start = 0;
-            if (view.verticalPercent >= 0 && view.verticalViewSize > 0 && view.verticalViewSize <= 100)
-                start = Math.Max(0, Math.Min(count - 1, (int)Math.Floor(count * (1 - view.verticalViewSize / 100) * view.verticalPercent / 100) - 2));
             // GetItem itself can scroll DevExpress grids, even when it returns
             // null. Probe only near this viewport, allow realization to settle,
             // and stop after three misses instead of racing through every row.
-            int span = view.verticalViewSize > 0 ? Math.Min(count, (int)Math.Ceiling(count * view.verticalViewSize / 100) + 4) : Math.Min(count, 32);
             int failures = 0;
-            for (int row = start; row < Math.Min(count, start + span) && !HasPon(info) && budget.ElapsedMilliseconds < deadline; row++) {
+            foreach (int row in ViewportRows(count, view.verticalPercent, view.verticalViewSize)) {
+                if (HasPon(info) || budget.ElapsedMilliseconds >= deadline) break;
                 view.probes++;
                 try {
                     var title = grid.GetItem(row, 0); var value = grid.GetItem(row, 1);
@@ -732,11 +746,13 @@ public static class FrameworkDesktop {
             // momentarily unavailable while the provider rebuilds (Dec 11
             // captures on build 2b692172: patterns+columnCount from the
             // initial element, refreshedGridId set, yet the sweep never ran).
-            // Re-acquire from the CURRENT element before deciding, and
-            // refresh counts from it.
-            if (!HasPon(info) && grid == null) {
-                grid = control.element.TryGetCurrentPattern(GridPattern.Pattern, out pattern) ? (GridPattern)pattern : null;
-                if (grid != null) { info.rowCount = grid.Current.RowCount; info.columnCount = grid.Current.ColumnCount; }
+            // Requery even a non-null pattern after a completely empty
+            // read. Only replace it with a pattern from this same element.
+            if (!HasPon(info) && (grid == null || info.rows.Count == 0) && budget.ElapsedMilliseconds < readDeadline) {
+                if (control.element.TryGetCurrentPattern(GridPattern.Pattern, out pattern)) {
+                    grid = (GridPattern)pattern;
+                    info.rowCount = grid.Current.RowCount; info.columnCount = grid.Current.ColumnCount;
+                }
             }
             // Direct GridPattern enumeration must also run when tree/point
             // recovery found ZERO rows: that is exactly the phenotype where
