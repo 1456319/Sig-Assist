@@ -1999,6 +1999,7 @@ public static class FrameworkDesktop {
     [DllImport("user32.dll")] static extern IntPtr DispatchMessage(ref WatchMessage message);
     [DllImport("user32.dll")] static extern bool PostThreadMessage(uint thread, uint message, UIntPtr wParam, IntPtr lParam);
     [DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
+    [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr hwnd, uint flags);
     static bool WatchOwned(IntPtr hwnd, EntryWindow entry) {
         for (int depth = 0; hwnd != IntPtr.Zero && depth < 32; depth++) {
             uint pid; GetWindowThreadProcessId(hwnd, out pid); if (pid != entry.pid) return false;
@@ -2022,12 +2023,12 @@ public static class FrameworkDesktop {
         Action<string, string> emit = (kind, control) => emitPhase(kind, control, null);
         WatchCallback callback = (hook, ev, hwnd, obj, child, tid, time) => {
             if (ev == 0x800B || !WatchOwned(hwnd, entry)) return;
-            // Owner-verified modal lifecycle: window-object SHOW/HIDE on a
-            // non-root owned window. No title is read here, so downstream
-            // category stays unknown unless a snapshot independently
-            // classifies the dialog. This survives snapshots that miss the
-            // dialog entirely (open+close between reads).
-            if (obj == 0 && hwnd.ToInt64() != entry.handle && (ev == 0x8002 || ev == 0x8003)) {
+            // WatchOwned also accepts ordinary child controls for generic
+            // wakeups. GA_ROOT follows parents only, so an owned top-level
+            // window is its own root. Ownership alone does not prove modality.
+            const uint GA_ROOT = 2;
+            if ((ev == 0x8002 || ev == 0x8003) && obj == 0 && child == 0 &&
+                hwnd.ToInt64() != entry.handle && GetAncestor(hwnd, GA_ROOT) == hwnd) {
                 emitPhase("modal_transition", "", ev == 0x8002 ? "open" : "close");
                 return;
             }
