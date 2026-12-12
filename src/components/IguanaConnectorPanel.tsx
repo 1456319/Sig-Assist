@@ -8,7 +8,7 @@ import { diagnosticPayload, parseApiQuery, parseHar, parseScriptLog } from '../l
 import { ingestScriptEvents, type IntakeSummary } from '../lib/iguana/intake';
 import { nextAfter, queryIguana } from '../lib/iguana/client';
 import { daysAgoMidnight, initialConnectorConfig, yesterdayMidnight } from '../lib/iguana/config';
-import { buildReceivedTimeWindow } from '../lib/iguana/timeWindow';
+import { buildReceivedTimeWindow, rankReceivedCandidates, type ReceivedCandidate, type ReceivedTimeWindow } from '../lib/iguana/timeWindow';
 import type { ConnectorConfig, IguanaLog } from '../lib/iguana/types';
 import { verifyEdcDispositions, type EdcDispositionEvidence } from '../lib/iguana/edcDisposition';
 import type { EdcDocument } from '../lib/docutrackQueue';
@@ -19,26 +19,13 @@ import { reviewButtonClass, reviewInputClass } from './SigReviewPanel';
 import { FrameworkDetect } from './FrameworkDesktop';
 import type { FrameworkDetection } from '../lib/frameworkDesktop';
 
-// Compare Iguana server wall-clock log times, not SCRIPT sent time or
-// this browser's timezone. Missing or malformed timestamps are not evidence.
-function inReceivedWindow(raw: string | undefined, window: { after: string; before: string }): boolean {
-  const normalized = raw?.replace(/^(\d{4})-(\d{2})-(\d{2}) /, '$1/$2/$3 ');
-  if (!normalized || !/^\d{4}\/\d{2}\/\d{2} \d{2}:\d{2}:\d{2}(?:\.\d+)?$/.test(normalized)) return false;
-  const second = normalized.slice(0, 19);
-  const iso = second.replace(/\//g, '-').replace(' ', 'T');
-  const date = new Date(iso + 'Z');
-  if (!Number.isFinite(date.getTime()) || date.toISOString().slice(0, 19) !== iso) return false;
-  // Preserve the exact end boundary, including fractional seconds.
-  return second >= window.after && (second < window.before || second === window.before && !/[1-9]/.test(normalized.slice(20)));
-}
-
 export function IguanaConnectorPanel({ onSelect, searchQuery, onSearchChange, onLookupStart, onDesktopDetected, renderQueueTools, onCandidatesChange }: {
   renderQueueTools?: (find: (pon: string) => void, verify: (documents: EdcDocument[], signal: AbortSignal, onResult: (document: EdcDocument, evidence: EdcDispositionEvidence) => void) => Promise<void>) => ReactNode;
   onSelect: (id: string) => void;
   searchQuery: string;
   onSearchChange: (query: string) => void;
   onLookupStart: () => void;
-  onCandidatesChange?: (ids: string[] | undefined) => void;
+  onCandidatesChange?: (candidates: ReceivedCandidate[] | undefined) => void;
   onDesktopDetected?: (result?: FrameworkDetection) => void;
 }) {
   const { orders, setOrders, ready, exclusions } = useReviewSession();
@@ -84,7 +71,7 @@ export function IguanaConnectorPanel({ onSelect, searchQuery, onSearchChange, on
     if (snapshots.current.length > 20) { snapshots.current.shift(); droppedSnapshots.current++; }
   }, []);
 
-  const applyLogs = useCallback((logs: IguanaLog[], chooseResult = false, candidateWindow?: { after: string; before: string }) => {
+  const applyLogs = useCallback((logs: IguanaLog[], chooseResult = false, candidateWindow?: ReceivedTimeWindow) => {
     const failedBefore = diagnostics.counts['decode.failed'] ?? 0;
     const events = logs.flatMap(log => { const { payload, ...origin } = log; capture(payload, origin); return parseScriptLog(log, diagnostics.emit); });
     const before = latestOrders.current;
@@ -106,15 +93,11 @@ export function IguanaConnectorPanel({ onSelect, searchQuery, onSearchChange, on
       if (changed) select.current(changed.id);
     }
     if (result.summary.quarantined) toast.error(`${result.summary.quarantined} intake events need investigation. Export connector diagnostics.`);
-    if (!candidateWindow) return result;
-    const currentMessages = new Set(events.filter(event => event.kind.toLowerCase() === 'newrx' &&
-      inReceivedWindow(event.log.timestamp, candidateWindow)).map(event => JSON.stringify([event.sender, event.messageId])));
-    const candidateIds = result.orders.filter(order => result.candidateIds.includes(order.id) &&
-      order.iguana && currentMessages.has(JSON.stringify([order.iguana.sender, order.iguana.messageId]))).map(order => order.id);
-    return { ...result, candidateIds };
+    const candidates = candidateWindow ? rankReceivedCandidates(events, result.orders, result.candidateIds, candidateWindow) : [];
+    return { ...result, candidates };
   }, [capture, diagnostics, setOrders, exclusions]);
 
-  const runQuery = useCallback(async (lookup?: { query: string; days?: number; exactPon?: boolean; timeFallback?: { after: string; before: string; messageReceived: string; facilityCode?: string; halfWindowMinutes: number } }) => {
+  const runQuery = useCallback(async (lookup?: { query: string; days?: number; exactPon?: boolean; timeFallback?: ReceivedTimeWindow & { messageReceived: string; facilityCode?: string; halfWindowMinutes: number } }) => {
     if (active.current) return;
     active.current = true; setBusy(true);
     const controller = new AbortController(); abort.current = controller;
@@ -127,15 +110,38 @@ export function IguanaConnectorPanel({ onSelect, searchQuery, onSearchChange, on
           ? { ...config, filter: lookup.query, after: lookup.days ? daysAgoMidnight(lookup.days) : config.after, before: '' }
           : { ...config, after: cursor.current || config.after };
       if (lookup) diagnostics.emit('info', 'lookup.begin', tf ? 'Finding E-Rx candidates around Framework Received time; technician selects the matching order' : 'Finding E-Rx candidates; technician selects the matching order', { query: lookup.query, exactPon: !!lookup.exactPon, after: effective.after, ...(tf ? { before: tf.before, messageReceived: tf.messageReceived, facilityCode: tf.facilityCode, halfWindowMinutes: tf.halfWindowMinutes } : {}) });
-      const result = await queryIguana(effective, diagnostics.emit, controller.signal, body => { if (!controller.signal.aborted && generation === lookupGeneration.current) capture(body, { source: 'api_query_response' }); });
-      if (controller.signal.aborted || generation !== lookupGeneration.current) return;
+      const current = () => !controller.signal.aborted && generation === lookupGeneration.current;
+      const fetchLogs = (request: typeof effective) => queryIguana(request, diagnostics.emit, controller.signal, body => {
+        if (current()) capture(body, { source: 'api_query_response' });
+      });
+      const result = await fetchLogs(effective);
+      if (!current()) return;
+      // A capped chronological response may end before the visible Received
+      // time. Keep both batches together for cancellation and conflict checks.
+      let retryNote = '';
+      if (tf && result.saturated && tf.halfWindowMinutes === 15) {
+        const narrow = buildReceivedTimeWindow(tf.messageReceived, 2);
+        if (narrow) {
+          setStatus('Log limit reached. Checking two minutes either side of Received…');
+          try {
+            const focused = await fetchLogs({ ...effective, after: narrow.after, before: narrow.before });
+            if (!current()) return;
+            result.logs = result.logs.concat(focused.logs);
+            retryNote = ' Also checked ±2 minutes around Received.';
+          } catch {
+            if (!current()) return;
+            diagnostics.emit('warn', 'lookup.center.failed', 'Narrow lookup unavailable. Retaining the first response.');
+            retryNote = ' The narrower lookup failed.';
+          }
+        }
+      }
       const intake = applyLogs(result.logs, !!lookup, tf);
       let matching = 0;
       let appliedFacilityFilter = '';
       if (tf) {
         const facilityCode = tf.facilityCode?.trim() || '';
-        const candidates = intake.orders.filter(order => intake.candidateIds.includes(order.id));
-        const facilityCandidates = facilityCode ? candidates.filter(order => matchesOrderQuery(order, facilityCode)) : [];
+        const candidates = intake.candidates;
+        const facilityCandidates = facilityCode ? candidates.filter(order => order.facility.trim().toLowerCase() === facilityCode.toLowerCase()) : [];
         const facilityMatches = facilityCandidates.length;
         if (facilityCode && facilityMatches > 0) {
           appliedFacilityFilter = facilityCode;
@@ -145,8 +151,7 @@ export function IguanaConnectorPanel({ onSelect, searchQuery, onSearchChange, on
           matching = candidates.length;
           onSearchChange('');
         }
-        setCandidateView(true);
-        onCandidatesChange?.((facilityMatches ? facilityCandidates : candidates).map(order => order.id));
+        onCandidatesChange?.(facilityMatches ? facilityCandidates : candidates);
         setEmptyLookup(undefined);
         setEmptyTimeFallback(matching === 0 ? { messageReceived: tf.messageReceived, facilityCode: tf.facilityCode, halfWindowMinutes: tf.halfWindowMinutes } : undefined);
         diagnostics.emit('info', 'lookup.results', 'Fallback time-window candidates are ready for selection', { messageReceived: tf.messageReceived, facilityCode: appliedFacilityFilter || undefined, halfWindowMinutes: tf.halfWindowMinutes, candidates: matching, logs: result.logs.length, saturated: result.saturated });
@@ -157,7 +162,11 @@ export function IguanaConnectorPanel({ onSelect, searchQuery, onSearchChange, on
         diagnostics.emit('info', 'lookup.results', 'Matching saved orders are ready for selection', { query: lookup.query, exactPon: !!lookup.exactPon, candidates: matching, logs: result.logs.length, saturated: result.saturated });
       }
       failures.current = 0;
-      if (intake.summary.quarantined) {
+      if (tf && result.saturated) {
+        setPolling(false);
+        const warning = intake.summary.quarantined ? ' Some intake events also need investigation.' : '';
+        setStatus(`Log limit reached. Results may be incomplete.${retryNote} ${matching} matching. Verify the order in Framework.${warning}`);
+      } else if (intake.summary.quarantined) {
         setPolling(false); setStatus('Paused: intake events need investigation. Export connector diagnostics; the cursor has not advanced.');
       } else if (result.saturated) {
         setPolling(false); setStatus('Paused: log query limit reached. Narrow the time window or increase the limit.');
@@ -239,7 +248,10 @@ export function IguanaConnectorPanel({ onSelect, searchQuery, onSearchChange, on
     const win = buildReceivedTimeWindow(messageReceived, halfWindowMinutes);
     if (!win) return;
     clearCandidates(); onLookupStart(); setEmptyLookup(undefined);
-    void runQuery({ query: '', timeFallback: { after: win.after, before: win.before, messageReceived, facilityCode, halfWindowMinutes } });
+    // A pending or failed fallback must not present saved orders as matches.
+    setCandidateView(true);
+    onCandidatesChange?.([]);
+    void runQuery({ query: '', timeFallback: { ...win, messageReceived, facilityCode, halfWindowMinutes } });
   }
   return <>{renderQueueTools?.(pon => {
     onSearchChange(pon);

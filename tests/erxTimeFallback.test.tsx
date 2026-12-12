@@ -294,3 +294,88 @@ describe('Received-time lookup scope', () => {
     await waitFor(() => expect(fetcher).toHaveBeenCalledTimes(2));
   });
 });
+
+describe('Hidden grid recovery with many possible orders', () => {
+  function prepare(bodies: (string | Promise<string>)[], facilityCode = 'DEMO-SITE') {
+    const fetcher = vi.fn<(url: string, init?: RequestInit) => Promise<Response>>(async (url) => new Response(JSON.stringify(
+      url.endsWith('/detect')
+        ? { ok: true, pon: null, pons: [], openErxWindows: 1,
+            erxContext: { messageReceived: '12/02/2026 04:20:01', messageType: 'New Prescription Request', currentFolder: 'Process - 03', facilityCode } }
+        : { ok: true, status: 200, body: await bodies.shift() ?? '<export/>' },
+    ), { headers: { 'content-type': 'application/json' } }));
+    vi.stubGlobal('fetch', fetcher);
+    render(<Harness />);
+    return fetcher;
+  }
+
+  const near = { payload: newRx({ id: 'msg-near', pon: 'SYN-NEAR' }), time: '2026-12-02 04:20:00.750' };
+  const far = { payload: newRx({ id: 'msg-far', pon: 'SYN-FAR' }), time: '2026-12-02 04:26:00.000' };
+  const wrong = { payload: newRx({ id: 'msg-false', pon: 'DEMO-SITE-IN-PON' }).replace('>DEMO-SITE<', '>OTHER-SITE<'), time: '2026-12-02 04:20:01.000' };
+  const detect = () => fireEvent.click(screen.getByRole('button', { name: 'Detect open E-Rx' }));
+  const list = () => within(screen.getByRole('region', { name: 'Orders' }));
+
+  it('ranks current log times and never treats a facility substring in the PON as a facility match', async () => {
+    prepare([attributeExport([near, far, wrong])]);
+    detect();
+    await screen.findByText('SYN-NEAR');
+    expect(list().queryByText('DEMO-SITE-IN-PON')).toBeNull();
+    expect(list().getAllByRole('button')[0].textContent).toContain('SYN-NEAR');
+    expect(list().getAllByRole('button')[0].textContent).toContain('04:20:00.750');
+    expect(screen.queryByLabelText('Final SIG · editable, uppercase')).toBeNull();
+  });
+
+  it('keeps all eligible orders when the facility hint only matched another field', async () => {
+    prepare([attributeExport([near, far])], 'FAR');
+    detect();
+    await screen.findByText('SYN-FAR');
+    expect(list().getAllByRole('button')).toHaveLength(2);
+    expect(list().getAllByRole('button')[0].textContent).toContain('SYN-NEAR');
+  });
+
+  it('makes one centered retry when the first page fills before Received, preserving both responses', async () => {
+    const fetcher = prepare([attributeExport([{ ...far, time: '2026-12-02 04:09:00.000' }]), attributeExport([near])]);
+    fireEvent.change(screen.getByLabelText(/Log limit/), { target: { value: '1' } });
+    detect();
+    await screen.findByText('SYN-NEAR');
+    expect(fetcher).toHaveBeenCalledTimes(3);
+    expect(JSON.parse(String(fetcher.mock.calls[2][1]?.body))).toMatchObject({
+      after: '2026/12/02 04:18:01', before: '2026/12/02 04:22:01', limit: 1, filter: '',
+    });
+    expect(list().getAllByRole('button')).toHaveLength(2);
+    expect(screen.getByText(/results may be incomplete/i)).toBeTruthy();
+    expect(screen.queryByLabelText('Final SIG · editable, uppercase')).toBeNull();
+  });
+
+  it('quarantines conflicting content across the two responses before presenting any candidate', async () => {
+    const conflict = newRx({ id: 'msg-near', pon: 'SYN-NEAR', directions: 'Synthetic conflicting directions' });
+    prepare([attributeExport([near]), attributeExport([{ ...near, payload: conflict }])]);
+    fireEvent.change(screen.getByLabelText(/Log limit/), { target: { value: '1' } });
+    detect();
+    await screen.findByText(/0 matching.*need investigation/i);
+    expect(list().queryAllByRole('button')).toHaveLength(0);
+  });
+
+  it('retains eligible first-page results and warns if the second request fails', async () => {
+    const fetcher = prepare([attributeExport([near])]);
+    const original = fetcher.getMockImplementation()!;
+    fetcher.mockImplementationOnce(original).mockImplementationOnce(original).mockRejectedValueOnce(new Error('unavailable'));
+    fireEvent.change(screen.getByLabelText(/Log limit/), { target: { value: '1' } });
+    detect();
+    await screen.findByText(/results may be incomplete.*narrower lookup failed/i);
+    expect(list().getByText('SYN-NEAR')).toBeTruthy();
+    expect(fetcher).toHaveBeenCalledTimes(3);
+  });
+
+  it('does not ingest either batch if stopped while waiting for the narrower search', async () => {
+    let resolve!: (xml: string) => void;
+    const pending = new Promise<string>(done => { resolve = done; });
+    prepare([attributeExport([far]), pending]);
+    fireEvent.change(screen.getByLabelText(/Log limit/), { target: { value: '1' } });
+    detect();
+    await screen.findByText(/Checking two minutes/);
+    fireEvent.click(screen.getByRole('button', { name: 'Stop intake' }));
+    await act(async () => { resolve(attributeExport([near])); });
+    await screen.findByText('Stopped');
+    expect(list().getByText(/0 saved orders/)).toBeTruthy();
+  });
+});

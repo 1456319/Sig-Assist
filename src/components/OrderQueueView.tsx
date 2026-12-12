@@ -1,4 +1,5 @@
 import { recordOrderWorkflow } from '../lib/diagnostics/orderWorkflow';
+import type { ReceivedCandidate } from '../lib/iguana/timeWindow';
 import { formatIguanaDateForFramework } from '../lib/iguana/types';
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { toast } from 'sonner';
@@ -46,7 +47,7 @@ export function OrderQueueView() {
   const [selectedId, setSelectedId] = useState<string>();
   const [reviseId, setReviseId] = useState<string>();
   const [query, setQuery] = useState('');
-  const [candidateIds, setCandidateIds] = useState<string[]>();
+  const [candidates, setCandidates] = useState<ReceivedCandidate[]>();
   const [desktop, setDesktop] = useState<FrameworkDetection>();
   const [edcs, setEdcs] = useState<EdcSnapshot>();
   const [edcEvidence, setEdcEvidence] = useState<Record<string, EdcDispositionEvidence>>({});
@@ -112,7 +113,15 @@ export function OrderQueueView() {
     }
   }, [selected]);
 
-  const filtered = orders.filter(order => candidateIds === undefined ? matchesOrderQuery(order, query) : candidateIds.includes(order.id) && !order.cancelled && !order.cancelRxReceived && !order.intakeHold);
+  const byId = useMemo(() => new Map(orders.map(order => [order.id, order])), [orders]);
+  const filtered = candidates === undefined
+    ? orders.filter(order => matchesOrderQuery(order, query)).map(order => ({ order, logTime: undefined }))
+    : candidates.flatMap(({ id, messageId, sender, logTime }) => {
+        const order = byId.get(id);
+        if (!order?.iguana || order.iguana.sender !== sender || order.iguana.messageId !== messageId ||
+            order.cancelled || order.cancelRxReceived || order.intakeHold) return [];
+        return [{ order, logTime }];
+      });
 
   function submit(event: FormEvent) {
     event.preventDefault();
@@ -230,10 +239,10 @@ export function OrderQueueView() {
       </div>
       <button className={reviewButtonClass} disabled={!orders.length} onClick={() => {
         if (!window.confirm('Clear all orders and review history from this tab and its saved queue?')) return;
-        setOrders([]); setCandidateIds(undefined); setSelectedId(undefined); setReviseId(undefined); setForm(emptySource);
+        setOrders([]); setCandidates(undefined); setSelectedId(undefined); setReviseId(undefined); setForm(emptySource);
       }}>Clear orders</button>
     </div>
-    <IguanaConnectorPanel searchQuery={query} onCandidatesChange={setCandidateIds} renderQueueTools={(find, verify) => <>
+    <IguanaConnectorPanel searchQuery={query} onCandidatesChange={setCandidates} renderQueueTools={(find, verify) => <>
       <DocuTrackQueue snapshot={edcs} onCapture={setEdcs} onFind={pon => { setDesktop(undefined); find(pon); }} onVerify={verify} evidence={edcEvidence} onEvidenceChange={setEdcEvidence} />
       {lookupEdc && edcs && <EdcWarning match={lookupEdc} snapshot={edcs} evidence={edcEvidence} />}
     </>}
@@ -246,11 +255,13 @@ export function OrderQueueView() {
       <section aria-label="Orders" className="space-y-3">
         <h3 className="font-semibold">Choose the matching E‑Rx</h3>
         <p className="text-xs text-muted-foreground">{filtered.length} matching · {orders.length} saved orders · {orders.filter(order => status(order) === 'Needs review').length} need review</p>
-        <ul className="space-y-2">{filtered.map(order => <li key={order.id}><button onClick={() => setSelectedId(order.id)} aria-pressed={selectedId === order.id} className={`w-full text-left rounded-lg border p-3 ${selectedId === order.id ? 'border-primary bg-primary/10' : 'border-border bg-card'}`}>
+        {!!candidates?.length && <p className="text-xs">Closest Iguana log times first. Verify the patient, facility and order before choosing.</p>}
+        <ul className="space-y-2">{filtered.map(({ order, logTime }) => <li key={order.id}><button onClick={() => setSelectedId(order.id)} aria-pressed={selectedId === order.id} className={`w-full text-left rounded-lg border p-3 ${selectedId === order.id ? 'border-primary bg-primary/10' : 'border-border bg-card'}`}>
           <span className="block font-semibold">{order.drug || 'Drug not supplied'}</span>
           <span className="block font-mono font-semibold break-all">{order.pon}</span>
           <span className="block text-xs text-muted-foreground break-all">{order.facility} · {order.patientRef}</span>
           <span className="block text-sm line-clamp-2 mt-1">{order.directions}</span>
+          {logTime && <span className="block text-xs font-semibold mt-1">Iguana log · {logTime}</span>}
           {order.iguana?.sentTime && <span className="block text-xs text-muted-foreground mt-1">Source: {order.iguana.sentTime}</span>}
           <span className="block text-xs mt-2">Revision {order.revision} · {status(order)}</span>
           {edcPons.has(order.pon) && <strong className="block text-red-600">DocuTrack E-DC · check PON{edcs?.documents.some(doc => doc.pon === order.pon && !!edcEvidence[edcEvidenceKey(doc)]?.outboundSeen) ? ' · outbound activity requires review' : ''}</strong>}

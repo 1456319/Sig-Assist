@@ -10,6 +10,14 @@
 6. The helper fills that exact field and reads back its text. Verify Framework Preview Sig, administration schedule, quantity and days' supply. **You save the prescription in Framework.** Sig-Assist does not invoke save, submit, dispensing or queue-processing actions.
 7. **Transfer administration times** provides an editable times draft with separate technician approval. Choose a times text field in the same way if necessary. Grid/multi-row schedule editors need a screen-specific mapping or manual entry.
 
+## When the details grid hides the PON
+
+Detect tries the middle of each measured page before its edges. Some grids advertise every row while returning empty cells near the edges. The three consecutive misses limit and overall time budget still apply.
+
+If the PON stays hidden and the selected E-Rx has an eligible Received time, Detect searches Iguana within 15 minutes on either side. If the first response reaches the log limit, it tries once more within two minutes on either side. It checks both responses together for duplicates, cancellations and conflicts. A limit warning means the list may still be incomplete.
+
+The closest Iguana log times appear first. An exact facility code narrows the list only if it matches a candidate's facility. A code found in a PON or patient reference does not count. Check the patient, facility, medication and order before choosing, even when only one result appears. If no order matches, use the wider search when offered or enter the PON manually. **Show all saved** leaves the time search. A time match cannot authorize Send.
+
 ## Technician authority
 
 As requested, the technician decides which order receives the approved text. A missing, different or ambiguous detected PON blocks direct Send. If the destination cannot be verified after a write attempt, inspect Framework before retrying. Reviewed Copy remains available for manual entry. Missing accessible patient/facility/drug metadata does not prevent transfer. A changed destination's current contents may be replaced by the approved text; a warning reports that change. The application still requires review of the exact current SIG, respect for saved exclusions/cancellation/source revisions, and explicit destination confirmation.
