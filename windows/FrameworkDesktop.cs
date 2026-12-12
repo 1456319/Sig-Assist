@@ -42,7 +42,7 @@ public sealed class GridInfo {
     public string id, method = "visible rows";
     public string[] patterns = new string[0];
     public int rowCount = -1, columnCount = -1, pages, initialRows, nullCells, rowFailures;
-    public int gridSweepRowsAttempted;
+    public int gridSweepRowsAttempted, staleGridPages;
     public bool complete, expanded, anchorVisible, ponFound;
     public string stopReason = "not-expanded";
     public string reviewPosition = "unchanged";
@@ -795,8 +795,13 @@ public static class FrameworkDesktop {
                 scroll.SetScrollPercent(ScrollPattern.NoScroll, 0);
                 Pause(budget, readDeadline, 350);
                 for (int page = 0; page < 40 && !HasPon(info) && budget.ElapsedMilliseconds < readDeadline; page++) {
+                    int previousRowCount = info.rows.Count;
                     var visible = CaptureRows(control.element, info, scroll, "page-" + page, budget, readDeadline, true); info.pages++;
-                    if (visible.Count == 0 && !HasPon(info)) RecoverViewport(control.element, info, scroll, "page-" + page + "-recovery", budget, readDeadline, handle);
+                    // A scroll can advance while the accessibility tree keeps
+                    // returning the first page. Try the current viewport directly.
+                    bool stale = page > 0 && visible.Count > 0 && previousRowCount == info.rows.Count && !CompleteGrid(info) && !HasPon(info);
+                    if (stale) info.staleGridPages++;
+                    if ((visible.Count == 0 || stale) && !HasPon(info)) RecoverViewport(control.element, info, scroll, "page-" + page + "-recovery", budget, readDeadline, handle);
                     if (HasPon(info)) break;
                     double before = scroll.Current.VerticalScrollPercent;
                     if (before >= 99.99) break;

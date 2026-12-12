@@ -2,6 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useState } from 'react';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { buildReceivedTimeWindow, parseFrameworkTimestamp } from '../src/lib/iguana/timeWindow';
+import { traceLogger } from '../src/lib/diagnostics/traceLogger';
+import { extractErxContext } from '../scripts/framework-erx-context.mjs';
 import { createDesktopSession } from '../scripts/framework-desktop.mjs';
 import { ReviewContext } from '../src/hooks/use-review-session';
 import { OrderQueueView } from '../src/components/OrderQueueView';
@@ -270,6 +272,21 @@ describe('Received-time lookup scope', () => {
     ] }],
   };
 
+  it('uses a unique labelled facility in a partial open grid and leaves conflicting hints unfiltered', () => {
+    const grid = { expanded: true, columnCount: 2, rows: [
+      { title: 'Facility ID', value: 'SITE-A' }, { title: 'Facility ID History', value: 'IGNORED' },
+    ] };
+    const win = { openErx: true, title: 'Synthetic (ROUTE)', grids: [grid], controls: [control('MessageReceivedTextbox', firstReceived)] };
+    const result = { diagnostics: { windows: [win] } };
+    expect(extractErxContext(result)?.facilityCode).toBe('SITE-A');
+    grid.rows.push({ title: 'facility id', value: 'SITE-B' });
+    expect(extractErxContext(result)).toEqual({ messageReceived: firstReceived });
+    win.title = 'Synthetic';
+    grid.rows.pop();
+    grid.expanded = false;
+    expect(extractErxContext(result)?.facilityCode).toBeUndefined();
+  });
+
   it('preserves conflicting Received context through the bridge', async () => {
     const session = createDesktopSession({ run: async () => ({ ok: true, pons: [], openErxWindows: 1, diagnostics }) });
     expect(await session('detect')).toMatchObject({ erxContext: { ambiguous: true } });
@@ -333,16 +350,64 @@ describe('Hidden grid recovery with many possible orders', () => {
   });
 
   it('makes one centered retry when the first page fills before Received, preserving both responses', async () => {
-    const fetcher = prepare([attributeExport([{ ...far, time: '2026-12-02 04:09:00.000' }]), attributeExport([near])]);
-    fireEvent.change(screen.getByLabelText(/Log limit/), { target: { value: '1' } });
+    const fetcher = prepare([attributeExport([{ ...far, time: '2026-12-02 04:09:00.000' }, wrong]), attributeExport([near])]);
+    fireEvent.change(screen.getByLabelText(/Log limit/), { target: { value: '2' } });
     detect();
     await screen.findByText('SYN-NEAR');
     expect(fetcher).toHaveBeenCalledTimes(3);
     expect(JSON.parse(String(fetcher.mock.calls[2][1]?.body))).toMatchObject({
-      after: '2026/12/02 04:18:01', before: '2026/12/02 04:22:01', limit: 1, filter: '',
+      after: '2026/12/02 04:18:01', before: '2026/12/02 04:22:01', limit: 2, filter: '',
     });
     expect(list().getAllByRole('button')).toHaveLength(2);
     expect(screen.getByText(/results may be incomplete/i)).toBeTruthy();
+    expect(screen.queryByLabelText('Final SIG · editable, uppercase')).toBeNull();
+  });
+
+  const cancel = (id: string, reference: string) => ({
+    payload: `<Message><Header><From>DEMO-SENDER</From><MessageID>${id}</MessageID><RelatesToMessageID>${reference}</RelatesToMessageID></Header><Body><CancelRx/></Body></Message>`,
+    time: '2026-12-02 04:20:04.000',
+  });
+  const unreadable = { payload: '<Message><Body><NewRx>', time: '2026-12-02 04:19:56.000' };
+
+  it('reaches the center despite three full pages and counts repeated unreadable logs only once', async () => {
+    const full = attributeExport([unreadable, { payload: 'status' }]);
+    const fetcher = prepare([full, full, full, attributeExport([near]), '<export/>', full]);
+    fireEvent.change(screen.getByLabelText(/Log limit/), { target: { value: '2' } });
+    detect();
+    await screen.findByText('SYN-NEAR');
+    const windows = fetcher.mock.calls.slice(1).map(([, init]) => JSON.parse(String(init?.body)));
+    expect(windows.map(({ after, before }) => [after.slice(-8), before.slice(-8)])).toEqual([
+      ['04:05:01', '04:35:01'], ['04:18:01', '04:22:01'], ['04:19:51', '04:20:11'],
+      ['04:20:00', '04:20:02'], ['04:20:01', '04:22:01'], ['04:18:01', '04:20:01'],
+    ]);
+    expect(windows.every(w => w.limit === 2 && !w.filter)).toBe(true);
+    expect(screen.getByText(/Unreadable messages 1 · Other holds 0/)).toBeTruthy();
+    expect(screen.queryByLabelText('Final SIG · editable, uppercase')).toBeNull();
+    expect(traceLogger.getEvents().filter(e => e.details?.stage === 'lookup.results').slice(-1)[0].details)
+      .toEqual({ stage: 'lookup.results', candidates: 1, logs: 3, saturated: true, requests: 6, cappedPages: 4, overlaps: 6, retryFailed: false, budgetReached: false });
+  });
+
+  it('applies a cancellation even when its source arrives in a later response without comparable timestamps', async () => {
+    prepare([attributeExport([cancel('notice', 'msg-near')]), attributeExport([near])]);
+    fireEvent.change(screen.getByLabelText(/Log limit/), { target: { value: '1' } });
+    detect();
+    await screen.findByText(/Results may be incomplete.*0 matching/);
+    expect(list().queryByText('SYN-NEAR')).toBeNull();
+    expect(screen.getByText(/CancelRx notices 1/)).toBeTruthy();
+  });
+
+  it('keeps an investigation breakdown for the entire batch even after the individual log entries roll off', async () => {
+    prepare([attributeExport([
+      ...Array.from({ length: 24 }, (_, i) => cancel('notice-' + i, 'missing-' + i)),
+      ...Array.from({ length: 13 }, () => unreadable), near,
+      ...Array.from({ length: 700 }, () => ({ payload: 'synthetic status' })),
+    ])]);
+    detect();
+    await screen.findByText(/37 intake events need investigation across the last batch/);
+    expect(screen.getByText(/Unmatched cancellations 24 · Unreadable messages 13 · Other holds 0/)).toBeTruthy();
+    expect(list().getByText('SYN-NEAR')).toBeTruthy();
+    expect(traceLogger.getEvents().filter(e => e.details?.stage === 'intake.review').slice(-1)[0].details)
+      .toEqual({ stage: 'intake.review', quarantined: 37, unmatchedCancellations: 24, unreadableMessages: 13, otherHolds: 0 });
     expect(screen.queryByLabelText('Final SIG · editable, uppercase')).toBeNull();
   });
 

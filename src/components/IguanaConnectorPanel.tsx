@@ -6,6 +6,7 @@ import { useReviewSession } from '../hooks/use-review-session';
 import { ConnectorDiagnostics } from '../lib/iguana/diagnostics';
 import { diagnosticPayload, parseApiQuery, parseHar, parseScriptLog } from '../lib/iguana/payload';
 import { ingestScriptEvents, type IntakeSummary } from '../lib/iguana/intake';
+import { recoverReceivedSearch } from '../lib/iguana/receivedSearch';
 import { nextAfter, queryIguana } from '../lib/iguana/client';
 import { daysAgoMidnight, initialConnectorConfig, yesterdayMidnight } from '../lib/iguana/config';
 import { buildReceivedTimeWindow, rankReceivedCandidates, type ReceivedCandidate, type ReceivedTimeWindow } from '../lib/iguana/timeWindow';
@@ -52,7 +53,7 @@ export function IguanaConnectorPanel({ onSelect, searchQuery, onSearchChange, on
   const clearCandidates = useCallback(() => {
     lookupGeneration.current++; setCandidateView(false); onCandidatesChange?.(undefined); setEmptyTimeFallback(undefined);
   }, [onCandidatesChange]);
-  const [summary, setSummary] = useState<IntakeSummary>();
+  const [summary, setSummary] = useState<IntakeSummary & { unmatchedCancellations: number; unreadableMessages: number; otherHolds: number }>();
   const [includePayloads, setIncludePayloads] = useState(false);
   const captureEnabled = useRef(false); captureEnabled.current = includePayloads;
   const snapshots = useRef<{ origin: Record<string, unknown>; payload: string }[]>([]);
@@ -72,6 +73,7 @@ export function IguanaConnectorPanel({ onSelect, searchQuery, onSearchChange, on
   }, []);
 
   const applyLogs = useCallback((logs: IguanaLog[], chooseResult = false, candidateWindow?: ReceivedTimeWindow) => {
+    const unmatchedBefore = diagnostics.counts['intake.cancel.unmatched'] ?? 0;
     const failedBefore = diagnostics.counts['decode.failed'] ?? 0;
     const events = logs.flatMap(log => { const { payload, ...origin } = log; capture(payload, origin); return parseScriptLog(log, diagnostics.emit); });
     const before = latestOrders.current;
@@ -87,12 +89,15 @@ export function IguanaConnectorPanel({ onSelect, searchQuery, onSearchChange, on
     recordIntakeWorkflow(before, result.orders);
     latestOrders.current = result.orders;
     setOrders(result.orders);
-    setSummary(result.summary);
+    const unmatchedCancellations = (diagnostics.counts['intake.cancel.unmatched'] ?? 0) - unmatchedBefore;
+    const review = { unmatchedCancellations, unreadableMessages: decodeFailures,
+      otherHolds: result.summary.quarantined - unmatchedCancellations - decodeFailures };
+    setSummary({ ...result.summary, ...review });
+    diagnostics.emit('info', 'intake.review', 'Review counts across the entire intake batch', { ...review, quarantined: result.summary.quarantined });
     if (!chooseResult && (result.summary.added || result.summary.revised)) {
       const changed = result.orders.find(order => !before.some(old => old.id === order.id && old.revision === order.revision));
       if (changed) select.current(changed.id);
     }
-    if (result.summary.quarantined) toast.error(`${result.summary.quarantined} intake events need investigation. Export connector diagnostics.`);
     const candidates = candidateWindow ? rankReceivedCandidates(events, result.orders, result.candidateIds, candidateWindow) : [];
     return { ...result, candidates };
   }, [capture, diagnostics, setOrders, exclusions]);
@@ -116,24 +121,19 @@ export function IguanaConnectorPanel({ onSelect, searchQuery, onSearchChange, on
       });
       const result = await fetchLogs(effective);
       if (!current()) return;
-      // A capped chronological response may end before the visible Received
-      // time. Keep both batches together for cancellation and conflict checks.
       let retryNote = '';
-      if (tf && result.saturated && tf.halfWindowMinutes === 15) {
-        const narrow = buildReceivedTimeWindow(tf.messageReceived, 2);
-        if (narrow) {
-          setStatus('Log limit reached. Checking two minutes either side of Received…');
-          try {
-            const focused = await fetchLogs({ ...effective, after: narrow.after, before: narrow.before });
-            if (!current()) return;
-            result.logs = result.logs.concat(focused.logs);
-            retryNote = ' Also checked ±2 minutes around Received.';
-          } catch {
-            if (!current()) return;
-            diagnostics.emit('warn', 'lookup.center.failed', 'Narrow lookup unavailable. Retaining the first response.');
-            retryNote = ' The narrower lookup failed.';
-          }
-        }
+      let recovery;
+      if (tf && result.saturated) {
+        recovery = await recoverReceivedSearch(result, tf.messageReceived, (range, label) => {
+          setStatus(`Log limit reached. Checking ${label}…`);
+          return fetchLogs({ ...effective, ...range });
+        }, current);
+        if (!current() || !recovery) return;
+        result.logs = recovery.logs;
+        const { requests, retryFailed, budgetReached } = recovery.stats;
+        retryNote = ` ${requests} requests around Received.`;
+        if (retryFailed) retryNote += ' The narrower lookup failed.';
+        if (budgetReached) retryNote += ' Automatic search budget reached.';
       }
       const intake = applyLogs(result.logs, !!lookup, tf);
       let matching = 0;
@@ -154,7 +154,7 @@ export function IguanaConnectorPanel({ onSelect, searchQuery, onSearchChange, on
         onCandidatesChange?.(facilityMatches ? facilityCandidates : candidates);
         setEmptyLookup(undefined);
         setEmptyTimeFallback(matching === 0 ? { messageReceived: tf.messageReceived, facilityCode: tf.facilityCode, halfWindowMinutes: tf.halfWindowMinutes } : undefined);
-        diagnostics.emit('info', 'lookup.results', 'Fallback time-window candidates are ready for selection', { messageReceived: tf.messageReceived, facilityCode: appliedFacilityFilter || undefined, halfWindowMinutes: tf.halfWindowMinutes, candidates: matching, logs: result.logs.length, saturated: result.saturated });
+        diagnostics.emit('info', 'lookup.results', 'Fallback time-window candidates are ready for selection', { messageReceived: tf.messageReceived, facilityCode: appliedFacilityFilter || undefined, halfWindowMinutes: tf.halfWindowMinutes, candidates: matching, logs: result.logs.length, saturated: result.saturated, ...recovery?.stats });
       } else if (lookup) {
         setEmptyTimeFallback(undefined);
         matching = intake.orders.filter(order => lookup.exactPon ? order.pon.trim() === lookup.query : matchesOrderQuery(order, lookup.query)).length;
@@ -167,7 +167,7 @@ export function IguanaConnectorPanel({ onSelect, searchQuery, onSearchChange, on
         const warning = intake.summary.quarantined ? ' Some intake events also need investigation.' : '';
         setStatus(`Log limit reached. Results may be incomplete.${retryNote} ${matching} matching. Verify the order in Framework.${warning}`);
       } else if (intake.summary.quarantined) {
-        setPolling(false); setStatus('Paused: intake events need investigation. Export connector diagnostics; the cursor has not advanced.');
+        setPolling(false); setStatus(lookup ? `Search returned ${matching} matching. Review the intake warnings below.` : 'Intake paused for review. The cursor has not advanced.');
       } else if (result.saturated) {
         setPolling(false); setStatus('Paused: log query limit reached. Narrow the time window or increase the limit.');
       } else {
@@ -282,6 +282,11 @@ export function IguanaConnectorPanel({ onSelect, searchQuery, onSearchChange, on
       {emptyLookup !== undefined && emptyLookup.query === searchQuery.trim() && <div className="text-sm space-y-2" role="status"><p>No matching orders are loaded for the current time window.</p><button className={reviewButtonClass} disabled={!canLive || busy || polling} onClick={() => lookup(searchQuery, 7, emptyLookup.exactPon)}>Search the last 7 days</button></div>}
       {emptyTimeFallback && <div className="text-sm space-y-2" role="status"><p>No eligible E-Rx candidates were returned within ±{emptyTimeFallback.halfWindowMinutes >= 60 ? `${Math.round(emptyTimeFallback.halfWindowMinutes / 60)} hours` : `${emptyTimeFallback.halfWindowMinutes} minutes`} of Framework’s Received time ({emptyTimeFallback.messageReceived}).</p><div className="flex flex-wrap gap-2">{emptyTimeFallback.halfWindowMinutes < 120 && <button type="button" className={reviewButtonClass} disabled={!canLive || busy || polling} onClick={() => lookupByReceivedTime(emptyTimeFallback.messageReceived, emptyTimeFallback.facilityCode, 120)}>Widen time search (±2 hours)</button>}<button type="button" className={reviewButtonClass} disabled={!canLive || busy || polling} onClick={() => { onSearchChange(''); lookup('', 2, false); }}>Search the last 2 days</button></div></div>}
       <p className="text-sm" role="status">{polling ? 'Polling · ' : ''}{status}</p>
+      {summary && summary.quarantined > 0 && <div role="alert" className="rounded-md border border-destructive p-3 text-sm space-y-1">
+        <p className="font-semibold">{summary.quarantined} intake {summary.quarantined === 1 ? 'event needs' : 'events need'} investigation across the last batch.</p>
+        <p>Unmatched cancellations {summary.unmatchedCancellations} · Unreadable messages {summary.unreadableMessages} · Other holds {summary.otherHolds}</p>
+        <p>Verify the order and cancellation status in Framework. For details, open Capture import and diagnostics and choose Export connector diagnostics.</p>
+      </div>}
       <div className="flex gap-2 flex-wrap">
         <button className={reviewButtonClass} disabled={!canLive || busy || polling || ready === false} onClick={() => { clearCandidates(); cursor.current = ''; setEmptyLookup(undefined); setPolling(true); }}>Start polling</button>
         <button className={reviewButtonClass} disabled={!busy && !polling} onClick={() => { clearCandidates(); setPolling(false); abort.current?.abort(); setStatus('Stopped'); }}>Stop intake</button>

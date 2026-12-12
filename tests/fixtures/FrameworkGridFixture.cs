@@ -25,7 +25,7 @@ public class ViewPeer : FrameworkElementAutomationPeer {
 public class DetailGrid : FrameworkElement {
     public string Folder, Pon;
     public bool ScrollOnly, FailScroll, RawOnly, Empty, NoAnchor, IndexedVisible, PointOnly, PointConnected, Ready = true;
-    public bool AutoScrollNull, DelayedIndex, ZeroCount, InteriorOnly;
+    public bool AutoScrollNull, DelayedIndex, ZeroCount, InteriorOnly, StalePage;
     public bool AccessibilityTest, ScreenReaderRequired, AccessibilityFault;
     public int RequestedRow = -1, PonRow = -1;
     public int IndexedRow = -1;
@@ -73,6 +73,12 @@ public class DetailGridPeer : FrameworkElementAutomationPeer, IGridProvider, ISc
         var result = new List<AutomationPeer>();
         if (grid.CellsUnavailable) return result;
         if (grid.PointOnly && !grid.PointConnected) return result;
+        if (grid.StalePage) {
+            // Keep the old tree while indexed access follows the real viewport.
+            for (int row = 0; row < 30; row++) { result.Add(cells[row, 0]); result.Add(cells[row, 1]); }
+            if (grid.IndexedRow >= 30) { result.Add(cells[grid.IndexedRow, 0]); result.Add(cells[grid.IndexedRow, 1]); }
+            return result;
+        }
         if (grid.IndexedVisible) {
             if (grid.IndexedRow >= 0) { result.Add(cells[grid.IndexedRow, 0]); result.Add(cells[grid.IndexedRow, 1]); }
             return result;
@@ -149,7 +155,7 @@ public class CellPeer : FrameworkElementAutomationPeer, IValueProvider {
     protected override string GetAutomationIdCore() { return col == 0 ? "Title" : "Value"; }
     protected override string GetClassNameCore() { return "SyntheticCell"; }
     protected override AutomationControlType GetAutomationControlTypeCore() { return AutomationControlType.Custom; }
-    protected override bool IsOffscreenCore() { return row < grid.Start || row >= grid.Start + 30; }
+    protected override bool IsOffscreenCore() { return !(grid.StalePage && row < 30) && (row < grid.Start || row >= grid.Start + 30); }
     protected override Rect GetBoundingRectangleCore() {
         if (!grid.PointOnly) return base.GetBoundingRectangleCore();
         var point = grid.PointToScreen(new Point(col == 0 ? 0 : grid.ActualWidth * 0.35, (row - grid.Start) * grid.ActualHeight / 30));
@@ -193,6 +199,10 @@ public static class Fixture {
             grid.FailScroll = mode == "fail"; grid.RawOnly = mode == "raw-delay"; grid.Empty = mode == "empty" || mode == "point-overlay"; grid.NoAnchor = mode == "noanchor";
             if (mode == "zero-count") { grid.ZeroCount = true; grid.Empty = true; }
             grid.IndexedVisible = mode == "indexed-visible"; grid.PointOnly = mode == "point-only" || mode == "point-narrow";
+            if (mode == "stale-page") {
+                grid.StalePage = true; grid.IndexedVisible = true;
+                grid.RowCount = 122; grid.Start = 0; grid.PonRow = 40;
+            }
             if (mode == "interior-only") {
                 // The grid has no cell children until a realized row is requested.
                 // At every scroll position the first three rows return null.

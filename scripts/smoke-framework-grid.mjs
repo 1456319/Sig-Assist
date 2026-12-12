@@ -131,6 +131,13 @@ try {
   assert.equal(interiorGrid.stopReason, 'pon-found', summary(interior));
   assert.deepEqual(interior.pons, ['SYNTHETIC-OPEN']);
   assert.ok(interiorGrid.viewports.some(v => v.view === 'indexed-viewport' && v.visibleRows.includes(64)));
+  await stop(opened.app); opened = await launch('stale-page', 'open', 'stale-page');
+  const stale = await run({ action: 'detect' });
+  const staleGrid = stale.diagnostics.windows.find(w => w.openErx).grids[0];
+  assert.equal(staleGrid.initialRows, 30, summary(stale));
+  assert.ok(staleGrid.staleGridPages > 0, summary(stale));
+  assert.deepEqual(stale.pons, ['SYNTHETIC-OPEN'], summary(stale));
+  assert.ok(staleGrid.viewports.some(v => v.view === 'indexed-viewport' && v.visibleRows.includes(40)), summary(stale));
   for (const mode of ['point-only', 'point-narrow']) {
     await stop(opened.app); opened = await launch(mode, 'open', mode);
     const pointed = await run({ action: 'detect' });

@@ -15,7 +15,15 @@ export class ConnectorDiagnostics {
     this.counts[stage] = (this.counts[stage] ?? 0) + 1;
     if (this.events.length > this.capacity) { this.events.shift(); this.dropped++; }
     // Only summaries go into the shared logger; the full export stays here.
-    if (level !== 'debug') traceLogger.log('intake', level.toUpperCase() as 'INFO' | 'WARN' | 'ERROR', 'IguanaConnector', message, { stage });
+    const shared: Record<string, unknown> = { stage };
+    if (stage === 'intake.review' || stage === 'lookup.results') {
+      for (const key of ['unmatchedCancellations', 'unreadableMessages', 'otherHolds', 'quarantined',
+        'requests', 'cappedPages', 'overlaps', 'retryFailed', 'budgetReached', 'candidates', 'logs', 'saturated']) {
+        const value = details[key];
+        if (typeof value === 'boolean' || Number.isSafeInteger(value)) shared[key] = value;
+      }
+    }
+    if (level !== 'debug') traceLogger.log('intake', level.toUpperCase() as 'INFO' | 'WARN' | 'ERROR', 'IguanaConnector', message, shared);
     this.listeners.forEach(listener => listener());
   };
   subscribe(listener: () => void) { this.listeners.add(listener); return () => { this.listeners.delete(listener); }; }
