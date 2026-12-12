@@ -56,6 +56,8 @@ try {
   assert.equal(grid.initialRows, 30); assert.equal(grid.rowCount, 80); assert.equal(grid.complete, false); assert.equal(grid.pages, 0, summary(direct));
   assert.ok(grid.rows.some(r => r.index === 67 && r.value === 'SYNTHETIC-OPEN'));
   assert.equal(grid.ponFound, true); assert.equal(grid.stopReason, 'pon-found'); assert.equal(grid.rows.length, 68);
+  assert.equal(grid.gridSweepRowsAttempted, 68);
+  assert.match(grid.method, /\+ GridPattern/);
   assert.equal(grid.reviewPosition, 'unchanged'); assert.equal(grid.anchorVisible, false);
   assert.equal((await readFile(path.join(opened.dir, 'state'), 'utf8')).split(',')[1], '0');
   assert.ok(!direct.warnings.some(w => w.includes('could not be read')));
@@ -130,11 +132,25 @@ try {
     assert.ok(pointGrid.viewports.some(v => v.view === 'point' && v.rows > 0), summary(pointed));
     assert.equal(pointGrid.ponFound, true); assert.equal(pointGrid.reviewPosition, 'unchanged');
   }
+  await stop(opened.app); opened = await launch('zero-count', 'open', 'zero-count');
+  const zero = await run({ action: 'detect' });
+  const zeroGrid = zero.diagnostics.windows.find(w => w.openErx).grids[0];
+  assert.deepEqual(zero.pons, [], summary(zero));
+  assert.equal(zeroGrid.rowCount, 0);
+  assert.equal(zeroGrid.columnCount, 2);
+  assert.equal(zeroGrid.complete, false);
+  assert.equal(zeroGrid.stopReason, 'provider-or-scan-limit');
+  assert.equal(zeroGrid.gridSweepRowsAttempted, 0);
+  assert.doesNotMatch(zeroGrid.method, /\+ GridPattern/);
+  assert.ok(zero.warnings.some(w => w.startsWith('The PON could not be read')), summary(zero));
+  assert.deepEqual((await readFile(path.join(opened.dir, 'state'), 'utf8')).split(',').slice(1), ['0', '0']);
   await stop(opened.app); opened = await launch('empty-provider', 'open', 'empty');
   const empty = await run({ action: 'detect' });
   const emptyGrid = empty.diagnostics.windows.find(w => w.openErx).grids[0];
   assert.deepEqual(empty.pons, []); assert.equal(emptyGrid.complete, false); assert.equal(emptyGrid.ponFound, false);
   assert.equal(emptyGrid.rows.length, 0); assert.ok(emptyGrid.nullCells > 0);
+  assert.equal(emptyGrid.gridSweepRowsAttempted, 3, summary(empty));
+  assert.ok(emptyGrid.rowFailures >= 3); // Also includes viewport errors.
   assert.ok(emptyGrid.viewports.some(v => v.view === 'raw' && v.sample.length > 0));
   assert.ok(emptyGrid.viewports.some(v => v.view === 'point' && v.rows === 0));
   assert.ok(emptyGrid.issues.every(issue => !issue.includes('NullReferenceException')));

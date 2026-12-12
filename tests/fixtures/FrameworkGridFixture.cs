@@ -25,7 +25,7 @@ public class ViewPeer : FrameworkElementAutomationPeer {
 public class DetailGrid : FrameworkElement {
     public string Folder, Pon;
     public bool ScrollOnly, FailScroll, RawOnly, Empty, NoAnchor, IndexedVisible, PointOnly, PointConnected, Ready = true;
-    public bool AutoScrollNull, DelayedIndex;
+    public bool AutoScrollNull, DelayedIndex, ZeroCount;
     public bool AccessibilityTest, ScreenReaderRequired, AccessibilityFault;
     public int RequestedRow = -1, PonRow = -1;
     public int IndexedRow = -1;
@@ -87,7 +87,7 @@ public class DetailGridPeer : FrameworkElementAutomationPeer, IGridProvider, ISc
         if (pattern == PatternInterface.Grid || pattern == PatternInterface.Scroll) return this;
         return base.GetPattern(pattern);
     }
-    public int RowCount { get { return grid.RowCount; } }
+    public int RowCount { get { return grid.ZeroCount ? 0 : grid.RowCount; } }
     public int ColumnCount { get { return 2; } }
     public IRawElementProviderSimple GetItem(int row, int column) {
         grid.GetCalls++; grid.Save();
@@ -190,6 +190,7 @@ public static class Fixture {
             var page = new View { ProviderClass = "ERxWorkQueueView" }; wizard.Children.Add(page);
             grid = new DetailGrid(folder, role == "open-second" ? "SYNTHETIC-SECOND" : "SYNTHETIC-OPEN", mode != "grid");
             grid.FailScroll = mode == "fail"; grid.RawOnly = mode == "raw-delay"; grid.Empty = mode == "empty" || mode == "point-overlay"; grid.NoAnchor = mode == "noanchor";
+            if (mode == "zero-count") { grid.ZeroCount = true; grid.Empty = true; }
             grid.IndexedVisible = mode == "indexed-visible"; grid.PointOnly = mode == "point-only" || mode == "point-narrow";
             if (mode.StartsWith("accessibility")) {
                 grid.AccessibilityTest = true;

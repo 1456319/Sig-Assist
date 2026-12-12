@@ -42,6 +42,7 @@ public sealed class GridInfo {
     public string id, method = "visible rows";
     public string[] patterns = new string[0];
     public int rowCount = -1, columnCount = -1, pages, initialRows, nullCells, rowFailures;
+    public int gridSweepRowsAttempted;
     public bool complete, expanded, anchorVisible, ponFound;
     public string stopReason = "not-expanded";
     public string reviewPosition = "unchanged";
@@ -486,7 +487,8 @@ public static class FrameworkDesktop {
         return null;
     }
     static bool CompleteGrid(GridInfo info) {
-        return info.rowCount >= 0 && info.rowCount <= 512 && info.rows.Count == info.rowCount;
+        // An empty provider gives no evidence that all detail rows were read.
+        return info.rowCount > 0 && info.rowCount <= 512 && info.rows.Count == info.rowCount;
     }
     static bool HasPon(GridInfo info) { return info.rows.Any(r => PonTitle(r.title) && ValidPon(r.value)); }
     static void DescribeViewport(GridViewport view, AutomationElement element, ScrollPattern scroll) {
@@ -743,12 +745,17 @@ public static class FrameworkDesktop {
             // rows>0 made the sweep dead code in the failing case. The loop
             // stays bounded by readDeadline and the consecutive-failure cap.
             if (!HasPon(info) && grid != null && info.columnCount == 2) {
-                info.method += " + GridPattern + refreshed accessibility snapshots";
                 int consecutiveFailures = 0;
                 for (int row = 0; row < Math.Min(info.rowCount, 512) && !HasPon(info) && budget.ElapsedMilliseconds < readDeadline; row++) {
                     try {
                         AutomationElement title = null, value = null;
                         for (int attempt = 0; attempt < 2 && budget.ElapsedMilliseconds < readDeadline; attempt++) {
+                            // Count actual probes, including throws. A skipped
+                            // loop or a retry must not claim another row.
+                            if (attempt == 0) {
+                                info.gridSweepRowsAttempted++;
+                                if (info.gridSweepRowsAttempted == 1) info.method += " + GridPattern + refreshed accessibility snapshots";
+                            }
                             title = grid.GetItem(row, 0); value = grid.GetItem(row, 1);
                             if (title != null && value != null) break;
                             info.nullCells += (title == null ? 1 : 0) + (value == null ? 1 : 0);
@@ -766,7 +773,8 @@ public static class FrameworkDesktop {
                     }
                 }
             }
-            if (!HasPon(info) && !CompleteGrid(info) && scroll != null && scroll.Current.VerticallyScrollable && budget.ElapsedMilliseconds < readDeadline) {
+            // Preserve the no-scroll behavior for an explicitly empty provider.
+            if (!HasPon(info) && info.rowCount != 0 && !CompleteGrid(info) && scroll != null && scroll.Current.VerticallyScrollable && budget.ElapsedMilliseconds < readDeadline) {
                 info.method += " + settled scroll";
                 scroll.SetScrollPercent(ScrollPattern.NoScroll, 0);
                 Pause(budget, readDeadline, 350);
