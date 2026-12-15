@@ -1,12 +1,12 @@
 import { createServer } from 'node:http';
 import { readFile, writeFile, access } from 'node:fs/promises';
-import { readFileSync, createReadStream } from 'node:fs';
+import { readFileSync, createReadStream, realpathSync } from 'node:fs';
 import { createHash, randomUUID } from 'node:crypto';
 import { inflateRawSync } from 'node:zlib';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawn } from 'node:child_process';
-import { createDesktopSession, desktopBuildId, advancementHelperId, captureSyntheticIncidentImage, normalizeWorkflowSnapshot, workQueueFolders, workQueueMessageTypes } from './framework-desktop.mjs';
+import { createDesktopSession, desktopBuildId, advancementHelperId, helperExecutable, captureSyntheticIncidentImage, normalizeWorkflowSnapshot, workQueueFolders, workQueueMessageTypes } from './framework-desktop.mjs';
 import { createPilotJournal, deidentifiedBundleRows } from './pilot-journal.mjs';
 import { createWorkflowObserver } from './framework-observer.mjs';
 
@@ -26,6 +26,18 @@ const bridgeBuildId = createHash('sha256').update(readFileSync(fileURLToPath(imp
 const service = 'sig-assist-iguana-connector';
 const log = (stage, details) => console.log(JSON.stringify({ time: new Date().toISOString(), stage, ...details }));
 const unavailableMessage = 'The order service is temporarily unavailable. Try the lookup again shortly; saved orders and manual translation are still available.';
+
+export function sameEntrypoint(argv1, modulePath, platform = process.platform) {
+  if (!argv1 || !modulePath) return false;
+  const normalize = target => {
+    let resolved;
+    try { resolved = (realpathSync.native ?? realpathSync)(target); }
+    catch { resolved = (platform === 'win32' ? path.win32 : path).resolve(target); }
+    if (platform !== 'win32') return resolved;
+    return resolved.toLowerCase().replace(/^\\\\\?\\unc\\/, '\\\\').replace(/^\\\\\?\\/, '');
+  };
+  return normalize(argv1) === normalize(modulePath);
+}
 
 export function loadSiteProfile() {
   try { return JSON.parse(siteProfileBytes.toString('utf8')); } catch { return undefined; }
@@ -1071,7 +1083,10 @@ export async function startBridge({ port = 4190, htmlPath = defaultHtmlPath(), o
       const actualPort = await listen(server, candidate);
       Object.assign(startup, { actualPort, ...(port && actualPort !== port ? { fallbackFrom: port } : {}) });
       if (startup.fallbackFrom) onNotice(`Port ${port} is unavailable. Using port ${actualPort}. Saved browser cases stay at their original address; close your earlier Sig-Assist connector and relaunch to return there.`);
-      if (checkConnectionOnStart) void server.confirmConnection();
+      if (checkConnectionOnStart) {
+        void server.confirmConnection();
+        if (process.platform === 'win32') void helperExecutable().catch(() => {});
+      }
       return { server, reused: false, port: actualPort, url: `http://127.0.0.1:${actualPort}/` };
     } catch (error) {
       if (error.code !== 'EADDRINUSE' && !(error.code === 'EACCES' && candidate !== 0)) throw error;
@@ -1085,7 +1100,7 @@ export async function startBridge({ port = 4190, htmlPath = defaultHtmlPath(), o
   throw new Error('No local connector port could be opened.');
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (sameEntrypoint(process.argv[1], fileURLToPath(import.meta.url))) {
   const port = Number(process.env.SIG_ASSIST_CONNECTOR_PORT ?? 4190);
   const htmlFlag = process.argv.indexOf('--html') >= 0 ? process.argv[process.argv.indexOf('--html') + 1] : undefined;
   const pageFlag = process.argv.indexOf('--page') >= 0 ? process.argv[process.argv.indexOf('--page') + 1] : undefined;

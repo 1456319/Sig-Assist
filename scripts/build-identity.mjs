@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -12,6 +12,18 @@ const inputs = [
   'windows-demo/Start-Sig-Assist.bat', 'windows-demo/Start-Iguana-Connector.bat',
   'docs/TECHNICIAN-FEEDBACK.md', 'docs/TEMPORARY-INTENSIFIED-LOGGING.md', 'docs/SIG-DATASET.md',
 ];
+
+export function sameEntrypoint(argv1, modulePath, platform = process.platform) {
+  if (!argv1 || !modulePath) return false;
+  const normalize = target => {
+    let resolved;
+    try { resolved = (realpathSync.native ?? realpathSync)(target); }
+    catch { resolved = (platform === 'win32' ? path.win32 : path).resolve(target); }
+    if (platform !== 'win32') return resolved;
+    return resolved.toLowerCase().replace(/^\\\\\?\\unc\\/, '\\\\').replace(/^\\\\\?\\/, '');
+  };
+  return normalize(argv1) === normalize(modulePath);
+}
 
 export function buildInputPaths(root = projectRoot) {
   const files = [...inputs];
@@ -53,7 +65,7 @@ export function verifyPortableBuild(root = projectRoot) {
   return expected;
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (sameEntrypoint(process.argv[1], fileURLToPath(import.meta.url))) {
   const identity = verifyPortableBuild();
   console.log(`Prototype v${identity.version} build ${identity.buildId.slice(0, 12)} matches current source.`);
 }
