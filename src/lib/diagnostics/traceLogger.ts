@@ -36,6 +36,16 @@ function generateId(): string {
 export interface TraceFlushResult {
   flushedCount: number;
   destination: 'file_system' | 'browser_cache' | string;
+  pendingCount?: number;
+  droppedCount?: number;
+}
+
+export interface FlushHookResult {
+  destination: 'file_system' | 'browser_cache' | string;
+  destinationId?: string;
+  recordsSaved?: number;
+  acknowledgedIds?: string[];
+  droppedIds?: string[];
 }
 
 export class TraceLogger {
@@ -43,7 +53,7 @@ export class TraceLogger {
   private readonly maxCapacity: number;
   private readonly subscribers = new Set<(event: TraceEvent) => void>();
   private activeTraceId: string | null = null;
-  private onFlushHook?: (events: TraceEvent[]) => Promise<{ destination: 'file_system' | 'browser_cache' | string; recordsSaved: number } | void>;
+  private onFlushHook?: (events: TraceEvent[]) => Promise<FlushHookResult | void>;
   private nextSeq = 1;
   private acknowledgedByDestination = new Map<string, Set<string>>();
   private activeFlushChain: Promise<TraceFlushResult> = Promise.resolve({ flushedCount: 0, destination: 'storage' });
@@ -53,7 +63,7 @@ export class TraceLogger {
   }
 
   public setOnFlushHook(
-    hook: (events: TraceEvent[]) => Promise<{ destination: 'file_system' | 'browser_cache' | string; recordsSaved: number } | void>
+    hook: (events: TraceEvent[]) => Promise<FlushHookResult | void>
   ): void {
     this.onFlushHook = hook;
   }
@@ -272,23 +282,52 @@ export class TraceLogger {
       const ids = this.acknowledgedByDestination.get(destKey);
       const unflushed = this.events.filter(event => !ids?.has(event.id));
       if (unflushed.length === 0) {
-        return { flushedCount: 0, destination: destKey };
+        return { flushedCount: 0, destination: destKey, pendingCount: this.getPendingFlushCount(destKey), droppedCount: 0 };
       }
 
       const result = await this.onFlushHook(unflushed);
       const actualDest = result && 'destination' in result && result.destination ? result.destination : destKey;
       const destId = result && typeof result === 'object' && 'destinationId' in result && result.destinationId ? (result.destinationId as string) : actualDest;
 
-      this.acknowledge(destId, unflushed);
-      if (actualDest === 'browser_cache' || destId === actualDest) this.acknowledge(actualDest, unflushed);
+      // Exact destination accounting (Kimi P1-F01/F02/F03): a count alone
+      // cannot identify WHICH submitted records a retaining destination
+      // kept once retention is by sequence rather than arrival, and
+      // recordsSaved=0 conflates already-present with evicted. Hooks that
+      // report acknowledgedIds are acked by exact ID only; droppedIds stay
+      // pending. Count-only hooks claiming partial saves acknowledge
+      // nothing (no identity guess); count-only full saves ack all. Legacy
+      // void hooks keep acknowledge-all behaviour.
+      let retained: TraceEvent[];
+      let droppedCount = 0;
+      if (result && typeof result === 'object' && Array.isArray(result.acknowledgedIds)) {
+        const ackSet = new Set(result.acknowledgedIds);
+        retained = unflushed.filter(e => ackSet.has(e.id));
+        const unflushedIds = new Set(unflushed.map(e => e.id));
+        droppedCount = (result.droppedIds ?? []).filter(id => unflushedIds.has(id) && !ackSet.has(id)).length;
+      } else if (result && typeof result === 'object' && typeof result.recordsSaved === 'number' && Number.isFinite(result.recordsSaved)) {
+        const reported = Math.max(0, Math.floor(result.recordsSaved));
+        if (reported >= unflushed.length) {
+          retained = unflushed;
+        } else {
+          retained = [];
+          droppedCount = unflushed.length - reported;
+        }
+      } else {
+        retained = unflushed;
+      }
+
+      this.acknowledge(destId, retained);
+      if (actualDest === 'browser_cache' || destId === actualDest) this.acknowledge(actualDest, retained);
       if (destKey === 'storage') {
-        this.acknowledge('storage', unflushed);
+        this.acknowledge('storage', retained);
       }
       this.pruneAcknowledgements();
 
       return {
-        flushedCount: unflushed.length,
-        destination: actualDest
+        flushedCount: retained.length,
+        destination: actualDest,
+        pendingCount: this.getPendingFlushCount(destId),
+        droppedCount,
       };
     };
 

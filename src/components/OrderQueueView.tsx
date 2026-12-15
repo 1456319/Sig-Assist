@@ -1,13 +1,17 @@
-import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { recordOrderWorkflow } from '../lib/diagnostics/orderWorkflow';
+import type { ReceivedCandidate } from '../lib/iguana/timeWindow';
+import { formatIguanaDateForFramework } from '../lib/iguana/types';
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { toast } from 'sonner';
 import { translateFreeTextSig } from '../lib/sigEngine';
 import { cancelOrder, editDraft, orderKey, saveOrder, sourceStamp, type OrderSource, type QueueOrder } from '../lib/orderQueue';
-import { copyBlockReason, finalSig, reviewStamp } from '../lib/reviewPolicy';
+import { copyBlockReason, currentScaleBudget, finalSig, reviewStamp } from '../lib/reviewPolicy';
 import { useReviewSession } from '../hooks/use-review-session';
 import { SigReviewPanel, reviewButtonClass, reviewInputClass } from './SigReviewPanel';
 import { parseInboundOrder } from '../lib/clinical/inboundParser';
 import { HL7_SAMPLE } from '../lib/clinical/fixtures';
 import { getCachedClinicalSig, translateClinicalSig } from '../lib/clinical/clinicalEngine';
+import type { ClinicalSigResult } from '../lib/clinical/types';
 import { AbnormalityBanner } from './AbnormalityBanner';
 import { MultiOrderCards } from './MultiOrderCards';
 import { traceLogger } from '../lib/diagnostics/traceLogger';
@@ -17,10 +21,25 @@ import { DiscrepancyArchive } from './DiscrepancyArchive';
 import { IguanaConnectorPanel } from './IguanaConnectorPanel';
 import { matchesOrderQuery } from '../lib/orderSearch';
 import { AdministrationTimes, FrameworkTransfer } from './FrameworkDesktop';
+import { FullAutoIncidentPanel } from './FullAutoIncidentPanel';
 import type { FrameworkDetection } from '../lib/frameworkDesktop';
+import { orderDatasetInput, queueSigSample } from '../lib/sigDatasetCapture';
+import { SigDatasetConfirmation } from './SigDatasetPanel';
+import { captureFeedbackCorrection } from '../lib/translationFeedback';
+import type { TranslationFeedbackSnapshot } from '../lib/translationFeedbackModel';
+
+import { DocuTrackQueue, EdcWarning } from './DocuTrackQueue';
+import { edcMatch, type EdcSnapshot } from '../lib/docutrackQueue';
+import { edcEvidenceKey, type EdcDispositionEvidence } from '../lib/iguana/edcDisposition';
 
 const emptySource: OrderSource = { facility: '', patientRef: '', pon: '', drug: '', directions: '' };
 const sample: OrderSource = { facility: 'DEMO-FACILITY', patientRef: 'DEMO-RESIDENT', pon: 'DEMO-PON-001', drug: 'Example medication 10 mg tablet', directions: 'Take 1 tablet by mouth twice daily for 7 days.' };
+
+function orderScaleBudget(order: QueueOrder, clinical?: ClinicalSigResult) {
+  const parts = clinical?.subOrders ?? [];
+  return currentScaleBudget(order.directions, order.drug, [clinical?.primarySig || '', ...parts.map(part => part.suggestedSig)],
+    parts.length > 1 ? parts.map(part => order.subOrderDrafts?.[part.id] ?? part.suggestedSig) : [order.draft]);
+}
 
 export function OrderQueueView() {
   const { orders, setOrders, exclusions, policyRevision } = useReviewSession();
@@ -28,11 +47,19 @@ export function OrderQueueView() {
   const [selectedId, setSelectedId] = useState<string>();
   const [reviseId, setReviseId] = useState<string>();
   const [query, setQuery] = useState('');
+  const [candidates, setCandidates] = useState<ReceivedCandidate[]>();
   const [desktop, setDesktop] = useState<FrameworkDetection>();
+  const [edcs, setEdcs] = useState<EdcSnapshot>();
+  const [edcEvidence, setEdcEvidence] = useState<Record<string, EdcDispositionEvidence>>({});
   const selected = orders.find(order => order.id === selectedId);
+  const selectedEdc = edcs && selected && edcMatch(edcs.documents, selected, orders);
+  const lookupEdc = edcs && !selected && query.trim() && edcMatch(edcs.documents, { pon: query }, orders);
+  const edcPons = useMemo(() => new Set(edcs?.documents.map(doc => doc.pon)), [edcs]);
   const selectedDirections = selected?.directions;
   const selectedDrug = selected?.drug;
   const selectedDefaultSig = selected?.defaultSig;
+  const selectedDiagnosis = selected?.iguana?.primaryDiagnosisDescription;
+  const selectedStructuredSig = selected?.iguana?.structuredSig;
   const parsed = useMemo(() => selectedDirections === undefined ? undefined : translateFreeTextSig(selectedDirections, { drug: selectedDrug ?? '', defaultSig: selectedDefaultSig }), [selectedDirections, selectedDrug, selectedDefaultSig]);
   function getOrderTraceId(order: QueueOrder): string {
     return `ORD_${order.id}_R${order.revision}`;
@@ -47,12 +74,35 @@ export function OrderQueueView() {
       drugName: selected.drug,
       rawProse: selected.directions,
       defaultSigTemplate: selected.defaultSig,
+      primaryDiagnosisDescription: selectedDiagnosis,
+      structuredSig: selectedStructuredSig,
       sourceFormat: 'manual_text',
       traceId
     }, { exclusions });
-  }, [selected, exclusions]);
+  }, [selected, selectedDiagnosis, selectedStructuredSig, exclusions]);
+  const structuredSplit = selectedStructuredSig?.relationship === 'AND' && (clinicalResult?.subOrders.length ?? 0) > 1;
+  const selectedScaleBudget = selected ? orderScaleBudget(selected, clinicalResult) : undefined;
+  const baselineSig = useMemo(() => selectedDirections === undefined ? undefined : getCachedClinicalSig({
+    id: selected?.id || 'dataset-baseline', pon: selected?.pon || '', drugName: selectedDrug || '', rawProse: selectedDirections,
+    defaultSigTemplate: selectedDefaultSig, primaryDiagnosisDescription: selectedDiagnosis, structuredSig: selectedStructuredSig, sourceFormat: 'manual_text',
+  }).primarySig, [selectedDirections, selectedDrug, selectedDefaultSig, selectedDiagnosis, selectedStructuredSig, selected?.id, selected?.pon]);
+  // Titles/categories are stable; finding IDs may contain source identities or
+  // timestamps and therefore do not belong in the refinement export.
+  const datasetWarnings = clinicalResult?.abnormalities.map(finding => `${finding.tier}: ${finding.title}`);
+  const ratingSource: Omit<TranslationFeedbackSnapshot, 'presentedSig' | 'currentDraft'> | undefined = selected ? {
+    orderKey: selected.id, pon: selected.pon, drugName: selected.drug, rawProse: selected.directions,
+    generatedSig: baselineSig || '', preferences: { exclusions, policyRevision },
+    context: { source: 'queue', revision: selected.revision, exclusions, policyRevision, defaultSigTemplate: selected.defaultSig,
+      iguana: selected.iguana, abnormalities: clinicalResult?.abnormalities,
+      diagnostics: { facility: selected.facility, patientRef: selected.patientRef },
+      subOrders: clinicalResult?.subOrders.map(sub => ({ id: sub.id, label: sub.label, suggestedSig: sub.suggestedSig })) },
+  } : undefined;
 
+  const lastObservedSelection = useRef<string>();
   useEffect(() => {
+    const key = selected ? JSON.stringify([selected.id, selected.revision]) : undefined;
+    if (selected && key !== lastObservedSelection.current) recordOrderWorkflow('queue_selected', selected);
+    lastObservedSelection.current = key;
     if (selected) {
       traceLogger.info('ui', 'OrderQueueView', 'Selected queue order evaluated', {
         id: selected.id,
@@ -63,7 +113,18 @@ export function OrderQueueView() {
     }
   }, [selected]);
 
-  const filtered = orders.filter(order => matchesOrderQuery(order, query));
+  const byId = useMemo(() => new Map(orders.map(order => [order.id, order])), [orders]);
+  const filtered = candidates === undefined
+    ? orders.filter(order => matchesOrderQuery(order, query)).map(order => ({ order, logTime: undefined }))
+    : candidates.flatMap(({ id, messageId, sender, logTime }) => {
+        const order = byId.get(id);
+        if (!order?.iguana || order.iguana.sender !== sender || order.iguana.messageId !== messageId ||
+            order.cancelled || order.cancelRxReceived || order.intakeHold) return [];
+        return [{ order, logTime }];
+      });
+
+  const facilityHint = desktop?.erxContext?.facilityCode?.trim().toLowerCase();
+  const timeOnly = !!facilityHint && !!candidates?.length && !candidates.some(c => c.facility.trim().toLowerCase() === facilityHint);
 
   function submit(event: FormEvent) {
     event.preventDefault();
@@ -76,6 +137,8 @@ export function OrderQueueView() {
         drugName: form.drug,
         rawProse: form.directions,
         defaultSigTemplate: form.defaultSig,
+        primaryDiagnosisDescription: form.iguana?.primaryDiagnosisDescription,
+        structuredSig: form.iguana?.structuredSig,
         sourceFormat: 'manual_text',
         traceId
       }, { exclusions });
@@ -106,6 +169,13 @@ export function OrderQueueView() {
         map.set(order.id, 'Cancelled');
         continue;
       }
+      // Unapproved orders always need review. Translating every waiting row just
+      // to rediscover that status thrashes the clinical cache on large queues.
+      // The selected order is still translated; approved parts are revalidated below.
+      if (!order.approved && !Object.values(order.subOrderApprovals || {}).some(Boolean)) {
+        map.set(order.id, 'Needs review');
+        continue;
+      }
       try {
         const clinical = getCachedClinicalSig({
           id: order.id,
@@ -113,9 +183,12 @@ export function OrderQueueView() {
           drugName: order.drug,
           rawProse: order.directions,
           defaultSigTemplate: order.defaultSig,
+          primaryDiagnosisDescription: order.iguana?.primaryDiagnosisDescription,
+          structuredSig: order.iguana?.structuredSig,
           sourceFormat: 'manual_text',
           traceId: getOrderTraceId(order),
         }, { exclusions });
+        const scaleBudget = orderScaleBudget(order, clinical);
         if (clinical.subOrders.length > 1) {
           let allApproved = true;
           let allCopied = true;
@@ -127,7 +200,7 @@ export function OrderQueueView() {
               allCopied = false;
               break;
             }
-            const block = copyBlockReason(sub.suggestedSig, draftSig, exclusions, approval, false, policyRevision);
+            const block = copyBlockReason(sub.suggestedSig, draftSig, exclusions, approval, false, policyRevision, scaleBudget);
             if (block) {
               allApproved = false;
               allCopied = false;
@@ -149,7 +222,7 @@ export function OrderQueueView() {
       }
 
       const stamp = reviewStamp(sourceStamp(order), order.draft, exclusions, policyRevision);
-      if (copyBlockReason(sourceStamp(order), order.draft, exclusions, order.approved, false, policyRevision)) {
+      if (copyBlockReason(sourceStamp(order), order.draft, exclusions, order.approved, false, policyRevision, orderScaleBudget(order))) {
         map.set(order.id, 'Needs review');
       } else {
         map.set(order.id, order.copied === stamp ? 'Copied' : 'Reviewed');
@@ -163,31 +236,40 @@ export function OrderQueueView() {
   return <div className="p-4 md:p-6 space-y-5 max-w-[1500px] mx-auto">
     <div className="flex flex-wrap justify-between items-start gap-3">
       <div>
-        <h2 className="text-xl font-semibold">Order review queue</h2>
+        <h2 className="text-xl font-semibold">Order review queue <small className="text-xs text-muted-foreground">v{__SIG_ASSIST_VERSION__}</small></h2>
         <p className="text-sm text-muted-foreground mt-1">Detect or find the incoming E‑Rx, review its SIG and administration times, then copy or send to Framework.</p>
         <p className="text-xs text-muted-foreground mt-1">Orders are saved in browser cache or your connected folder and restored after reload. Clear orders removes the saved queue.</p>
       </div>
       <button className={reviewButtonClass} disabled={!orders.length} onClick={() => {
         if (!window.confirm('Clear all orders and review history from this tab and its saved queue?')) return;
-        setOrders([]); setSelectedId(undefined); setReviseId(undefined); setForm(emptySource);
+        setOrders([]); setCandidates(undefined); setSelectedId(undefined); setReviseId(undefined); setForm(emptySource);
       }}>Clear orders</button>
     </div>
-    <IguanaConnectorPanel searchQuery={query}
+    <IguanaConnectorPanel searchQuery={query} edcs={edcs} onCandidatesChange={setCandidates} renderQueueTools={(find, verify) => <>
+      <DocuTrackQueue snapshot={edcs} onCapture={setEdcs} onFind={pon => { setDesktop(undefined); find(pon); }} onVerify={verify} evidence={edcEvidence} onEvidenceChange={setEdcEvidence} />
+      {lookupEdc && edcs && <EdcWarning match={lookupEdc} snapshot={edcs} evidence={edcEvidence} />}
+    </>}
       onDesktopDetected={setDesktop}
       onSearchChange={value => { setQuery(value); setSelectedId(undefined); setReviseId(undefined); setForm(emptySource); }}
       onLookupStart={() => { setSelectedId(undefined); setReviseId(undefined); setForm(emptySource); }}
       onSelect={id => { if (!query.trim()) setSelectedId(current => current ?? id); }} />
+    <FullAutoIncidentPanel />
     <div className="grid lg:grid-cols-[280px_minmax(0,1fr)] gap-5">
       <section aria-label="Orders" className="space-y-3">
-        <h3 className="font-semibold">Choose the matching E‑Rx</h3>
-        <p className="text-xs text-muted-foreground">{filtered.length} matching · {orders.length} saved orders · {orders.filter(order => status(order) === 'Needs review').length} need review</p>
-        <ul className="space-y-2">{filtered.map(order => <li key={order.id}><button onClick={() => setSelectedId(order.id)} aria-pressed={selectedId === order.id} className={`w-full text-left rounded-lg border p-3 ${selectedId === order.id ? 'border-primary bg-primary/10' : 'border-border bg-card'}`}>
+        <h3 className="font-semibold">{timeOnly ? 'Nearby times at other facilities' : 'Choose the matching E‑Rx'}</h3>
+        <p className="text-xs text-muted-foreground">{filtered.length} {timeOnly ? 'by time only' : 'matching'} · {orders.length} saved orders · {orders.filter(order => status(order) === 'Needs review').length} need review</p>
+        {timeOnly && <p className="text-sm font-semibold text-amber-800 dark:text-amber-300">Facility mismatch. Confirm the PON in Framework before choosing.</p>}
+        {!!candidates?.length && !timeOnly && <p className="text-xs">Closest Iguana log times first. Verify the patient, facility and order before choosing.</p>}
+        <ul className="space-y-2">{filtered.map(({ order, logTime }) => <li key={order.id}><button onClick={() => setSelectedId(order.id)} aria-pressed={selectedId === order.id} className={`w-full text-left rounded-lg border p-3 ${selectedId === order.id ? 'border-primary bg-primary/10' : 'border-border bg-card'}`}>
           <span className="block font-semibold">{order.drug || 'Drug not supplied'}</span>
           <span className="block font-mono font-semibold break-all">{order.pon}</span>
           <span className="block text-xs text-muted-foreground break-all">{order.facility} · {order.patientRef}</span>
           <span className="block text-sm line-clamp-2 mt-1">{order.directions}</span>
+          {logTime && <span className="block text-xs font-semibold mt-1">Iguana log · {logTime}</span>}
           {order.iguana?.sentTime && <span className="block text-xs text-muted-foreground mt-1">Source: {order.iguana.sentTime}</span>}
           <span className="block text-xs mt-2">Revision {order.revision} · {status(order)}</span>
+          {edcPons.has(order.pon) && <strong className="block text-red-600">DocuTrack E-DC · check PON{edcs?.documents.some(doc => doc.pon === order.pon && !!edcEvidence[edcEvidenceKey(doc)]?.outboundSeen) ? ' · outbound activity requires review' : ''}</strong>}
+          {order.cancelRxReceived && <strong className="block text-amber-600">Iguana CancelRx received</strong>}
         </button></li>)}</ul>
         {!filtered.length && <p className="text-sm text-muted-foreground">No orders to display.</p>}
       </section>
@@ -198,13 +280,22 @@ export function OrderQueueView() {
             <span className="text-sm">{status(selected)}</span>
           </div>
           <p className="text-sm break-all">{selected.facility} · {selected.patientRef} · {selected.drug || 'Drug not supplied'}</p>
+          {selectedEdc && edcs && <EdcWarning match={selectedEdc} snapshot={edcs} evidence={edcEvidence} />}
+          {selected.cancelRxReceived && <p role="alert" className="border-2 border-amber-500 rounded-md p-3 font-semibold">Iguana received a CancelRx for this order. Check Richmond Process for the E-DC and confirm the NewRx is still pending in Framework.</p>}
+          {selected.cancelled && selected.iguana && !selected.manualCancellation && <button className={reviewButtonClass} onClick={() => {
+            if (window.confirm('This older order has a saved cancellation of unknown origin. Resume local review after checking both systems?')) updateSelected(o => ({ ...o, legacyReleased: true, cancelled: false, approved: undefined, copied: undefined, subOrderApprovals: undefined, subOrderCopied: undefined }));
+          }}>Resume review of legacy cancellation</button>}
           {selected.intakeHold && <p role="alert" className="text-sm text-amber-400">{selected.intakeHold}</p>}
           {selected.iguana && <details className="rounded-md border border-border p-3">
             <summary className="cursor-pointer text-sm font-medium">Incoming prescription fields</summary>
             <dl className="grid sm:grid-cols-2 gap-2 text-sm mt-2">
               <div><dt className="text-muted-foreground">NDC / strength</dt><dd>{selected.iguana.ndc || 'Not supplied'} / {selected.iguana.strength || 'Not supplied'}</dd></div>
               <div><dt className="text-muted-foreground">Dose / route / frequency</dt><dd>{[selected.iguana.dose, selected.iguana.doseUnit, selected.iguana.route, selected.iguana.frequency].filter(Boolean).join(' · ') || 'Not supplied'}</dd></div>
-              <div><dt className="text-muted-foreground">Start / effective date</dt><dd>{selected.iguana.startDate || 'Not supplied'} / {selected.iguana.effectiveDate || 'Not supplied'}</dd></div>
+              <div><dt className="text-muted-foreground">Quantity / Days supply</dt><dd>{selected.iguana.quantity ? [selected.iguana.quantity, selected.iguana.quantityUom].filter(Boolean).join(' ') : 'Not supplied'} / {selected.iguana.daysSupply ? `${selected.iguana.daysSupply}d` : 'Not supplied'}</dd></div>
+              <div><dt className="text-muted-foreground">Start / effective / stop date</dt><dd>{selected.iguana.startDate || 'Not supplied'} / {selected.iguana.effectiveDate || 'Not supplied'} / {selected.iguana.stopDate || 'Not supplied'}</dd></div>
+              {(selected.iguana.refills || selected.iguana.daw || selected.iguana.writtenDate) && <div><dt className="text-muted-foreground">Written / refills / DAW</dt><dd>{selected.iguana.writtenDate || 'Not supplied'} · Refills: {selected.iguana.refills ?? 'Not supplied'} · DAW: {selected.iguana.daw ?? 'Not supplied'}</dd></div>}
+              {(selected.iguana.prescriberName || selected.iguana.prescriberNpi || selected.iguana.facilityUnit || selected.iguana.facilityRoom || selected.iguana.facilityBed) && <div><dt className="text-muted-foreground">Prescriber / unit</dt><dd>{[selected.iguana.prescriberName, selected.iguana.prescriberNpi ? `NPI ${selected.iguana.prescriberNpi}` : undefined, [selected.iguana.facilityUnit, selected.iguana.facilityRoom, selected.iguana.facilityBed].filter(Boolean).join('-') || undefined].filter(Boolean).join(' · ')}</dd></div>}
+              {selected.iguana.notes && <div className="sm:col-span-2"><dt className="text-muted-foreground">Prescriber note</dt><dd className="whitespace-pre-wrap">{selected.iguana.notes}</dd></div>}
               <div><dt className="text-muted-foreground">Resident reference field</dt><dd>{selected.iguana.patientRefType}</dd></div>
               <div><dt className="text-muted-foreground">SCRIPT MessageID / source</dt><dd className="break-all">{selected.iguana.messageId} · {selected.iguana.channel || selected.iguana.sender}</dd></div>
             </dl>
@@ -236,19 +327,24 @@ export function OrderQueueView() {
           </div>
 
           {clinicalResult && clinicalResult.abnormalities.length > 0 && (
-            <AbnormalityBanner findings={clinicalResult.abnormalities} />
+            <AbnormalityBanner findings={clinicalResult.abnormalities} liveScaleBudget={!!selectedScaleBudget} />
           )}
           <AdministrationTimes times={selected.iguana?.administrationTimes ?? []} />
           {clinicalResult && clinicalResult.subOrders.length > 1 ? (
             <MultiOrderCards
-              key={`${selected.id}:${selected.revision}`}
+              ratingSource={ratingSource}
+              key={sourceStamp(selected)}
               primarySig={clinicalResult.primarySig}
+              originalDirections={selected.directions}
+              drugName={selected.drug}
               subOrders={clinicalResult.subOrders}
               unavailable={selected.cancelled || !!selected.intakeHold || reviseId === selected.id}
               traceId={getOrderTraceId(selected)}
               initialDrafts={selected.subOrderDrafts}
               initialApprovals={selected.subOrderApprovals}
               onDraftChange={(subOrderId, draftSig) => {
+                const ordinal = clinicalResult.subOrders.findIndex(sub => sub.id === subOrderId) + 1;
+                recordOrderWorkflow('draft_edited', selected, true, { partOrdinal: ordinal > 0 ? ordinal : undefined, origin: 'technician_edit' });
                 updateSelected(order => {
                   const nextApprovals = { ...(order.subOrderApprovals || {}) };
                   delete nextApprovals[subOrderId];
@@ -260,6 +356,8 @@ export function OrderQueueView() {
                 });
               }}
               onApprovalChange={(subOrderId, stamp) => {
+                const ordinal = clinicalResult.subOrders.findIndex(sub => sub.id === subOrderId) + 1;
+                recordOrderWorkflow(stamp ? 'sig_reviewed' : 'review_cleared', selected, true, { partOrdinal: ordinal > 0 ? ordinal : undefined });
                 updateSelected(order => {
                   const nextApprovals = { ...(order.subOrderApprovals || {}) };
                   if (stamp) nextApprovals[subOrderId] = stamp;
@@ -269,7 +367,10 @@ export function OrderQueueView() {
               }}
               onCopySubOrder={(subOrder, draftSig, stamp) => {
                 if (selected.cancelled || selected.intakeHold || reviseId === selected.id) return;
+                const ordinal = clinicalResult.subOrders.findIndex(sub => sub.id === subOrder.id) + 1;
+                recordOrderWorkflow('sig_copied', selected, true, { partOrdinal: ordinal > 0 ? ordinal : undefined });
                 const effectiveStamp = stamp || reviewStamp(subOrder.suggestedSig, draftSig, exclusions, policyRevision);
+                void queueSigSample(orderDatasetInput(selected, 'reviewed_copy', { suggestion: subOrder.suggestedSig, generatedSig: baselineSig, finalSig: draftSig, partId: subOrder.id, exclusions, warnings: datasetWarnings }));
                 updateSelected(order => ({
                   ...order,
                   subOrderCopied: { ...(order.subOrderCopied || {}), [subOrder.id]: effectiveStamp }
@@ -277,22 +378,51 @@ export function OrderQueueView() {
               }}
             />
           ) : (
-            <SigReviewPanel key={`${selected.id}:${selected.revision}`} source={sourceStamp(selected)} suggestion={clinicalResult?.primarySig || parsed?.sig || selected.draft}
+            <SigReviewPanel key={`${selected.id}:${selected.revision}`} source={sourceStamp(selected)} originalDirections={selected.directions} drugName={selected.drug} suggestion={clinicalResult?.primarySig || parsed?.sig || selected.draft}
+              ratingSource={ratingSource}
               draft={selected.draft} approved={selected.approved} unavailable={selected.cancelled || !!selected.intakeHold || reviseId === selected.id}
               warnings={parsed?.order.issues.map(issue => `${issue.severity.toUpperCase()}: ${issue.message}`) || []}
-              onEdit={draft => updateSelected(order => editDraft(order, draft))}
-              onResetSuggestion={() => updateSelected(order => editDraft(order, clinicalResult?.primarySig || parsed?.sig || selected.draft))}
-              onApprove={approved => updateSelected(order => ({ ...order, approved, copied: undefined }))}
-              onCopied={stamp => updateSelected(order => order.approved === stamp && reviewStamp(sourceStamp(order), order.draft, exclusions, policyRevision) === stamp ? { ...order, copied: stamp } : order)} />
+              onEdit={draft => {
+                recordOrderWorkflow('draft_edited', selected, false, { origin: 'technician_edit' });
+                updateSelected(order => editDraft(order, draft));
+              }}
+              onResetSuggestion={() => {
+                recordOrderWorkflow('draft_edited', selected, false, { origin: 'app_reset' });
+                updateSelected(order => editDraft(order, clinicalResult?.primarySig || parsed?.sig || selected.draft));
+              }}
+              onApprove={approved => {
+                recordOrderWorkflow(approved ? 'sig_reviewed' : 'review_cleared', selected, false);
+                updateSelected(order => ({ ...order, approved, copied: undefined }));
+              }}
+              onCopied={stamp => {
+                if (selected.approved !== stamp || reviewStamp(sourceStamp(selected), selected.draft, exclusions, policyRevision) !== stamp) return;
+                recordOrderWorkflow('sig_copied', selected, false);
+                void queueSigSample(orderDatasetInput(selected, 'reviewed_copy', { suggestion: clinicalResult?.primarySig || parsed?.sig, generatedSig: baselineSig, finalSig: finalSig(selected.draft), exclusions, warnings: datasetWarnings }));
+                updateSelected(order => order.approved === stamp && reviewStamp(sourceStamp(selected), order.draft, exclusions, policyRevision) === stamp ? { ...order, copied: stamp } : order);
+              }} />
           )}
           <FrameworkTransfer key={`${sourceStamp(selected)}:${desktop?.token}`} detected={desktop}
             pon={selected.pon} sig={finalSig(selected.draft)} times={selected.iguana?.administrationTimes ?? []}
+            suggestedEntryValues={selected.iguana && !structuredSplit ? {
+              ...(selected.iguana.quantity ? { quantity: selected.iguana.quantity } : {}),
+              ...(selected.iguana.daysSupply ? { daysSupply: selected.iguana.daysSupply } : {}),
+              ...(formatIguanaDateForFramework(selected.iguana.startDate ?? selected.iguana.effectiveDate) ? { startDate: formatIguanaDateForFramework(selected.iguana.startDate ?? selected.iguana.effectiveDate) } : {}),
+            } : undefined}
             parts={(clinicalResult?.subOrders.length ?? 0) > 1 ? clinicalResult!.subOrders.map(sub => {
               const draft = selected.subOrderDrafts?.[sub.id] ?? sub.suggestedSig;
-              return { id: sub.id, label: sub.label, sig: finalSig(draft), blocked: copyBlockReason(sub.suggestedSig, draft, exclusions, selected.subOrderApprovals?.[sub.id], selected.cancelled || !!selected.intakeHold || reviseId === selected.id, policyRevision) };
+              return { id: sub.id, label: sub.label, sig: finalSig(draft), blocked: copyBlockReason(sub.suggestedSig, draft, exclusions, selected.subOrderApprovals?.[sub.id], selected.cancelled || !!selected.intakeHold || reviseId === selected.id, policyRevision, selectedScaleBudget) };
             }) : []}
-            blocked={copyBlockReason(sourceStamp(selected), selected.draft, exclusions, selected.approved, selected.cancelled || !!selected.intakeHold || reviseId === selected.id, policyRevision)}
-            onDetected={setDesktop} />
+            blocked={copyBlockReason(sourceStamp(selected), selected.draft, exclusions, selected.approved, selected.cancelled || !!selected.intakeHold || reviseId === selected.id, policyRevision, selectedScaleBudget)}
+            onDetected={setDesktop}
+            onVerifiedSig={(sig, partId) => {
+              const ordinal = partId ? clinicalResult!.subOrders.findIndex(sub => sub.id === partId) + 1 : 0;
+              recordOrderWorkflow('sig_transferred', selected, Boolean(partId), { partOrdinal: ordinal > 0 ? ordinal : undefined, outcome: 'read_back_matched' });
+              if (ratingSource) captureFeedbackCorrection({ ...ratingSource, partId,
+                presentedSig: (partId ? clinicalResult?.subOrders.find(sub => sub.id === partId)?.suggestedSig : clinicalResult?.primarySig || parsed?.sig) || '', currentDraft: sig }, sig, true);
+              void queueSigSample(orderDatasetInput(selected, 'verified_transfer', { suggestion: partId ? clinicalResult?.subOrders.find(sub => sub.id === partId)?.suggestedSig : (clinicalResult?.primarySig || parsed?.sig), generatedSig: baselineSig, finalSig: sig, partId, exclusions, warnings: datasetWarnings })); }} />
+          {!selected.cancelled && !selected.intakeHold && reviseId !== selected.id && <SigDatasetConfirmation
+            key={`dataset:${selected.id}:${selected.revision}`} order={selected} suggestion={clinicalResult?.primarySig || parsed?.sig || ''} generatedSig={baselineSig} exclusions={exclusions} warnings={datasetWarnings}
+            parts={(clinicalResult?.subOrders.length || 0) > 1 ? clinicalResult!.subOrders.map(sub => ({ id: sub.id, label: sub.label, suggestion: sub.suggestedSig, sig: selected.subOrderDrafts?.[sub.id] ?? sub.suggestedSig })) : []} />}
           <DiscrepancyPanel key={`report:${selected.id}:${selected.revision}`}
             pon={selected.pon} drugName={selected.drug} rawProse={selected.directions}
             generatedSig={clinicalResult?.primarySig || parsed?.sig || ''}

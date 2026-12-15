@@ -1,5 +1,10 @@
 import { doseForSolidQuantity, doseForVolume, toMedicationUnit, volumeForDose } from './sigMath';
 import { isUnknownElementalCandidate } from './formulationEquivalences';
+import { looksLikeSlidingScale, parseSlidingScale } from './clinical/slidingScale';
+import { namedMealQualifier, resolveFrequencyAndSchedule } from './clinical/frequencyEngine';
+import { splitSupplementalDirections } from './clinical/instructionClauses';
+import { evaluatePaxitPackaging } from './clinical/paxitEngine';
+import { resolveDuration } from './clinical/durationEngine';
 
 /**
  * A structured foundation for free-text SIG translation. Extraction, safety
@@ -15,8 +20,12 @@ export interface Dose { quantity: number; unit: DoseUnit; calculatedAmount?: Con
 export interface SlidingScaleBand { lower?: number; upper?: number; dose?: number; action?: string; }
 export interface ParsedSigOrder {
   raw: string; normalized: string; drug: string; dose?: Dose; route?: Route; frequency?: Frequency;
-  prn: boolean; durationDays?: number; indication?: string; slidingScale?: SlidingScaleBand[];
+  prn: boolean; durationDays?: number; maximumCourse?: string; indication?: string; slidingScale?: SlidingScaleBand[];
   hold?: { systolicBelow?: number; heartRateBelow?: number }; dateStripped: boolean; issues: SigIssue[];
+  slidingScaleSig?: string;
+  namedMealQualifier?: string;
+  supplemental?: string;
+  retainedRegimen?: string;
 }
 export interface SigParseOptions { drug: string; defaultSig?: string; }
 
@@ -41,9 +50,10 @@ function drugStrength(drug: string): Concentration | undefined {
   return strength ? { amount: Number(strength[1]), unit: unit(strength[2]) } : undefined;
 }
 function parseDose(text: string, strength?: Concentration): Dose | undefined {
-  const match = text.match(/(?:give|take|inject|apply|administer|adm)?\s*(\d+(?:\.\d+)?|\d+\/\d+)\s*(tablets?|capsules?|packets?|milliliters?|ml|mg|mcg|grams?|gm|units?|patch(?:es)?)/i);
+  const match = text.match(/(?:\b(?:give|take|inject|apply|administer|adm)\s+)?(?<![\w./])(\d+\/\d+|\d+(?:\.\d+)?)\s*(tablets?|capsules?|packets?|milliliters?|ml|mg|mcg|grams?|gm|units?|patch(?:es)?)\b/i);
   if (!match) return undefined;
   const quantity = match[1].includes('/') ? Number(match[1].split('/')[0]) / Number(match[1].split('/')[1]) : Number(match[1]);
+  if (!Number.isFinite(quantity)) return undefined;
   const label = match[2].toLowerCase();
   const doseUnit: DoseUnit = label.startsWith('tablet') ? 'tablet' : label.startsWith('capsule') ? 'capsule' : label.startsWith('packet') ? 'packet' : label.startsWith('mill') || label === 'ml' ? 'ml' : label === 'mg' ? 'mg' : label === 'mcg' ? 'mcg' : label.startsWith('gram') || label === 'gm' ? 'gm' : label.startsWith('unit') ? 'unit' : 'patch';
   const requestedUnit = doseUnit === 'mg' ? 'MG' : doseUnit === 'mcg' ? 'MCG' : doseUnit === 'gm' ? 'GM' : undefined;
@@ -68,18 +78,21 @@ function frequency(text: string): Frequency | undefined {
   // must precede the standalone "daily" match, or BID/TID/QID become QD.
   return [[/\b(?:2 times|2 daily|bid)\b/, 'BID'], [/\b(?:3 times|3 daily|tid)\b/, 'TID'], [/\b(?:4 times|4 daily|qid)\b/, 'QID'], [/\b(?:every 4 hours|q4h)\b/, 'Q4H'], [/\b(?:every 6 hours|q6h)\b/, 'Q6H'], [/\b(?:every 12 hours|q12h)\b/, 'Q12H'], [/\b(?:1 time|daily|qd)\b/, 'QD']].find(([pattern]) => (pattern as RegExp).test(text))?.[1] as Frequency | undefined;
 }
-function scale(text: string): SlidingScaleBand[] | undefined {
-  if (!/sliding scale/.test(text)) return undefined;
+function scale(text: string, drugName?: string): SlidingScaleBand[] | undefined {
+  if (!looksLikeSlidingScale(text, drugName)) return undefined;
+  const parsed = parseSlidingScale(text);
+  if (parsed.incomplete) return undefined;
   const bands: SlidingScaleBand[] = [];
-  for (const item of text.matchAll(/(\d+)\s*(?:-|to)\s*(\d+)\s*=\s*(\d+(?:\.\d+)?)\s*(?:u|un(?:its?)?|ml)?/gi)) bands.push({ lower: Number(item[1]), upper: Number(item[2]), dose: Number(item[3]) });
-  for (const item of text.matchAll(/(?:<|less than)\s*(\d+)\s*(?:=)?\s*(follow hypoglycemic protocol|notify (?:md|doctor)|call (?:md|doctor))/gi)) bands.push({ upper: Number(item[1]) - 1, action: /hypoglycemic/.test(item[2]) ? 'HYPOGLYCEMIC PROTOCOL' : 'CALL MD' });
-  for (const item of text.matchAll(/(?:>|greater than)\s*(\d+)\s*(?:=\s*(\d+(?:\.\d+)?)\s*(?:u|un(?:its?)?|ml)?|(notify (?:md|doctor)|call (?:md|doctor)))/gi)) bands.push({ lower: Number(item[1]) + 1, dose: item[2] ? Number(item[2]) : undefined, action: item[3] ? 'CALL MD' : undefined });
+  for (const part of parsed.bands.split(';')) {
+    const range = part.match(/^(\d+(?:\.\d+)?)-(\d+(?:\.\d+)?)=(\d+(?:\.\d+)?)U(?:&(.*))?$/);
+    if (range) bands.push({ lower: Number(range[1]), upper: Number(range[2]), dose: Number(range[3]), action: range[4] });
+  }
   return bands.length ? bands.sort((a, b) => (a.lower ?? -Infinity) - (b.lower ?? -Infinity)) : undefined;
 }
 function indication(text: string): string | undefined {
   // A duration is not an indication. Remove only the already-parsed duration
   // clause from this extraction view; the original source remains unchanged.
-  const withoutDuration = text.replace(/\bfor\s+\d+\s+days?\b[.,;]?/gi, ' ');
+  const withoutDuration = text.replace(/\bfor\s+(?:up\s+to\s+)?\d+\s+days?\b[.,;]?/gi, ' ');
   const value = withoutDuration.match(/(?:for|indications?:)\s+(.+?)(?:\s+until\s+\d|\s+hold\b|$)/i)?.[1]?.trim();
   return value ? indications.find(([matcher]) => matcher.test(value))?.[1] ?? `FOR ${value.toUpperCase()}` : undefined;
 }
@@ -91,13 +104,52 @@ function validateScale(bands: SlidingScaleBand[], issues: SigIssue[]): void {
 export function parseSigOrder(raw: string, options: SigParseOptions): ParsedSigOrder {
   const dateStripped = /until\s+\d{1,2}\/\d{1,2}\/\d{4}(?:\s+\d{1,2}:\d{2})?/i.test(raw);
   const normalized = normalizeSigText(raw).replace(/until\s+\d{1,2}\/\d{1,2}\/\d{4}(?:\s+\d{1,2}:\d{2})?/i, '').trim();
-  const issues: SigIssue[] = []; const slidingScale = scale(normalized);
-  const order: ParsedSigOrder = { raw, normalized, drug: options.drug, dose: parseDose(normalized, drugStrength(options.drug)), route: route(normalized), frequency: frequency(normalized), prn: /as needed|\bprn\b/.test(normalized), durationDays: Number(normalized.match(/for\s+(\d+)\s+days?/)?.[1]) || undefined, indication: indication(normalized), slidingScale, dateStripped, issues };
-  const hold = normalized.match(/hold\s+(?:if|for)\s+(?:sbp|systolic(?: blood pressure)?)\s+(?:less than|below)\s+(\d+).*?(?:heart rate|hr)\s+(?:less than|below)\s+(\d+)/i);
-  if (hold) order.hold = { systolicBelow: Number(hold[1]), heartRateBelow: Number(hold[2]) };
+  const issues: SigIssue[] = []; const slidingScale = scale(normalized, options.drug);
+  const isScale = looksLikeSlidingScale(raw, options.drug);
+  const clauses = splitSupplementalDirections(normalized, { classic: true });
+  const compactHold = !isScale && clauses.supplemental?.replace(/[\s.]+$/, '').match(/^hold\s+(?:if|for)\s+(?:sbp|systolic(?: blood pressure)?)\s+(?:less than|below)\s+(\d+)\s+or\s+(?:heart rate|hr)\s+(?:less than|below)\s+(\d+)$/i);
+  if (compactHold) clauses.supplemental = undefined;
+  const strength = drugStrength(options.drug);
+  // Every parsed field must have the same owning clause, including duration,
+  // indication and holds. A later action must not supply an earlier dose's route.
+  const primaryDose = !isScale && parseDose(clauses.primary, strength);
+  const retainLater = !!clauses.supplemental && !!primaryDose;
+  const primary = primaryDose ? clauses.primary : normalized;
+  const order: ParsedSigOrder = { raw, normalized, drug: options.drug, dose: parseDose(primary, strength), route: route(primary), frequency: frequency(primary), prn: /as needed|\bprn\b/.test(primary), durationDays: Number(primary.match(/for\s+(\d+)\s+days?/)?.[1]) || undefined,
+    maximumCourse: primary.match(/\bfor\s+up\s+to\s+\d+\s+days?\b/i)?.[0].toUpperCase(), indication: indication(primary), slidingScale, dateStripped, issues };
+  order.namedMealQualifier = namedMealQualifier(clauses.primary);
+  // A later dose/monitoring/notify clause is its own instruction: read the
+  // first clause's dose and schedule, and keep the rest verbatim for review.
+  if (retainLater) {
+    order.supplemental = clauses.supplemental!.replace(/[\s.]+$/, '');
+    issues.push({ code: 'retained-supplemental-instructions', severity: 'warning', message: 'A later instruction was kept verbatim. Review it before copying.' });
+  } else if (!isScale && /\b(?:morning|qam|am)\b/.test(normalized) && /\band\b/.test(normalized)
+      && /\b(?:bedtime|qhs|hs|night|evening|pm)\b/.test(normalized)
+      && evaluatePaxitPackaging(options.drug, normalized).requiresSplit) {
+    // The classic single-dose schema cannot represent both phases. The clinical
+    // path renders split parts; keep this path's complete regimen editable.
+    order.retainedRegimen = normalized.toUpperCase();
+    issues.push({ code: 'multiple-dose-schedules', severity: 'warning', message: 'Different dose schedules were retained together. Use the clinical split drafts or review the complete directions.' });
+  }
+  if (isScale) {
+    const resolved = resolveFrequencyAndSchedule(raw, undefined, options.drug);
+    order.slidingScaleSig = resolved.slidingScaleString || raw.replace(/\s+/g, ' ').trim().toUpperCase();
+    if (resolved.abnormalities.some(finding => finding.id === 'sliding_scale_unparsed_action')) issues.push({
+      code: 'retained-sliding-scale-instructions', severity: 'warning', message: 'Additional scale instructions were retained with their qualifiers and need review against the common schedule.',
+    });
+    if (resolved.requiresManualTranslation || !resolved.slidingScaleString) issues.push({ code: 'incomplete-sliding-scale', severity: 'warning', message: 'The complete scale needs technician review; unresolved source wording was retained.' });
+    for (const finding of resolved.abnormalities.filter(item => item.id.startsWith('sliding_scale_concession') || item.id === 'sliding_scale_budget_exceeded')) issues.push({ code: finding.id, severity: 'warning', message: finding.message });
+  }
+  // The classic one-course field cannot choose between different fixed or
+  // bounded courses. Use the shared resolver's conflict rule and retain both.
+  if (!isScale && resolveDuration(primary.toUpperCase()).abnormalities.some(finding => finding.id === 'conflicting_durations')) {
+    order.retainedRegimen = normalized.toUpperCase();
+    issues.push({ code: 'conflicting-durations', severity: 'warning', message: 'Conflicting fixed or maximum courses were retained together. Verify their source scope before copying.' });
+  }
+  if (compactHold) order.hold = { systolicBelow: Number(compactHold[1]), heartRateBelow: Number(compactHold[2]) };
   if (dateStripped) issues.push({ code: 'cut-date', severity: 'warning', message: 'A cut date was removed; verify it in the order date field.' });
   if (isUnknownElementalCandidate(options.drug)) issues.push({ code: 'unknown-elemental-equivalent', severity: 'blocking', message: 'This strength may describe an elemental equivalent, but the compound/formulation could not be verified.' });
-  if (/\b(?:insulin|humalog|novolog|lantus)\b/i.test(options.drug) && /\b(?:ml|milliliter)\b/i.test(normalized)) issues.push({ code: 'insulin-volume-input', severity: 'blocking', message: 'Insulin was entered in mL. Verify the intended unit dose before use.' });
+  if (!isScale && /\b(?:insulin|humalog|novolog|lantus)\b/i.test(options.drug) && /\b(?:ml|milliliter)\b/i.test(normalized)) issues.push({ code: 'insulin-volume-input', severity: 'blocking', message: 'Insulin was entered in mL. Verify the intended unit dose before use.' });
   if (slidingScale) validateScale(slidingScale, issues); else { if (!order.dose) issues.push({ code: 'missing-dose', severity: 'blocking', message: 'Could not identify a dose.' }); if (!order.route) issues.push({ code: 'missing-route', severity: 'warning', message: 'Could not identify a route.' }); if (!order.frequency) issues.push({ code: 'missing-frequency', severity: 'warning', message: 'Could not identify a frequency.' }); }
   return order;
 }
@@ -108,10 +160,14 @@ function doseToken(dose: Dose, deliveryRoute?: Route): string {
   return dose.calculatedAmount ? `${base[dose.unit]} (${number(dose.calculatedAmount.amount)}${dose.calculatedAmount.unit})` : base[dose.unit];
 }
 export function renderSig(order: ParsedSigOrder): string {
+  if (order.retainedRegimen !== undefined) return order.retainedRegimen;
+  if (order.slidingScaleSig !== undefined) return order.slidingScaleSig;
   if (order.slidingScale) return `CBS ${order.frequency === 'ACHS' ? 'ACHS' : 'AC'} SS ${order.slidingScale.map((band) => band.lower === undefined ? `<${band.upper! + 1}=${band.action}` : band.upper === undefined ? `>${band.lower - 1}=${band.action ?? `${number(band.dose ?? 0)}U`}` : `${band.lower}-${band.upper}=${number(band.dose ?? 0)}U`).join(';')}`;
-  const tokens: Array<string | undefined> = [order.dose && doseToken(order.dose, order.route), order.route, order.frequency, order.prn ? 'PRN' : undefined];
-  if (order.prn) { tokens.push(order.indication); if (order.durationDays) tokens.push(`X${order.durationDays}D`); } else { if (order.durationDays) tokens.push(`X${order.durationDays}D`); tokens.push(order.indication); }
+  const tokens: Array<string | undefined> = [order.dose && doseToken(order.dose, order.route), order.route, order.frequency, order.namedMealQualifier, order.prn ? 'PRN' : undefined];
+  const course = order.maximumCourse ?? (order.durationDays ? `X${order.durationDays}D` : undefined);
+  if (order.prn) tokens.push(order.indication, course); else tokens.push(course, order.indication);
   if (order.hold) tokens.push(`HR${order.hold.heartRateBelow}SBP${order.hold.systolicBelow}`);
-  return tokens.filter(Boolean).join(' ').toUpperCase();
+  const sig = tokens.filter(Boolean).join(' ').toUpperCase();
+  return order.supplemental ? `${sig}. ${order.supplemental.toUpperCase()}` : sig;
 }
 export function translateFreeTextSig(raw: string, options: SigParseOptions): { order: ParsedSigOrder; sig: string } { const order = parseSigOrder(raw, options); return { order, sig: renderSig(order) }; }

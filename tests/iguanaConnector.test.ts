@@ -5,11 +5,32 @@ import { ConnectorDiagnostics } from '../src/lib/iguana/diagnostics';
 import { nextAfter } from '../src/lib/iguana/client';
 import { attributeExport, fourLogHar, newRx, escapeXml } from './iguanaFixtures';
 import { initialConnectorConfig, yesterdayMidnight } from '../src/lib/iguana/config';
+import { translateClinicalSig } from '../src/lib/clinical/clinicalEngine';
+import type { OrderSource } from '../src/lib/orderQueue';
 
 const emit = vi.fn();
 const event = (xml = newRx()) => parseScriptLog({ payload: xml }, emit)[0];
 
 describe('Iguana read-only intake', () => {
+  it('enriches an exact older import and keeps an edited draft on replay', () => {
+    const incoming = event(newRx({ directions: 'Give 1 tablet by mouth twice daily', primaryDiagnosis: 'Coronary artery disease' }));
+    const legacy = { ...incoming, metadata: { ...incoming.metadata, primaryDiagnosisDescription: undefined } };
+    const suggest = (source: OrderSource) => translateClinicalSig({
+      id: 'SYN-DIAGNOSIS', pon: source.pon, drugName: source.drug, rawProse: source.directions,
+      primaryDiagnosisDescription: source.iguana?.primaryDiagnosisDescription, sourceFormat: 'ncpdp_xml',
+    }).primarySig;
+    const prior = ingestScriptEvents([], [legacy], suggest, emit).orders;
+    const result = ingestScriptEvents(prior, [incoming], suggest, emit);
+    expect(result.summary.quarantined).toBe(0);
+    expect(result.orders[0]).toMatchObject({ draft: '1T PO BID FCAD', revision: 1 });
+    const edited = [{ ...prior[0], draft: 'TECHNICIAN DRAFT', approved: 'stale' }];
+    const replay = ingestScriptEvents(edited, [incoming], suggest, emit);
+    expect(replay.orders[0].draft).toBe('TECHNICIAN DRAFT');
+    expect(replay.orders[0].approved).toBeUndefined();
+    const conflict = event(newRx({ directions: incoming.directions, primaryDiagnosis: 'Hypertension' }));
+    expect(ingestScriptEvents(result.orders, [conflict], suggest, emit).summary.quarantined).toBe(1);
+  });
+
   it('imports four captured responses as one order; does not replay requests or execute log JS', () => {
     const har = fourLogHar();
     har.log.entries[0].response.content.text += '\nthrow new Error("must never execute");';
@@ -67,8 +88,22 @@ describe('Iguana read-only intake', () => {
     const original = event();
     const cancellation = event(`<Message><Header><From>DEMO-SENDER</From><MessageID>cancel-1</MessageID><SentTime>2026-10-02T06:00:00Z</SentTime><RelatesToMessageID>synthetic-msg-1</RelatesToMessageID></Header><Body><CancelRx/></Body></Message>`);
     const result = ingestScriptEvents([], [cancellation, original], () => '1T PO BID', emit);
-    expect(result.orders).toHaveLength(1); expect(result.orders[0].cancelled).toBe(true);
-    expect(ingestScriptEvents(result.orders, [original], () => 'REOPEN', emit).orders[0].cancelled).toBe(true);
+    expect(result.orders).toHaveLength(1); expect(result.orders[0].cancelled).toBe(false);
+    expect(result.orders[0].cancelRxReceived).toBe(true);
+    expect(ingestScriptEvents(result.orders, [original], () => 'REOPEN', emit).orders[0].cancelRxReceived).toBe(true);
+  });
+  it('does not attach a CancelRx to a conflicting patient or sender, and keeps technician cancellation terminal', () => {
+    const original = event();
+    const notice = { ...original, kind: 'CancelRx', messageId: 'notice', relatesToMessageId: original.messageId };
+    const seeded = ingestScriptEvents([], [original], () => 'SIG', emit).orders;
+    for (const other of [{ ...notice, patientRef: 'OTHER' }, { ...notice, sender: 'OTHER' }]) {
+      const result = ingestScriptEvents(seeded, [other], () => 'SIG', emit);
+      expect(result.summary.quarantined).toBe(1);
+      expect(result.orders[0].cancelRxReceived).toBeUndefined();
+    }
+    const result = ingestScriptEvents([{...seeded[0], manualCancellation:true, cancelled:true}], [notice,notice], () => 'SIG', emit);
+    expect(result.orders[0]).toMatchObject({manualCancellation:true, cancelled:true, cancelRxReceived:true});
+    expect(result.summary.duplicates).toBe(1);
   });
   it('rejects truncated HAR details and warns when details were never captured', () => {
     const har = fourLogHar();
@@ -123,8 +158,8 @@ describe('Iguana read-only intake', () => {
     expect(parseScriptLog(logs[0], emit)[0].directions).toBe('Apply & rinse; literal &lt; text');
     expect(parseScriptLog({ payload: diagnosticPayload(xml) }, emit)[0].messageId).toBe('synthetic-msg-1');
   });
-  it('prefills the requested shared account and recalculates yesterday at calendar midnight', () => {
-    expect(initialConnectorConfig(new Date(2026, 9, 2, 6, 38))).toMatchObject({ serverUrl: 'http://iguanabalt01v:6543', username: 'admin', password: 'password', channel: 'MessageBroker', after: '2026/10/01 00:00:00', before: '', authMode: 'parameters' });
+  it('uses server-provided login values without shipping credentials and recalculates yesterday at calendar midnight', () => {
+    expect(initialConnectorConfig(new Date(2026, 9, 2, 6, 38))).toMatchObject({ serverUrl: 'http://iguanabalt01v:6543', username: '', password: '', channel: 'MessageBroker', after: '2026/10/01 00:00:00', before: '', authMode: 'login-page' });
     expect(yesterdayMidnight(new Date(2026, 0, 1, 0, 5))).toBe('2025/12/31 00:00:00');
     expect(yesterdayMidnight(new Date(2024, 2, 1, 12))).toBe('2024/02/29 00:00:00');
     expect(yesterdayMidnight(new Date(2026, 2, 9, 0, 30))).toBe('2026/03/08 00:00:00');

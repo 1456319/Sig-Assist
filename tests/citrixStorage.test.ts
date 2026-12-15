@@ -7,20 +7,6 @@ import {
 } from '../src/lib/citrixStorage';
 import { DiscrepancyReport, TechnicianPreferences } from '../src/lib/clinical/types';
 
-// In Node 22+ environments without a browser DOM, ensure localStorage is cleanly defined without experimental warnings
-if (typeof window === 'undefined' || typeof localStorage === 'undefined' || !localStorage.clear) {
-  const store = new Map<string, string>();
-  Object.defineProperty(globalThis, 'localStorage', {
-    value: {
-      getItem: (key: string) => store.get(key) ?? null,
-      setItem: (key: string, value: string) => store.set(key, String(value)),
-      removeItem: (key: string) => store.delete(key),
-      clear: () => store.clear(),
-    },
-    writable: true,
-    configurable: true,
-  });
-}
 
 function createMockDirectoryHandle() {
   const files = new Map<string, string>();
@@ -32,7 +18,7 @@ function createMockDirectoryHandle() {
         if (options?.create) {
           files.set(filename, '');
         } else {
-          throw new Error(`File not found: ${filename}`);
+          throw new DOMException('File not found', 'NotFoundError');
         }
       }
 
@@ -631,6 +617,48 @@ describe('citrixStorage', () => {
     expect(logs.length).toBe(2);
     expect(logs[0].id).toBe('evt_1');
     expect(logs[1].id).toBe('evt_2');
+  });
+
+  it('reports honest retention when the 500-record browser cache evicts the oldest submitted events (Sol 520-event repro)', async () => {
+    const adapter = getCitrixStorageAdapter();
+    expect(adapter.isConnected()).toBe(false);
+    const events = Array.from({ length: 520 }, (_, i) => ({
+      id: `trc_${i + 1}`,
+      seq: i + 1,
+      traceId: 'ORD_520',
+      timestamp: new Date().toISOString(),
+      layer: 'ui' as const,
+      level: 'INFO' as const,
+      component: 'TraceDrawer',
+      message: `event ${i + 1}`,
+    }));
+    const res = await adapter.appendTraceLogs(events);
+    expect(res.destination).toBe('browser_cache');
+    expect(res.recordsSaved).toBe(500);
+    expect(res.droppedCount).toBe(20);
+    const logs = await adapter.readTraceLogs();
+    expect(logs.length).toBe(500);
+    expect(logs[0].id).toBe('trc_21');
+    expect(logs.at(-1)?.id).toBe('trc_520');
+    // Retry of the evicted head (Codex repeat-flush baseline): must NOT
+    // displace seq21-40. Retention is newest-500-by-sequence, so the retry
+    // retains nothing and the loss stays visible as droppedCount.
+    const retry = await adapter.appendTraceLogs(events.slice(0, 20));
+    expect(retry.recordsSaved).toBe(0);
+    expect(retry.droppedCount).toBe(20);
+    const afterRetry = await adapter.readTraceLogs();
+    expect(afterRetry.length).toBe(500);
+    expect(afterRetry[0].id).toBe('trc_21');
+    expect(afterRetry.at(-1)?.id).toBe('trc_520');
+    // Exact-ID accounting: retry acknowledges nothing, drops all 20;
+    // an already-present ID is acknowledged with recordsSaved=0.
+    expect(retry.acknowledgedIds).toEqual([]);
+    expect(retry.droppedIds).toHaveLength(20);
+    const again = await adapter.appendTraceLogs([events[519]]);
+    expect(again.recordsSaved).toBe(0);
+    expect(again.droppedCount).toBe(0);
+    expect(again.acknowledgedIds).toEqual(['trc_520']);
+    expect(again.droppedIds).toEqual([]);
   });
 });
 

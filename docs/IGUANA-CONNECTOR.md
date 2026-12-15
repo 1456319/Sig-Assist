@@ -6,7 +6,8 @@ resubmit/dequeue messages, change channels, or insert anything into Framework.
 
 ## First run on Windows
 
-1. Extract the entire `Sig-Assist-Windows-Demo.zip`.
+1. Extract all files from the LAN or demo ZIP. In the preconfigured LAN edition,
+   double-click **Start-Sig-Assist.bat** and go directly to **Find E-Rx**.
 2. To inspect a capture now, open `index.html` in Edge/Chrome. Expand **Capture
    import and diagnostics**, choose **Import HAR / log XML** in Order Queue and
    select the HAR. This requires no runtime/server
@@ -28,7 +29,7 @@ resubmit/dequeue messages, change channels, or insert anything into Framework.
    checkout, run `npm run build:demo`, then `npm run connector` with Node installed.
 4. Paste a PON into **Find E-Rx** and press Enter or click **Find E-Rx**. This is
    the only field needed. **Load recent E-Rx** needs no field at all. Both use the
-   prefilled shared connection settings.
+   automatic connection; neither requires opening Iguana or testing the connection first.
 5. Choose the correct result by drug, original directions, facility, patient
    reference, PON and source time. The incoming details and suggested SIG load
    automatically. Results are not automatically selected after a lookup, even
@@ -48,8 +49,9 @@ resubmit/dequeue messages, change channels, or insert anything into Framework.
    **Stop intake** stops the outstanding fetch/timer; Ctrl+C closes the bridge.
 
 **Live connection settings** remains available for overrides and **Fetch once**.
-Defaults are **http://iguanabalt01v:6543**, **admin / password**, and
-**MessageBroker**. Use the web management URL including its port, without
+A blank server URL uses the installed site profile. In a public demo, enter your server URL. The defaults are **Automatic site connection**, and
+**MessageBroker**. The application contains no default username or password.
+Use the web management URL including its port, without
 `/logs.html`. **After** starts at midnight of the previous calendar day on this
 computer (`YYYY/MM/DD HH:MM:SS`); **Before** is blank. These are Iguana wall-clock
 times, so adjust them if the clocks differ. **Use yesterday’s midnight** resets
@@ -150,11 +152,33 @@ is not available in this captured NewRx and is not invented.
 The bridge calls **GET `/api_query`** with `source=MessageBroker`,
 `type=info,messages,warnings,errors`, `deleted=false`, `reverse=false`, `after`
 and `limit`, plus optional `before` and `filter`. **Info must be included**.
-Authentication defaults to Iguana API username/password parameters; HTTP Basic
-is an alternate mode. Credentials stay in page memory and are excluded from
-exports. Every request supplies credentials again; the connector does not depend
-on the Iguana web UI session or its 15-minute inactivity timeout. Captured HAR
-cookies/credentials are never reused.
+On launch the connector checks access in the background with a read-only request
+for at most one log entry. It verifies the log export envelope, discards the
+response, and leaves the order queue alone. The page opens immediately. An empty
+successful export counts as access; a returned sign-in page does not.
+
+**Automatic site connection** reads `GET /login.html` and uses the form's filled
+values for the API request. It does not need a browser session. When the fields
+are filled only by JavaScript or browser autofill, the preconfigured LAN edition
+uses the site's account automatically. If the API rejects values from the form,
+the connector can retry once with the site account. That account is used only for
+the configured server origin and base path. The GitHub demo contains no account.
+Neither the credentials nor the startup check's order data appear in diagnostics.
+
+If the LAN is down, saved orders and manual translation remain available. A
+normal lookup checks access again. No technician needs to confirm a login or open
+settings. Support can inspect `connection` at `/connector/diagnostics`.
+
+For site deployment, keep a private copy of `config/iguana-site.json` outside the
+repository, adding a `fallbackCredentials` object with the site's `username` and
+`password`. The portable bridge reads `iguana-site.json` beside it; support can
+override its location with `SIG_ASSIST_IGUANA_PROFILE`. To prepare a workstation ZIP:
+
+```sh
+python scripts/package-demo.py --site-profile ../site-profile.json --output ../Sig-Assist-LAN.zip
+```
+
+API reference: https://help.interfaceware.com/v6/http-api-reference
 
 The live adapter accepts the site's observed `<export><message data="..."
 source_name="..." time_stamp="..." reference_id="..." /></export>` profile.
@@ -188,9 +212,7 @@ complete collection of a saturated historical window.
   **Revise source** to resolve the hold and require fresh review.
 - RxFill/status transactions are recorded without creating orders; prescribed
   and dispensed medication sections are kept distinct.
-- CancelRx cancels a uniquely matched local order by explicit source identity
-  or original-message reference. Unmatched/ambiguous cancellations are reported.
-  Replays never reopen cancelled orders.
+- A uniquely matched CancelRx from the same sender records an advisory and clears prior approval. Check the current DocuTrack Process folder and pending Framework order. Unmatched or conflicting identities are reported. Replays preserve technician cancellations.
 - HL7 records are classified for diagnostics and not queued by this adapter.
 
 ## Verbose diagnostic evidence

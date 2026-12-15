@@ -18,6 +18,7 @@ const launcher = path.join(folder, 'Start-Iguana-Connector.bat');
 const source = await readFile(path.join(root, 'windows-demo/Start-Iguana-Connector.bat'), 'utf8');
 const version = source.match(/set "SIG_VERSION=([\d.]+)"/)[1];
 const expectedHash = source.match(/if "%SIG_ARCH%"=="x64" set "SIG_SHA=([a-f0-9]{64})"/)[1];
+const siteProfile = { serverUrl: 'http://127.0.0.1:1', channel: 'BootstrapDemo' };
 const cachedNode = path.join(profile, 'Sig-Assist', 'runtime', `node-v${version}-win-x64`, 'node.exe');
 // Windows keys are case-insensitive. Canonicalize before overriding so Node's
 // case-variant de-duplication cannot silently select an inherited value.
@@ -50,14 +51,24 @@ async function check(file = launcher, environment = env) {
   if (result.code !== 0) throw new Error(result.output);
   return result.output;
 }
+async function stopTree(run) {
+  const killer = spawn(path.join(process.env.SystemRoot, 'System32/taskkill.exe'), ['/PID', String(run.child.pid), '/T', '/F'], { stdio: 'ignore' });
+  await new Promise(resolve => { killer.once('close', resolve); killer.once('error', resolve); });
+  await run.done;
+}
 try {
   const probe = spawnSync(process.env.ComSpec, ['/d', '/c', 'set PROCESSOR'], { env, encoding: 'utf8' });
   console.log(`Setup test architecture environment: ${probe.stdout.trim()}`);
   assert.match(probe.stdout, /PROCESSOR_ARCHITECTURE=AMD64/i);
   await mkdir(folder, { recursive: true });
   await writeFile(launcher, source);
+  await writeFile(path.join(folder, 'iguana-site.json'), JSON.stringify(siteProfile));
   await cp(path.join(root, 'scripts/iguana-bridge.mjs'), path.join(folder, 'iguana-bridge.mjs'));
   await cp(path.join(root, 'scripts/framework-desktop.mjs'), path.join(folder, 'framework-desktop.mjs'));
+  await cp(path.join(root, 'scripts/framework-erx-context.mjs'), path.join(folder, 'framework-erx-context.mjs'));
+  await cp(path.join(root, 'scripts/pilot-journal.mjs'), path.join(folder, 'pilot-journal.mjs'));
+  await cp(path.join(root, 'scripts/pilot-deidentification.mjs'), path.join(folder, 'pilot-deidentification.mjs'));
+  await cp(path.join(root, 'scripts/framework-observer.mjs'), path.join(folder, 'framework-observer.mjs'));
   await cp(path.join(root, 'windows/FrameworkDesktop.cs'), path.join(folder, 'FrameworkDesktop.cs'));
   await cp(path.join(root, 'windows-demo/index.html'), path.join(folder, 'index.html'));
 
@@ -104,7 +115,14 @@ try {
     } catch { await new Promise(resolve => setTimeout(resolve, 100)); }
   }
   assert.equal(healthy, true, live.output());
-  assert.equal(await (await fetch(`http://127.0.0.1:${port}/`)).text(), await readFile(path.join(folder, 'index.html'), 'utf8'));
+  const servedPage = await (await fetch(`http://127.0.0.1:${port}/`)).text();
+  const connectorMeta = [
+    '<meta name="sig-assist-local-connector" content="pilot-v1">',
+    `<meta name="sig-assist-iguana-server" content="${siteProfile.serverUrl}">`,
+    `<meta name="sig-assist-iguana-channel" content="${siteProfile.channel}">`,
+  ].join('');
+  assert.ok(servedPage.includes(connectorMeta));
+  assert.equal(servedPage.replace(connectorMeta, ''), await readFile(path.join(folder, 'index.html'), 'utf8'));
   console.log('PASS: downloaded runtime starts the real read-only connector and serves the portable app.');
   const duplicate = run(launcher, '--no-browser', { ...env, SIG_ASSIST_CONNECTOR_PORT: String(port) });
   duplicate.child.stdin.end('\r\n');
@@ -113,8 +131,7 @@ try {
   assert.match(reopened.output, /Reusing the matching Sig-Assist connector/);
   assert.equal((await fetch(`http://127.0.0.1:${port}/connector/health`)).status, 200);
   console.log('PASS: launching the actual BAT twice reuses the existing matching connector and preserves its origin.');
-  spawn(path.join(process.env.SystemRoot, 'System32/taskkill.exe'), ['/PID', String(live.child.pid), '/T', '/F']);
-  await live.done; live = undefined;
+  await stopTree(live); live = undefined;
 
   occupied = createHttpServer((_request, response) => response.end('Unrelated listener'));
   await new Promise(resolve => occupied.listen(0, '127.0.0.1', resolve));
@@ -133,8 +150,7 @@ try {
   assert.equal(fallbackHealth.startup.fallbackFrom, busyPort);
   assert.match(await (await fetch(fallbackUrl)).text(), /Saved browser cases belong to their original address/);
   console.log('PASS: an occupied port is handled by the actual BAT without stopping the unrelated listener; the page explains browser storage.');
-  spawn(path.join(process.env.SystemRoot, 'System32/taskkill.exe'), ['/PID', String(live.child.pid), '/T', '/F']);
-  await live.done; live = undefined;
+  await stopTree(live); live = undefined;
   await new Promise(resolve => { occupied.closeAllConnections(); occupied.close(resolve); }); occupied = undefined;
 
   // A failed verification must never create an executable cache. Change only
@@ -158,9 +174,8 @@ try {
   console.log('PASS: an unwritable user folder reports the cause and exits without elevation.');
 } finally {
   if (live) {
-    spawn(path.join(process.env.SystemRoot, 'System32/taskkill.exe'), ['/PID', String(live.child.pid), '/T', '/F']);
-    await live.done;
+    await stopTree(live);
   }
   if (occupied) await new Promise(resolve => { occupied.closeAllConnections(); occupied.close(resolve); });
-  await rm(temp, { recursive: true, force: true });
+  await rm(temp, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
 }

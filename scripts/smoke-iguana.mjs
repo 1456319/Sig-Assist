@@ -6,6 +6,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import path from 'node:path';
 import assert from 'node:assert/strict';
 import { createBridge } from './iguana-bridge.mjs';
+import { createDesktopSession } from './framework-desktop.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 // Compile trusted synthetic fixtures; never execute code from a capture.
@@ -62,31 +63,48 @@ try {
 
   let requestCount = 0; let saturated = false;
   const upstream = await listen(createServer((request, response) => {
-    assert.equal(request.method, 'GET'); assert.equal(new URL(request.url, 'http://localhost').pathname, '/api_query'); requestCount++;
+    assert.equal(request.method, 'GET');
+    const url = new URL(request.url, 'http://localhost');
+    if (url.pathname === '/login.html') {
+      response.setHeader('Content-Type', 'text/html'); response.end('<form><input name="username"><input name="password"></form>'); return;
+    }
+    assert.equal(url.pathname, '/api_query');
+    assert.equal(url.searchParams.get('username'), 'demo');
+    assert.equal(url.searchParams.get('password'), 'test-secret');
+    requestCount++;
     const entries = saturated ? 1 : 2;
     response.setHeader('Content-Type', 'application/xml');
-    response.end(attributeExport(Array.from({ length: entries }, () => ({ payload: newRx(), time: '2026-10-02 01:00:00.000' }))));
+    const payload = newRx({ directions: 'Give 1 tablet by mouth twice daily', primaryDiagnosis: 'Coronary artery disease' });
+    response.end(attributeExport(Array.from({ length: entries }, () => ({ payload, channel: 'SyntheticCable', time: '2026-10-02 01:00:00.000' }))));
   }));
-  const bridge = await listen(createBridge());
+  const siteProfile = { serverUrl: 'http://synthetic-iguana.invalid:6543', channel: 'SyntheticCable', fallbackCredentials: { username: 'demo', password: 'test-secret' } };
+  const app = createBridge({ siteProfile, fetchImpl: (url, options) => {
+    assert.equal(url.origin, siteProfile.serverUrl);
+    return fetch(new URL(url.pathname + url.search, upstream), options);
+  } });
+  const bridge = await listen(app);
+  assert.equal((await app.confirmConnection()).state, 'connected');
   const live = await browser.newContext(); const livePage = await live.newPage();
   livePage.on('pageerror', error => errors.push(error.message));
   await livePage.goto(bridge);
   await livePage.locator('#sig-assist-startup').waitFor({ state: 'hidden' });
+  await livePage.getByRole('button', { name: 'Load recent E-Rx', exact: true }).click();
+  await livePage.getByText('Search complete: 2 logs · 1 added · 1 matching. Choose a matching E‑Rx below.', { exact: true }).waitFor();
+  await livePage.locator('section[aria-label="Orders"]').getByRole('button').click();
   await livePage.getByText('Live connection settings', { exact: true }).click();
-  assert.equal(await livePage.getByLabel('Iguana base URL', { exact: true }).inputValue(), 'http://iguanabalt01v:6543');
-  assert.equal(await livePage.getByLabel('Username', { exact: true }).inputValue(), 'admin');
-  assert.equal(await livePage.getByLabel('Password', { exact: true }).inputValue(), 'password');
+  assert.equal(await livePage.getByLabel('Iguana base URL', { exact: true }).inputValue(), siteProfile.serverUrl);
+  assert.equal(await livePage.getByLabel('Channel', { exact: true }).inputValue(), siteProfile.channel);
+  assert.equal(await livePage.getByLabel('Username', { exact: true }).inputValue(), '');
+  assert.equal(await livePage.getByLabel('Password', { exact: true }).inputValue(), '');
+  assert.equal(await livePage.getByLabel('Authentication mode', { exact: true }).inputValue(), 'login-page');
   const yesterday = await livePage.evaluate(() => {
     const date = new Date(); date.setDate(date.getDate() - 1);
     return `${date.getFullYear()}/${String(date.getMonth() + 1).padStart(2, '0')}/${String(date.getDate()).padStart(2, '0')} 00:00:00`;
   });
   assert.equal(await livePage.getByLabel('After · Iguana server time', { exact: true }).inputValue(), yesterday);
-  await livePage.getByLabel('Iguana base URL', { exact: true }).fill(upstream);
-  await livePage.getByLabel('Username', { exact: true }).fill('demo');
-  await livePage.getByLabel('Password', { exact: true }).fill('test-secret');
   await livePage.getByLabel('After · Iguana server time', { exact: true }).fill('2026/10/02 00:00:00');
   await livePage.getByRole('button', { name: 'Fetch once', exact: true }).click();
-  await livePage.getByText(/Last fetch: 2 logs · 1 added · 0 need investigation/).waitFor();
+  await livePage.getByText(/Last fetch: 2 logs · 0 added · 0 need investigation/).waitFor();
   assert.equal(await livePage.locator('section[aria-label="Orders"] li').count(), 1);
   await livePage.getByText('0900, 2100', { exact: true }).waitFor();
   const liveDownloadPromise = livePage.waitForEvent('download');
@@ -100,10 +118,10 @@ try {
   await livePage.getByText('Live connection settings', { exact: true }).click();
   await livePage.getByLabel('PON, patient reference, facility or drug', { exact: true }).fill('DEMO-PON-1');
   await livePage.getByRole('button', { name: 'Find E-Rx', exact: true }).click();
-  await livePage.getByText('Search complete: 2 logs · 0 added. Choose a matching E‑Rx below.', { exact: true }).waitFor();
+  await livePage.getByText('Search complete: 2 logs · 0 added · 1 matching. Choose a matching E‑Rx below.', { exact: true }).waitFor();
   assert.equal(await livePage.getByLabel('Final SIG · editable, uppercase').count(), 0);
   await livePage.locator('section[aria-label="Orders"]').getByRole('button').click();
-  assert.equal(await livePage.getByLabel('Final SIG · editable, uppercase').inputValue(), '1T PO BID FOR EXAMPLE SYMPTOMS');
+  assert.equal(await livePage.getByLabel('Final SIG · editable, uppercase').inputValue(), '1T PO BID FCAD');
   await livePage.getByText('Live connection settings', { exact: true }).click();
   saturated = true;
   await livePage.getByLabel('Log limit · 1–5000', { exact: true }).fill('1');
@@ -111,6 +129,76 @@ try {
   await livePage.getByText('Paused: log query limit reached. Narrow the time window or increase the limit.', { exact: true }).waitFor();
   const beforeWait = requestCount; await livePage.waitForTimeout(100); assert.equal(requestCount, beforeWait);
   assert.deepEqual(errors, []);
+  // Exercise the packaged chooser through the HTTP bridge. An earlier page
+  // is full and contains an unrelated order with the site code in its PON.
+  const actions = [], windows = [];
+  // A high-volume minute can fill the two-minute retry before the
+  // incoming order. Exercise chronological truncation at the default cap.
+  const dense = Array.from({ length: 1250 }, (_, i) => ({
+    time: '2026-12-02 04:18:' + String(2 + Math.floor(i / 25)).padStart(2, '0') + '.000',
+    payload: i === 0 ? '<Message><Body><NewRx>' : 'Synthetic status',
+  }));
+  dense.push({ time: '2026-12-02 04:20:01.000', payload: newRx({ id: 'dense', pon: 'SYN-TARGET' }) });
+  const desktop = createDesktopSession({ run: async ({ action }) => {
+    actions.push(action);
+    return { ok: true, pons: [], openErxWindows: 1, diagnostics: { windows: [{
+      openErx: true, title: 'Synthetic (DEMO-SITE)',
+      controls: [
+        ['MessageReceivedTextbox', '12/2/2026 4:20:01 AM'], ['MessageReceivedTextbox', '12/02/2026 04:20:01'],
+        ['MessageTypeTextbox', 'New Prescription Request'], ['CurrentFolder', 'Process - 03'],
+      ].map(([name, value]) => ({ name, value, inOpenErx: true })),
+    }] } };
+  } });
+  const recoveryBridge = await listen(createBridge({ siteProfile, desktop, fetchImpl: async url => {
+    if (url.pathname === '/login.html') return new Response('<form><input name="username"><input name="password"></form>', { headers: { 'content-type': 'text/html' } });
+    const params = url.searchParams;
+    windows.push([url.pathname, params.get('after'), params.get('before'), params.get('limit'), params.get('filter')]);
+    const batch = params.get('limit') === '1000' ? dense.filter(item => {
+      const stamp = item.time.replace(/-/g, '/');
+      return stamp >= params.get('after') && stamp < params.get('before');
+    }).slice(0, 1000) : windows.length === 1 ? [
+      { payload: newRx({ id: 'far', pon: 'SYN-FAR' }), time: '2026-12-02 04:09:00.000' },
+      { payload: newRx({ id: 'wrong', pon: 'DEMO-SITE-IN-PON' }).replace('>DEMO-SITE<', '>OTHER-SITE<'), time: '2026-12-02 04:11:00.000' },
+    ] : [{ payload: newRx({ id: 'near', pon: 'SYN-NEAR' }), time: '2026-12-02 04:20:00.750' }];
+    return new Response(attributeExport(batch.map(item => ({ ...item, channel: siteProfile.channel }))), { headers: { 'content-type': 'application/xml' } });
+  } }));
+  const recoveryPage = await browser.newPage({ timezoneId: 'America/Los_Angeles' });
+  recoveryPage.on('pageerror', error => errors.push(error.message));
+  await recoveryPage.goto(recoveryBridge);
+  await recoveryPage.getByText('Live connection settings', { exact: true }).click();
+  await recoveryPage.getByLabel(/Log limit/).fill('2');
+  await recoveryPage.getByRole('button', { name: 'Detect open E-Rx' }).click();
+  await recoveryPage.getByText(/results may be incomplete/i).waitFor();
+  assert.deepEqual(windows, [
+    ['/api_query', '2026/12/02 04:05:01', '2026/12/02 04:35:01', '2', null],
+    ['/api_query', '2026/12/02 04:18:01', '2026/12/02 04:22:01', '2', null],
+  ]);
+  const cards = await recoveryPage.getByRole('region', { name: 'Orders' }).getByRole('button').allTextContents();
+  assert.equal(cards.length, 2);
+  assert.match(cards[0], /SYN-NEAR.*04:20:00\.750/);
+  assert.match(cards[1], /SYN-FAR/);
+  assert.equal(await recoveryPage.getByLabel('Final SIG · editable, uppercase').count(), 0);
+  await recoveryPage.getByLabel(/Log limit/).fill('1000');
+  await recoveryPage.getByRole('button', { name: 'Detect open E-Rx' }).click();
+  await recoveryPage.getByText('SYN-TARGET', { exact: true }).waitFor();
+  assert.equal(windows.length, 7);
+  assert.deepEqual(windows[4], ['/api_query', '2026/12/02 04:19:51', '2026/12/02 04:20:11', '1000', null]);
+  assert.match(await recoveryPage.getByRole('alert').filter({ hasText: 'Unreadable messages' }).innerText(), /Unreadable messages 1 · Other holds 0/);
+  assert.equal(await recoveryPage.getByRole('region', { name: 'Orders' }).getByRole('button').count(), 1);
+  assert.equal(await recoveryPage.getByLabel('Final SIG · editable, uppercase').count(), 0);
+  await recoveryPage.getByText('Capture import and diagnostics', { exact: true }).click();
+  const searchExport = recoveryPage.waitForEvent('download');
+  await recoveryPage.getByRole('button', { name: 'Export connector diagnostics', exact: true }).click();
+  const report = JSON.parse(await readFile(await (await searchExport).path(), 'utf8'));
+  const lookup = report.events.filter(e => e.stage === 'lookup.results').at(-1).details;
+  assert.equal(lookup.requests, 5);
+  assert.equal(lookup.cappedPages, 3);
+  assert.equal(lookup.overlaps, 2000);
+  assert.equal(report.summary.unreadableMessages, 1);
+  assert.deepEqual(actions, ['detect', 'detect']);
+  assert.deepEqual(errors, []);
+  await recoveryPage.close();
+  console.log('Hidden grid recovery passed through the packaged page and connector with technician selection pending.');
   // The independent panel must work when the compiled app never mounts. A HAR
   // captured after navigation cannot supply these missing startup exceptions.
   const portableHtml = await readFile(path.join(root, 'windows-demo/index.html'), 'utf8');

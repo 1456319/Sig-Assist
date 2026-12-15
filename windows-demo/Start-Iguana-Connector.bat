@@ -1,5 +1,5 @@
 @echo off
-setlocal DisableDelayedExpansion
+setlocal EnableExtensions DisableDelayedExpansion
 title Sig-Assist Read-Only Iguana Connector
 pushd "%~dp0" || goto folder_error
 set "SIG_NODE="
@@ -68,6 +68,12 @@ if not defined SIG_NODE goto runtime_error
 echo Using Node.js: "%SIG_NODE%"
 "%SIG_NODE%" --version
 if /i "%~1"=="--check" goto check_ok
+if exist "%~dp0..\package.json" if exist "%~dp0..\scripts\build-identity.mjs" call :ensure_source_build
+if not exist "%~dp0index.html" if exist "%~dp0Sig-Assist-Windows-Demo.zip" (
+    echo Restoring prebuilt index.html from Sig-Assist-Windows-Demo.zip...
+    tar.exe -xf "%~dp0Sig-Assist-Windows-Demo.zip" index.html >nul 2>nul
+)
+set "SIG_ASSIST_HTML_PATH=%~dp0index.html"
 set "SIG_BRIDGE=%~dp0iguana-bridge.mjs"
 if not exist "%SIG_BRIDGE%" set "SIG_BRIDGE=%~dp0..\scripts\iguana-bridge.mjs"
 if not exist "%SIG_BRIDGE%" goto missing_bridge
@@ -75,9 +81,27 @@ if not exist "%SIG_BRIDGE%" goto missing_bridge
 set "SIG_EXIT=%ERRORLEVEL%"
 popd
 echo.
+if "%SIG_ASSIST_BACKGROUND%"=="1" if "%SIG_EXIT%"=="0" exit /b 0
 echo Connector command finished. See the address or error above.
 pause
 exit /b %SIG_EXIT%
+
+:ensure_source_build
+"%SIG_NODE%" "%~dp0..\scripts\build-identity.mjs" >nul 2>nul
+if not errorlevel 1 exit /b 0
+set "SIG_NPM="
+for %%I in ("%SIG_NODE%") do if exist "%%~dpInpm.cmd" set "SIG_NPM=%%~dpInpm.cmd"
+if not defined SIG_NPM for /f "delims=" %%N in ('where npm.cmd 2^>nul') do if not defined SIG_NPM set "SIG_NPM=%%N"
+if not defined SIG_NPM exit /b 0
+echo Source changes detected. Rebuilding offline Sig-Assist page...
+pushd "%~dp0.." || exit /b 0
+if not exist "node_modules\.package-lock.json" (
+    echo Installing locked dependencies...
+    call "%SIG_NPM%" ci
+)
+call "%SIG_NPM%" run build:demo
+popd
+exit /b 0
 
 :try_node
 if defined SIG_NODE exit /b 0

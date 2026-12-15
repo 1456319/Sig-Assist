@@ -46,6 +46,41 @@ try {
   const triage = await launch('triage', 'triage');
   const queueOnly = await run({ action: 'detect' });
   assert.equal(queueOnly.openErxWindows, 0); assert.deepEqual(queueOnly.pons, [], summary(queueOnly));
+  // The fixture uses nested WPF captions and no automation ID on the three
+  // wizard buttons, as in the installed provider. No production app is used.
+  for (const mode of ['phase-denial', 'phase-disabled', 'phase-control', 'phase-overlay', 'phase-late', 'phase-indexed', 'phase-shell', 'phase-wrong', 'phase-advance', 'phase-stuck']) {
+    const fixture = await launch(mode, 'open', mode);
+    const detected = await run({ action: 'detect', armQueue: true });
+    assert.equal(detected.entryWindow.pid, fixture.app.pid);
+    assert.equal(detected.pon, 'SYNTHETIC-OPEN');
+    const clicks = () => readFile(path.join(fixture.dir, 'invocations'), 'utf8');
+    await assert.rejects(clicks());
+    if (['phase-advance', 'phase-stuck', 'phase-indexed', 'phase-shell', 'phase-wrong', 'phase-late'].includes(mode)) {
+      assert.ok(detected.queueBinding, mode + ' binding ' + summary(detected));
+      const input = { action: 'process-request', queueBinding: detected.queueBinding, entryWindow: detected.entryWindow };
+      const changed = await run({ ...input, queueBinding: { ...input.queueBinding, messageId: 'OTHER' } });
+      assert.equal(changed.attempted, false);
+      await assert.rejects(clicks());
+      if (mode === 'phase-late') {
+        await writeFile(path.join(fixture.dir, 'mutate'), 'yes');
+        assert.equal((await run(input)).attempted, false);
+        await assert.rejects(clicks());
+        await stop(fixture.app); continue;
+      }
+      const result = await run(input);
+      assert.equal(result.attempted, true, JSON.stringify(result));
+      if (['phase-advance', 'phase-indexed', 'phase-shell'].includes(mode)) {
+        assert.equal(result.verified, true);
+        assert.equal(result.page, 'patient_selection');
+        assert.equal((await run(input)).attempted, false);
+      } else {
+        assert.equal(result.uncertain, true); assert.equal(result.ok, false);
+      }
+      assert.equal(await clicks(), 'BackButton\n');
+    } else assert.equal(detected.queueBinding, null);
+    await stop(fixture.app);
+  }
+  console.log('Phase 1 passed: denial, disabled, EPCS, changed message, single Invoke, readback and unconfirmed response.');
   let opened = await launch('opened', 'open');
   const direct = await run({ action: 'detect' });
   assert.equal(direct.ok, true, summary(direct)); assert.equal(direct.instances, 1, summary(direct));
@@ -56,6 +91,8 @@ try {
   assert.equal(grid.initialRows, 30); assert.equal(grid.rowCount, 80); assert.equal(grid.complete, false); assert.equal(grid.pages, 0, summary(direct));
   assert.ok(grid.rows.some(r => r.index === 67 && r.value === 'SYNTHETIC-OPEN'));
   assert.equal(grid.ponFound, true); assert.equal(grid.stopReason, 'pon-found'); assert.equal(grid.rows.length, 68);
+  assert.equal(grid.gridSweepRowsAttempted, 68);
+  assert.match(grid.method, /\+ GridPattern/);
   assert.equal(grid.reviewPosition, 'unchanged'); assert.equal(grid.anchorVisible, false);
   assert.equal((await readFile(path.join(opened.dir, 'state'), 'utf8')).split(',')[1], '0');
   assert.ok(!direct.warnings.some(w => w.includes('could not be read')));
@@ -87,7 +124,7 @@ try {
   assert.equal(wrongStart.ok, false); assert.equal(wrongStart.windowSelectionRequired, true); assert.equal(wrongStart.diagnostics.windowsScanned, 0);
   // Even after another open E-Rx comes to the front, sends inspect only their
   // previously chosen destination window and do not change the entry selection.
-  const sent = await run({ action: 'send', expected: scrolled, field: 'sig', value: 'TECHNICIAN APPROVED' });
+  const sent = await run({ action: 'send', expected: scrolled, pon: scrolled.pon, field: 'sig', value: 'TECHNICIAN APPROVED' });
   assert.equal(sent.verified, true, summary(sent));
   assert.equal(await readFile(path.join(second.dir, 'state'), 'utf8'), secondBefore);
   await stop(opened.app);
@@ -120,6 +157,22 @@ try {
   const indexedGrid = indexedVisible.diagnostics.windows.find(w => w.openErx).grids[0];
   assert.equal(indexedGrid.initialRows, 0);
   assert.ok(indexedGrid.viewports.some(v => v.view === 'indexed-viewport' && v.rows > 0));
+  await stop(opened.app); opened = await launch('interior-only', 'open', 'interior-only');
+  const interior = await run({ action: 'detect' });
+  const interiorGrid = interior.diagnostics.windows.find(w => w.openErx).grids[0];
+  assert.equal(interiorGrid.initialRows, 0);
+  assert.equal(interiorGrid.rowCount, 127);
+  assert.equal(interiorGrid.gridSweepRowsAttempted, 3);
+  assert.equal(interiorGrid.stopReason, 'pon-found', summary(interior));
+  assert.deepEqual(interior.pons, ['SYNTHETIC-OPEN']);
+  assert.ok(interiorGrid.viewports.some(v => v.view === 'indexed-viewport' && v.visibleRows.includes(64)));
+  await stop(opened.app); opened = await launch('stale-page', 'open', 'stale-page');
+  const stale = await run({ action: 'detect' });
+  const staleGrid = stale.diagnostics.windows.find(w => w.openErx).grids[0];
+  assert.equal(staleGrid.initialRows, 30, summary(stale));
+  assert.ok(staleGrid.staleGridPages > 0, summary(stale));
+  assert.deepEqual(stale.pons, ['SYNTHETIC-OPEN'], summary(stale));
+  assert.ok(staleGrid.viewports.some(v => v.view === 'indexed-viewport' && v.visibleRows.includes(40)), summary(stale));
   for (const mode of ['point-only', 'point-narrow']) {
     await stop(opened.app); opened = await launch(mode, 'open', mode);
     const pointed = await run({ action: 'detect' });
@@ -130,11 +183,25 @@ try {
     assert.ok(pointGrid.viewports.some(v => v.view === 'point' && v.rows > 0), summary(pointed));
     assert.equal(pointGrid.ponFound, true); assert.equal(pointGrid.reviewPosition, 'unchanged');
   }
+  await stop(opened.app); opened = await launch('zero-count', 'open', 'zero-count');
+  const zero = await run({ action: 'detect' });
+  const zeroGrid = zero.diagnostics.windows.find(w => w.openErx).grids[0];
+  assert.deepEqual(zero.pons, [], summary(zero));
+  assert.equal(zeroGrid.rowCount, 0);
+  assert.equal(zeroGrid.columnCount, 2);
+  assert.equal(zeroGrid.complete, false);
+  assert.equal(zeroGrid.stopReason, 'provider-or-scan-limit');
+  assert.equal(zeroGrid.gridSweepRowsAttempted, 0);
+  assert.doesNotMatch(zeroGrid.method, /\+ GridPattern/);
+  assert.ok(zero.warnings.some(w => w.startsWith('The PON could not be read')), summary(zero));
+  assert.deepEqual((await readFile(path.join(opened.dir, 'state'), 'utf8')).split(',').slice(1), ['0', '0']);
   await stop(opened.app); opened = await launch('empty-provider', 'open', 'empty');
   const empty = await run({ action: 'detect' });
   const emptyGrid = empty.diagnostics.windows.find(w => w.openErx).grids[0];
   assert.deepEqual(empty.pons, []); assert.equal(emptyGrid.complete, false); assert.equal(emptyGrid.ponFound, false);
   assert.equal(emptyGrid.rows.length, 0); assert.ok(emptyGrid.nullCells > 0);
+  assert.equal(emptyGrid.gridSweepRowsAttempted, 3, summary(empty));
+  assert.ok(emptyGrid.rowFailures >= 3); // Also includes viewport errors.
   assert.ok(emptyGrid.viewports.some(v => v.view === 'raw' && v.sample.length > 0));
   assert.ok(emptyGrid.viewports.some(v => v.view === 'point' && v.rows === 0));
   assert.ok(emptyGrid.issues.every(issue => !issue.includes('NullReferenceException')));

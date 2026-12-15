@@ -5,7 +5,7 @@ import { readFile } from 'node:fs/promises';
 import { ReviewContext } from '../src/hooks/use-review-session';
 import { OrderQueueView } from '../src/components/OrderQueueView';
 import type { QueueOrder } from '../src/lib/orderQueue';
-import { attributeExport, fourLogHar, newRx, escapeXml } from './iguanaFixtures';
+import { attributeExport, fourLogHar, newRx, escapeXml, twoInstructionNewRx } from './iguanaFixtures';
 import { daysAgoMidnight, yesterdayMidnight } from '../src/lib/iguana/config';
 
 function Harness() {
@@ -21,6 +21,56 @@ beforeEach(() => { localStorage.clear(); });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
 describe('connector through queue UI', () => {
+  it.each([
+    ['Give 1 tablet by mouth twice daily', '1T PO BID FCAD', true],
+    ['Give 1 tablet by mouth twice daily for pain', '1T PO BID FPAIN', false],
+  ])('uses the matched NewRx diagnosis only for directions without an indication: %s', async (directions, expected, added) => {
+    const pon = 'SYN-DIAGNOSIS';
+    const payload = newRx({ pon, directions, primaryDiagnosis: 'Atherosclerotic heart disease of native coronary artery without angina pectoris' });
+    const fetcher = vi.fn().mockImplementation(async (url: string) => new Response(JSON.stringify(
+      url.endsWith('/detect') ? { ok: true, pon } : { ok: true, status: 200, body: attributeExport([{ payload }]) }
+    ), { headers: { 'content-type': 'application/json' } }));
+    vi.stubGlobal('fetch', fetcher);
+    render(<Harness />);
+    fireEvent.click(screen.getByRole('button', { name: 'Detect open E-Rx' }));
+    await screen.findByText('Search complete: 1 logs · 1 added · 1 matching. Choose a matching E‑Rx below.');
+    fireEvent.click(within(screen.getByRole('region', { name: 'Orders' })).getByRole('button'));
+    const draft = await screen.findByLabelText('Final SIG · editable, uppercase') as HTMLTextAreaElement;
+    expect(draft.value).toBe(expected);
+    expect(screen.getAllByText(directions).length).toBeGreaterThan(0);
+    expect(!!screen.queryByText(/\[Primary Diagnosis Added to SIG\]/)).toBe(added);
+    expect(fetcher).toHaveBeenCalledTimes(2);
+  });
+
+  it('shows a verified structured split after Iguana lookup and requires separate part approvals', async () => {
+    const payload = twoInstructionNewRx().replace('</MedicationPrescribed>',
+      '<Quantity><Value>90</Value></Quantity><DaysSupply>30</DaysSupply></MedicationPrescribed>');
+    const fetcher = vi.fn().mockImplementation(async (url: string) => new Response(JSON.stringify(
+      url.endsWith('/entry-fields') ? { ok: true, pon: 'DEMO-PON-1', token: 'local-fixture',
+        draftReady: true, fields: { quantity: { label: 'Quantity', currentValue: '' }, daysSupply: { label: 'Days supply', currentValue: '' } } }
+      : { ok: true, status: 200, body: attributeExport([{ payload }]) },
+    ), { headers: { 'content-type': 'application/json' } }));
+    vi.stubGlobal('fetch', fetcher);
+    render(<Harness />);
+    const search = screen.getByLabelText('PON, patient reference, facility or drug');
+    fireEvent.change(search, { target: { value: 'DEMO-PON-1' } });
+    fireEvent.submit(search.closest('form')!);
+    await screen.findByText('Search complete: 1 logs · 1 added · 1 matching. Choose a matching E‑Rx below.');
+    fireEvent.click(within(screen.getByRole('region', { name: 'Orders' })).getByRole('button'));
+
+    expect(screen.getByText(/Split Suggested from E-Rx Instructions/)).toBeTruthy();
+    const drafts = screen.getAllByRole('textbox', { name: /Draft SIG/ }) as HTMLTextAreaElement[];
+    expect(drafts.map(draft => draft.value)).toEqual(['1T PO QAM', '2T (1MG) PO QD IN THE AFTERNOON']);
+    const buttons = screen.getAllByRole('button', { name: /Copy reviewed SIG/i }) as HTMLButtonElement[];
+    expect(buttons.map(button => button.disabled)).toEqual([true, true]);
+    fireEvent.click(screen.getAllByRole('checkbox', { name: 'Reviewed and approved for FrameworkLTC' })[0]);
+    expect(buttons.map(button => button.disabled)).toEqual([false, true]);
+    fireEvent.click(screen.getByRole('button', { name: 'Read Rx Entry fields' }));
+    await screen.findByText('Enter only the values you want to replace.');
+    expect(screen.queryByRole('button', { name: 'Load incoming E-Rx values' })).toBeNull();
+    expect(fetcher).toHaveBeenCalledTimes(2);
+  });
+
   it('preserves a compound PON through detection, lookup, review and approved transfer', async () => {
     const pon = '123456789:0000123456';
     const detected = { ok: true, pon, token: 'opaque-test-token', expiresAt: Date.now() + 300000, fields: { sig: { label: 'SIG', currentValue: 'OLD' } } };
@@ -31,7 +81,7 @@ describe('connector through queue UI', () => {
     vi.stubGlobal('fetch', fetcher);
     render(<Harness />);
     fireEvent.click(screen.getByRole('button', { name: 'Detect open E-Rx' }));
-    await screen.findByText('Search complete: 1 logs · 1 added. Choose a matching E‑Rx below.');
+    await screen.findByText('Search complete: 1 logs · 1 added · 1 matching. Choose a matching E‑Rx below.');
     expect((screen.getByLabelText('PON, patient reference, facility or drug') as HTMLInputElement).value).toBe(pon);
     expect(JSON.parse(fetcher.mock.calls[1][1].body).filter).toBe(pon);
     expect(screen.queryByLabelText('Final SIG · editable, uppercase')).toBeNull();
@@ -64,7 +114,7 @@ describe('connector through queue UI', () => {
     expect(screen.getByText('Live connection settings').closest('details')?.open).toBe(false);
     fireEvent.change(search, { target: { value: ' 12345 ' } });
     fireEvent.submit(search.closest('form')!);
-    await screen.findByText('Search complete: 2 logs · 2 added. Choose a matching E‑Rx below.');
+    await screen.findByText('Search complete: 2 logs · 2 added · 2 matching. Choose a matching E‑Rx below.');
     expect(JSON.parse(fetcher.mock.calls[0][1].body)).toMatchObject({ filter: '12345', serverUrl: 'http://iguanabalt01v:6543', after: yesterdayMidnight(), before: '' });
     const candidates = within(screen.getByRole('region', { name: 'Orders' }));
     expect(candidates.getAllByRole('button')).toHaveLength(2);
@@ -87,7 +137,7 @@ describe('connector through queue UI', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Find E-Rx', exact: true }));
     await screen.findByText('No matching orders are loaded for the current time window.');
     fireEvent.click(screen.getByRole('button', { name: 'Search the last 7 days' }));
-    await screen.findByText('Search complete: 1 logs · 1 added. Choose a matching E‑Rx below.');
+    await screen.findByText('Search complete: 1 logs · 1 added · 1 matching. Choose a matching E‑Rx below.');
     expect(JSON.parse(fetcher.mock.calls[1][1].body)).toMatchObject({ after: daysAgoMidnight(7), filter: 'DEMO-PON-1', before: '' });
     fireEvent.click(screen.getByRole('button', { name: 'Start polling' }));
     await waitFor(() => expect(fetcher).toHaveBeenCalledTimes(3));
@@ -115,9 +165,13 @@ describe('connector through queue UI', () => {
     render(<Harness />);
     fireEvent.click(screen.getByText('Live connection settings'));
     expect((screen.getByLabelText('After · Iguana server time') as HTMLInputElement).value).toBe(yesterdayMidnight());
+    expect((screen.getByLabelText('Iguana base URL') as HTMLInputElement).value).toBe('http://iguanabalt01v:6543');
+    expect((screen.getByLabelText('Authentication mode') as HTMLSelectElement).value).toBe('login-page');
+    expect((screen.getByLabelText('Username') as HTMLInputElement).disabled).toBe(false);
+    expect((screen.getByLabelText('Password') as HTMLInputElement).disabled).toBe(false);
     fireEvent.click(screen.getByRole('button', { name: 'Fetch once', exact: true }));
     await screen.findByText('Last fetch: 2 logs · 1 added · 0 need investigation');
-    expect(JSON.parse(fetcher.mock.calls[0][1].body)).toMatchObject({ serverUrl: 'http://iguanabalt01v:6543', username: 'admin', password: 'password', after: yesterdayMidnight(), before: '' });
+    expect(JSON.parse(fetcher.mock.calls[0][1].body)).toMatchObject({ serverUrl: 'http://iguanabalt01v:6543', username: '', password: '', authMode: 'login-page', after: yesterdayMidnight(), before: '' });
     const draft = screen.getByLabelText('Final SIG · editable, uppercase') as HTMLTextAreaElement;
     fireEvent.change(draft, { target: { value: 'TECHNICIAN CORRECTION' } });
     fireEvent.click(screen.getByRole('button', { name: 'Fetch once', exact: true }));
@@ -128,6 +182,9 @@ describe('connector through queue UI', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Use yesterday’s midnight' }));
     expect((screen.getByLabelText('After · Iguana server time') as HTMLInputElement).value).toBe(yesterdayMidnight());
     expect((screen.getByLabelText('Before · optional server time') as HTMLInputElement).value).toBe('');
+    fireEvent.change(screen.getByLabelText('Username'), { target: { value: 'tech-user' } });
+    expect((screen.getByLabelText('Authentication mode') as HTMLSelectElement).value).toBe('parameters');
+    expect((screen.getByLabelText('Username') as HTMLInputElement).value).toBe('tech-user');
   });
   it('populates the queue from four HAR details and preserves a technician correction on reimport', async () => {
     // Local optional validation reads the authorized capture without copying it into the repo.

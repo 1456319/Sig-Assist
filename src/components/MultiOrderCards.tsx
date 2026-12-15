@@ -1,14 +1,19 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { SubOrderResult } from '../lib/clinical/types';
 import { AbnormalityBanner } from './AbnormalityBanner';
 import { Copy, Check } from 'lucide-react';
 import { toast } from 'sonner';
 import { useReviewSession } from '../hooks/use-review-session';
-import { copyBlockReason, reviewStamp } from '../lib/reviewPolicy';
+import { copyBlockReason, currentScaleBudget, reviewStamp } from '../lib/reviewPolicy';
 import { traceLogger } from '../lib/diagnostics/traceLogger';
+import { TranslationRating, captureFeedbackCorrection } from './TranslationRating';
+import type { TranslationFeedbackSnapshot } from '../lib/translationFeedbackModel';
 
 export interface MultiOrderCardsProps {
+  ratingSource?: Omit<TranslationFeedbackSnapshot, 'presentedSig' | 'currentDraft' | 'partId'>;
   primarySig?: string;
+  originalDirections?: string;
+  drugName?: string;
   subOrders: SubOrderResult[];
   unavailable?: boolean;
   traceId?: string;
@@ -21,6 +26,8 @@ export interface MultiOrderCardsProps {
 
 export const MultiOrderCards: React.FC<MultiOrderCardsProps> = ({
   primarySig,
+  originalDirections = '',
+  drugName = '',
   subOrders,
   unavailable = false,
   traceId,
@@ -29,6 +36,7 @@ export const MultiOrderCards: React.FC<MultiOrderCardsProps> = ({
   onDraftChange,
   onApprovalChange,
   onCopySubOrder,
+  ratingSource,
 }) => {
   const [drafts, setDrafts] = useState<Record<string, string>>(() => {
     const initial: Record<string, string> = {};
@@ -42,8 +50,15 @@ export const MultiOrderCards: React.FC<MultiOrderCardsProps> = ({
     return initialApprovals ? { ...initialApprovals } : {};
   });
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const draftRefs = useRef<Record<string, HTMLTextAreaElement | null>>({});
+  const selectDraft = (id: string) => {
+    draftRefs.current[id]?.focus();
+    draftRefs.current[id]?.select();
+  };
 
   const { exclusions, policyRevision } = useReviewSession();
+  const enteredParts = subOrders.map(sub => drafts[sub.id] ?? sub.suggestedSig);
+  const budget = currentScaleBudget(originalDirections, drugName, [primarySig || '', ...subOrders.map(sub => sub.suggestedSig)], enteredParts);
 
   React.useEffect(() => {
     if (unavailable) {
@@ -95,7 +110,7 @@ export const MultiOrderCards: React.FC<MultiOrderCardsProps> = ({
     const approvedStamp = approvals[subOrder.id];
     if (!approvedStamp || !draftSig.trim()) return;
 
-    const blockReason = copyBlockReason(subOrder.suggestedSig, draftSig, exclusions, approvedStamp, unavailable, policyRevision);
+    const blockReason = copyBlockReason(subOrder.suggestedSig, draftSig, exclusions, approvedStamp, unavailable, policyRevision, budget);
     if (blockReason) {
       traceLogger.warn('ui', 'MultiOrderCards', 'Clipboard copy blocked by review policy', { subOrderId: subOrder.id, blockReason }, undefined, traceId);
       toast.error(blockReason);
@@ -105,6 +120,7 @@ export const MultiOrderCards: React.FC<MultiOrderCardsProps> = ({
     try {
       if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
         await navigator.clipboard.writeText(draftSig);
+        if (ratingSource) captureFeedbackCorrection({ ...ratingSource, partId: subOrder.id, presentedSig: subOrder.suggestedSig, currentDraft: draftSig }, draftSig);
         traceLogger.info('ui', 'MultiOrderCards', 'Copied sub-order Sig to clipboard', {
           subOrderId: subOrder.id,
           label: subOrder.label,
@@ -120,12 +136,14 @@ export const MultiOrderCards: React.FC<MultiOrderCardsProps> = ({
         }, 2000);
       } else {
         traceLogger.warn('ui', 'MultiOrderCards', 'Clipboard API unavailable or denied', { subOrderId: subOrder.id }, undefined, traceId);
-        toast.error('Clipboard access denied or unavailable. Please copy manually.');
+        selectDraft(subOrder.id);
+        toast.error('Clipboard unavailable. The final SIG is selected; press Ctrl+C to copy it.');
       }
     } catch (err: unknown) {
       const errMsg = err instanceof Error ? err.message : String(err);
       traceLogger.error('ui', 'MultiOrderCards', 'Clipboard copy failed', { subOrderId: subOrder.id }, { name: 'ClipboardError', message: errMsg }, traceId);
-      toast.error('Clipboard copy failed. Please copy manually.');
+      selectDraft(subOrder.id);
+      toast.error('Clipboard unavailable. The final SIG is selected; press Ctrl+C to copy it.');
     }
   };
 
@@ -148,17 +166,19 @@ export const MultiOrderCards: React.FC<MultiOrderCardsProps> = ({
         </div>
       )}
 
-      <div className="rounded-md border border-amber-200 bg-amber-50/50 p-3 text-xs text-amber-900 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-200">
-        <span className="font-semibold">Paxit Multi-Order Requirement:</span>
+      {budget ? <div className="rounded-md border border-amber-400 p-3 text-sm" role={budget.overLimit ? 'alert' : 'status'}>
+        <strong>Shared sliding-scale SIG budget: {budget.estimatedExpandedLength} / 199 estimated expanded characters ({budget.rawLength} typed).</strong>
+        <p>All entered SIG parts count together. The unified preview is not counted twice. {budget.overLimit ? 'The current group exceeds the budget. Condense the editable parts without losing instructions, then review again.' : 'Review every part together before entry.'}</p>
+      </div> : <div className="rounded-md border border-amber-200 bg-amber-50/50 p-3 text-xs text-amber-900 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-200">
         <p className="mt-0.5 text-slate-600 dark:text-slate-400">
-          Paxit oral solids cannot have split SIGs on a single order. This medication must be entered into FrameworkLTC as separate orders (Order 1 of 2, Order 2 of 2) for automated pouch packaging. Review and copy each order card individually.
+          Review and copy each of the {subOrders.length} order cards individually. Match each card to its intended entry in FrameworkLTC.
         </p>
-      </div>
+      </div>}
 
       {subOrders.map((subOrder) => {
         const draftSig = drafts[subOrder.id] ?? subOrder.suggestedSig;
         const approved = approvals[subOrder.id];
-        const blockReason = copyBlockReason(subOrder.suggestedSig, draftSig, exclusions, approved, unavailable, policyRevision);
+        const blockReason = copyBlockReason(subOrder.suggestedSig, draftSig, exclusions, approved, unavailable, policyRevision, budget);
         const isReviewed = Boolean(approved && !blockReason);
         const isCopied = copiedId === subOrder.id;
 
@@ -180,7 +200,7 @@ export const MultiOrderCards: React.FC<MultiOrderCardsProps> = ({
             </div>
 
             {subOrder.abnormalities && subOrder.abnormalities.length > 0 && (
-              <AbnormalityBanner findings={subOrder.abnormalities} />
+              <AbnormalityBanner findings={subOrder.abnormalities} liveScaleBudget={!!budget} />
             )}
 
             <div>
@@ -191,6 +211,7 @@ export const MultiOrderCards: React.FC<MultiOrderCardsProps> = ({
                 {`Draft SIG (${subOrder.label}) · editable, uppercase`}
               </label>
               <textarea
+                ref={(element) => { draftRefs.current[subOrder.id] = element; }}
                 id={`draft-sig-${subOrder.id}`}
                 rows={2}
                 disabled={unavailable}
@@ -198,6 +219,9 @@ export const MultiOrderCards: React.FC<MultiOrderCardsProps> = ({
                 value={draftSig}
                 onChange={(e) => handleDraftChange(subOrder.id, e.target.value)}
               />
+              <p className={`mt-1 text-xs ${draftSig.length > 199 ? 'text-destructive font-semibold' : 'text-muted-foreground'}`}>{draftSig.length} / 199 characters{draftSig.length > 199 ? ' · over the Framework SIG limit; edit before sending' : ''}</p>
+              {ratingSource && <TranslationRating input={{ ...ratingSource, partId: subOrder.id, presentedSig: subOrder.suggestedSig, currentDraft: draftSig }} disabled={unavailable} />}
+              <button type="button" className="mt-1 text-xs underline disabled:opacity-40" disabled={unavailable || !draftSig.trim()} onClick={() => selectDraft(subOrder.id)}>Select final SIG ({subOrder.label})</button>
             </div>
 
             <div className="flex items-center gap-2">
@@ -205,7 +229,7 @@ export const MultiOrderCards: React.FC<MultiOrderCardsProps> = ({
                 type="checkbox"
                 id={`review-check-${subOrder.id}`}
                 checked={isReviewed && !unavailable}
-                disabled={unavailable}
+                disabled={unavailable || budget?.overLimit}
                 onChange={(e) => handleReviewToggle(subOrder.id, e.target.checked)}
                 className="rounded border-border disabled:opacity-50 disabled:cursor-not-allowed"
               />

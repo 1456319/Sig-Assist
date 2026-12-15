@@ -1,10 +1,13 @@
+v0.1.5 — For the Richmond E-DC list, run the Windows connector and see DOCUTRACK-EDC.md.
+
 SIG-ASSIST BROWSER DEMO
 
 FRAMEWORK DESKTOP PILOT
 Run Start-Iguana-Connector.bat in the same Windows/Citrix session as Framework.
 Detect open E-Rx fills the search when Framework exposes its PON. Select the
 matching order, review the SIG and administration times, and approve it.
-Multiple PONs show a warning; approved sending remains available. If needed,
+Direct Send requires one matching PON. Use reviewed Copy for manual entry if the
+destination cannot be verified. If needed,
 use Choose Framework SIG field and click the destination within eight seconds. Verify Preview Sig and
 save in Framework. No prescription is saved or submitted by Sig-Assist.
 Actual Framework screen compatibility needs an on-site check. If unavailable,
@@ -13,7 +16,7 @@ See FRAMEWORK-DESKTOP.md for setup, supported fields and current limitations.
 
 1. Extract ALL files from Sig-Assist-Windows-Demo.zip to a folder.
 2. Open index.html directly in Microsoft Edge or Google Chrome.
-   Alternatively, double-click Start-Sig-Assist.bat to open your default browser.
+   In the GitHub demo, double-click Start-Sig-Assist.bat to open your default browser.
    The launcher exits after opening the page; no console needs to stay open.
    Start-Sig-Assist.cmd is the same browser launcher under the older file name.
    The current ZIP replaces the old CMD that required PowerShell.
@@ -53,8 +56,8 @@ requires internet; later launches reuse the cached runtime. If setup fails,
 the console prints the cause and the location of node-setup.log.
 Keep its console open and use the localhost
 page it opens. Live connection settings are prefilled with:
-  Iguana base URL: http://iguanabalt01v:6543
-  Username: admin    Password: password    Channel: MessageBroker
+  Iguana base URL: enter your server URL or leave blank to use an installed site profile
+  Authentication: Automatic site connection    Channel: MessageBroker
   After: yesterday at 00:00:00 on this computer    Before: blank
 Paste a PON into Find E-Rx and press Enter. Choose the matching drug/order from
 the results; incoming details and the suggested SIG fill automatically.
@@ -62,10 +65,14 @@ Load recent E-Rx needs no fields. Search the last 7 days is offered when there
 are no matches. The same box filters saved orders by PON, patient reference,
 facility or drug. The manual order form is optional and starts collapsed.
 Adjust the time in Live connection settings if Iguana uses a different clock.
-Start polling after the first test succeeds. New arrivals keep your current
-selection and draft. Each fetch
-supplies credentials again, independently of the web UI's 15-minute session.
-The bridge only reads GET /api_query. It uses no PowerShell.
+The connector checks access on startup without opening Iguana or waiting for a
+technician. Use Find E-Rx or start polling normally. New arrivals keep your
+current selection and draft. Each fetch reads the server's login form; in the
+LAN edition it can also use the preconfigured site account if autofill is
+unavailable or the form's values are rejected. The GitHub demo has no site
+account. If the service is down, saved orders and manual translation remain
+available; the next live lookup tries again. The bridge only reads
+GET /login.html and GET /api_query.
 
 If port 4190 is busy, a matching connector is reused; otherwise an available
 port is opened. Use the exact address printed by the launcher. Browser-saved

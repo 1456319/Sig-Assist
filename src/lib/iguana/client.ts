@@ -1,16 +1,26 @@
 import { parseApiQuery } from './payload';
 import type { ConnectorConfig, DiagnosticSink } from './types';
+import { pilotReason, recordPilotEvent } from '../pilotDiagnostics';
 
-export async function queryIguana(config: ConnectorConfig, emit: DiagnosticSink, signal?: AbortSignal, captureResponse?: (body: string) => void) {
+export async function queryIguana(
+  config: ConnectorConfig,
+  emit: DiagnosticSink,
+  signal?: AbortSignal,
+  captureResponse?: (body: string) => void,
+  phaseToken?: string,
+) {
   emit('info', 'transport.request', 'Requesting read-only MessageBroker logs through local bridge', {
     channel: config.channel, after: config.after, before: config.before, filter: config.filter,
     limit: config.limit, type: 'info,messages,warnings,errors', method: 'GET', endpoint: '/api_query', authMode: config.authMode,
   });
   const started = performance.now();
+  recordPilotEvent('connector.request');
   let response: Response;
   try {
-    response = await fetch('/connector/query', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(config), signal });
+    const payload = phaseToken ? { ...config, phaseToken } : config;
+    response = await fetch('/connector/query', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload), signal });
   } catch (error) {
+    recordPilotEvent('connector.failed', { outcome: 'failed', reason: 'BRIDGE_UNREACHABLE', durationMs: performance.now() - started });
     if (signal?.aborted) {
       emit('info', 'transport.stopped', 'Local request was stopped by the operator');
       throw error;
@@ -24,6 +34,7 @@ export async function queryIguana(config: ConnectorConfig, emit: DiagnosticSink,
     throw new Error('This page is not served by the connector bridge. Launch Start-Iguana-Connector.bat.');
   }
   const result = await response.json();
+  recordPilotEvent('connector.response', { outcome: result.ok ? 'ok' : 'failed', reason: result.ok ? undefined : pilotReason(result.code), httpStatus: result.status, durationMs: performance.now() - started });
   emit(result.ok ? 'info' : 'error', 'transport.response', 'Local bridge returned an Iguana response', {
     requestId: result.requestId, status: result.status, contentType: result.contentType,
     elapsedMs: Math.round(performance.now() - started), upstreamMs: result.elapsedMs,
@@ -35,14 +46,17 @@ export async function queryIguana(config: ConnectorConfig, emit: DiagnosticSink,
   if (typeof result.body !== 'string') throw new Error('Bridge response has no log export body.');
   const logs = parseApiQuery(result.body, emit);
   const saturated = logs.length >= config.limit;
-  if (saturated) emit('error', 'query.limit', 'Query limit reached; automatic polling pauses to avoid silently skipping orders', { entries: logs.length, limit: config.limit, action: 'Narrow the server-time window or increase the limit, then fetch again.' });
+  if (saturated) emit('warn', 'query.limit', 'Request reached the configured log limit.', { entries: logs.length, limit: config.limit, action: 'Narrow the server-time window or increase the limit, then fetch again.' });
   emit('info', 'query.result', 'Log query parsed', { entries: logs.length, saturated, channels: [...new Set(logs.map(log => log.channel))], logTypes: [...new Set(logs.map(log => log.logType))] });
+  let channelMismatches = 0;
   const matching = logs.filter(log => {
     if (!log.channel || log.channel === config.channel) return true;
+    channelMismatches++;
     emit('warn', 'query.channel.mismatch', 'Ignoring a log from another channel', { channel: log.channel, expected: config.channel, logId: log.logId });
     return false;
   });
-  return { logs: matching, saturated };
+  const receipt = typeof result.receipt === 'string' && result.receipt.trim() ? result.receipt : undefined;
+  return { logs: matching, saturated, receipt, channelMismatches };
 }
 
 /** Use server wall-clock strings verbatim; do not assume its timezone is this PC's. */

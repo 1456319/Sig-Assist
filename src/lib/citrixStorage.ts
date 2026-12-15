@@ -2,6 +2,9 @@ import { DiscrepancyReport, TechnicianPreferences } from './clinical/types';
 import type { OrderSource } from './orderQueue';
 import type { IguanaOrderMetadata } from './iguana/types';
 import { traceLogger, type TraceEvent } from './diagnostics/traceLogger';
+import type { TechnicianFeedback } from './feedbackTypes';
+import { recordPilotEvent } from './pilotDiagnostics';
+import { mergeDiscrepancyReports, readDatabaseDiscrepancies, writeDatabaseDiscrepancies } from './discrepancyDatabase';
 
 export interface StoredQueueOrder {
   id: string;
@@ -17,6 +20,9 @@ export interface StoredQueueOrder {
   revision?: number;
   previousSources?: OrderSource[];
   cancelled?: boolean;
+  cancelRxReceived?: boolean;
+  manualCancellation?: boolean;
+  legacyReleased?: boolean;
   intakeHold?: string;
   approved?: string;
   copied?: string;
@@ -38,9 +44,11 @@ export interface CitrixStorageAdapter {
   readDiscrepancies(options?: { bypassPending?: boolean }): Promise<DiscrepancyReport[]>;
   appendDiscrepancy(report: DiscrepancyReport, options?: { immediate?: boolean; debounceMs?: number }): Promise<void>;
   setDiscrepanciesArchived(ids: string[], archived: boolean): Promise<void>;
+  readFeedback(options?: { browserOnly?: boolean }): Promise<TechnicianFeedback[]>;
+  appendFeedback(report: TechnicianFeedback): Promise<'file_system' | 'browser_cache'>;
   readPreferences(options?: { bypassPending?: boolean }): Promise<TechnicianPreferences>;
   writePreferences(prefs: TechnicianPreferences, options?: { immediate?: boolean; debounceMs?: number }): Promise<void>;
-  appendTraceLogs(events: TraceEvent[]): Promise<{ destination: 'file_system' | 'browser_cache'; destinationId: string; recordsSaved: number }>;
+  appendTraceLogs(events: TraceEvent[]): Promise<{ destination: 'file_system' | 'browser_cache'; destinationId: string; recordsSaved: number; droppedCount?: number; acknowledgedIds?: string[]; droppedIds?: string[] }>;
   readTraceLogs(): Promise<TraceEvent[]>;
   flushPendingWrites(): Promise<void>;
   flush(): Promise<void>;
@@ -72,6 +80,9 @@ class MemoryCitrixStorageAdapter implements CitrixStorageAdapter {
   private discrepanciesTimer: ReturnType<typeof setTimeout> | null = null;
   private discrepanciesResolvers: Array<{ resolve: () => void; reject: (err: unknown) => void } | (() => void)> = [];
   private discrepancyAppendChain: Promise<void> = Promise.resolve();
+  private feedbackAppendChain: Promise<unknown> = Promise.resolve();
+  private discrepancyFolderReadable = true;
+  private discrepancyCacheReadable = true;
 
   private pendingPreferences: TechnicianPreferences | null = null;
   private preferencesTimer: ReturnType<typeof setTimeout> | null = null;
@@ -143,7 +154,10 @@ class MemoryCitrixStorageAdapter implements CitrixStorageAdapter {
       return false;
     }
     try {
-      await this.flushPendingWrites();
+      // A full old destination must not prevent choosing a working folder.
+      // Failed writes still reject their callers; the new handle does not claim
+      // that those writes were saved. Report drafts remain in their forms.
+      try { await this.flushPendingWrites(); } catch { /* Allow storage recovery. */ }
       const newHandle = await win.showDirectoryPicker({ mode: 'readwrite' });
       this.dirHandle = newHandle;
       this.destinationId = `dir_${newHandle.name || 'share'}_${Math.random().toString(36).substring(2, 10)}`;
@@ -222,7 +236,7 @@ class MemoryCitrixStorageAdapter implements CitrixStorageAdapter {
       this.writeQueueItems.push(async () => {
         try {
           let writtenToFile = false;
-          if (this.dirHandle) {
+          if (this.dirHandle && (filename !== 'discrepancies.json' || this.discrepancyFolderReadable)) {
             writtenToFile = await this.writeFile(filename, data);
             if (writtenToFile) {
               this.fallbackActive[filename] = false;
@@ -231,17 +245,28 @@ class MemoryCitrixStorageAdapter implements CitrixStorageAdapter {
             }
           }
           let writtenToLocal = false;
-          if (!writtenToFile) {
+          let writtenToDatabase = false;
+          if (!writtenToFile && (filename !== 'discrepancies.json' || this.discrepancyCacheReadable)) {
             writtenToLocal = this.writeLocalStorage(storageKey, data);
           }
           if (!writtenToFile && !writtenToLocal) {
-            const err = new Error(`StorageWriteError: Failed to write ${filename} to both file system and browser local storage.`);
+            if (filename === 'discrepancies.json') {
+              try { await writeDatabaseDiscrepancies(data as DiscrepancyReport[]); writtenToLocal = true; writtenToDatabase = true; }
+              catch { /* Preserve the form and all older archives if every store fails. */ }
+            }
+          }
+          if (!writtenToFile && !writtenToLocal) {
+            if (filename === 'discrepancies.json') recordPilotEvent('discrepancy.save', { outcome: 'failed' });
+            const err = new Error(filename === 'discrepancies.json'
+              ? 'StorageWriteError: Report could not be saved to the connected folder, browser cache or local database. Download this report before closing or reloading.'
+              : `StorageWriteError: Failed to write ${filename} to both file system and browser local storage.`);
             resolvers.forEach((r) => {
               if (r && typeof r === 'object' && 'reject' in r && typeof r.reject === 'function') r.reject(err);
             });
             reject(err);
             return;
           }
+          if (filename === 'discrepancies.json') recordPilotEvent('discrepancy.save', { outcome: writtenToFile ? 'file_system' : writtenToDatabase ? 'browser_database' : 'browser_cache' });
           resolvers.forEach((r) => {
             if (typeof r === 'function') r();
             else if (r && typeof r === 'object' && 'resolve' in r && typeof r.resolve === 'function') r.resolve();
@@ -320,14 +345,69 @@ class MemoryCitrixStorageAdapter implements CitrixStorageAdapter {
     if (!options?.bypassPending && this.pendingDiscrepancies !== null) {
       return this.pendingDiscrepancies;
     }
-    let data: DiscrepancyReport[] | null = null;
-    if (this.dirHandle && !this.fallbackActive['discrepancies.json']) {
-      data = await this.readFile<DiscrepancyReport[]>('discrepancies.json');
+    let data: DiscrepancyReport[] = [];
+    this.discrepancyFolderReadable = true;
+    if (this.dirHandle) {
+      try {
+        const file = await (await this.dirHandle.getFileHandle('discrepancies.json')).getFile();
+        const parsed = JSON.parse(await file.text());
+        if (!Array.isArray(parsed)) throw new Error('Invalid discrepancy archive');
+        data = mergeDiscrepancyReports(parsed);
+      } catch (error) {
+        if (!(error instanceof DOMException && error.name === 'NotFoundError')) this.discrepancyFolderReadable = false;
+      }
     }
-    if (data !== null) {
+    let cached: DiscrepancyReport[] = [];
+    this.discrepancyCacheReadable = true;
+    try {
+      const raw = localStorage.getItem('citrix_storage_discrepancies');
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (!Array.isArray(parsed)) throw new Error('Invalid discrepancy cache');
+        cached = mergeDiscrepancyReports(parsed);
+      }
+    } catch { this.discrepancyCacheReadable = false; }
+    const backedUp = await readDatabaseDiscrepancies();
+    return mergeDiscrepancyReports(cached, data, backedUp);
+  }
+
+  async readFeedback(options?: { browserOnly?: boolean }): Promise<TechnicianFeedback[]> {
+    const parse = (text: string): TechnicianFeedback[] => {
+      const data: unknown = JSON.parse(text);
+      if (!Array.isArray(data) || data.some(r => !r || typeof r.id !== 'string' || r.schemaVersion !== 1)) throw new Error('Invalid feedback archive. Export or repair it before saving more reports.');
       return data;
+    };
+    let cached: TechnicianFeedback[] = [];
+    try { const raw = localStorage.getItem('citrix_storage_feedback_v1'); if (raw) cached = parse(raw); }
+    catch { throw new Error('Saved feedback could not be read from this browser. Your new comment has not been saved.'); }
+    let stored: TechnicianFeedback[] = [];
+    if (this.dirHandle && !options?.browserOnly) {
+      try {
+        const file = await (await this.dirHandle.getFileHandle('feedback.json')).getFile();
+        stored = parse(await file.text());
+      } catch (error) {
+        if (!(error instanceof DOMException && error.name === 'NotFoundError')) throw new Error('Saved feedback could not be read from the connected folder. Your new comment has not been saved.');
+      }
     }
-    return this.readLocalStorage<DiscrepancyReport[]>('citrix_storage_discrepancies', []);
+    return [...new Map([...stored, ...cached].map(r => [r.id, r])).values()];
+  }
+
+  async appendFeedback(report: TechnicianFeedback): Promise<'file_system' | 'browser_cache'> {
+    const append = async () => {
+      let existing: TechnicianFeedback[];
+      let folderReadable = true;
+      try { existing = await this.readFeedback(); }
+      catch { folderReadable = false; existing = await this.readFeedback({ browserOnly: true }); }
+      if (!existing.some(r => r.id === report.id)) existing.push(report);
+      // Never replace a folder archive we could not read. Save this report to
+      // browser storage and merge it by ID when the folder becomes available.
+      if (folderReadable && this.dirHandle && await this.writeFile('feedback.json', existing)) return 'file_system' as const;
+      if (this.writeLocalStorage('citrix_storage_feedback_v1', existing)) return 'browser_cache' as const;
+      throw new Error('Feedback could not be saved to the folder or browser. Your entries are still here; retry or download this report.');
+    };
+    const next = this.feedbackAppendChain.then(append, append);
+    this.feedbackAppendChain = next.catch(() => {});
+    return next;
   }
 
   async appendDiscrepancy(
@@ -336,7 +416,7 @@ class MemoryCitrixStorageAdapter implements CitrixStorageAdapter {
   ): Promise<void> {
     const runAppend = async () => {
       const existing = await this.readDiscrepancies();
-      const updated = [...existing, report];
+      const updated = mergeDiscrepancyReports(existing, [report]);
       const delay = options?.immediate ? 0 : (options?.debounceMs ?? this.debounceDelayMs);
 
       if (delay <= 0) {
@@ -388,12 +468,16 @@ class MemoryCitrixStorageAdapter implements CitrixStorageAdapter {
       // Share the append chain: a new report saved while archiving cannot be lost
       // or accidentally archived with the selected snapshot.
       const reports = await this.readDiscrepancies();
-      const timestamp = new Date().toISOString();
       const updated = reports.map(report => {
         if (!selected.has(report.id)) return report;
-        if (archived) return { ...report, archivedAt: report.archivedAt || timestamp };
+        // A restore immediately after archive must supersede stale fallback copies,
+        // even within the same clock tick or after a workstation clock adjustment.
+        const previous = Math.max(...[report.timestamp, report.archivedAt, report.storageUpdatedAt].map(value => Date.parse(value || '') || 0));
+        const timestamp = new Date(Math.max(Date.now(), previous + 1)).toISOString();
+        if (archived) return { ...report, archivedAt: report.archivedAt || timestamp, storageUpdatedAt: timestamp };
         const restored = { ...report };
         delete (restored as { archivedAt?: string }).archivedAt;
+        (restored as { storageUpdatedAt?: string }).storageUpdatedAt = timestamp;
         return restored;
       });
       await this.commitWrite('discrepancies.json', 'citrix_storage_discrepancies', updated, []);
@@ -512,12 +596,12 @@ class MemoryCitrixStorageAdapter implements CitrixStorageAdapter {
     await Promise.all(promises);
   }
 
-  async appendTraceLogs(events: TraceEvent[]): Promise<{ destination: 'file_system' | 'browser_cache'; destinationId: string; recordsSaved: number }> {
+  async appendTraceLogs(events: TraceEvent[]): Promise<{ destination: 'file_system' | 'browser_cache'; destinationId: string; recordsSaved: number; droppedCount?: number; acknowledgedIds?: string[]; droppedIds?: string[] }> {
     if (!events || events.length === 0) {
       return { destination: this.getStorageMode(), destinationId: this.getDestinationId(), recordsSaved: 0 };
     }
 
-    return new Promise<{ destination: 'file_system' | 'browser_cache'; destinationId: string; recordsSaved: number }>((resolve, reject) => {
+    return new Promise<{ destination: 'file_system' | 'browser_cache'; destinationId: string; recordsSaved: number; droppedCount?: number; acknowledgedIds?: string[]; droppedIds?: string[] }>((resolve, reject) => {
       this.writeQueueItems.push(async () => {
         let fileSystemError: unknown = null;
         if (this.dirHandle) {
@@ -534,7 +618,7 @@ class MemoryCitrixStorageAdapter implements CitrixStorageAdapter {
               await writable.write(existing + newLines);
             }
             await writable.close();
-            resolve({ destination: 'file_system', destinationId: this.getDestinationId(), recordsSaved: events.length });
+            resolve({ destination: 'file_system', destinationId: this.getDestinationId(), recordsSaved: events.length, droppedCount: 0, acknowledgedIds: events.map(e => e.id), droppedIds: [] });
             return;
           } catch (err) {
             fileSystemError = err;
@@ -546,7 +630,29 @@ class MemoryCitrixStorageAdapter implements CitrixStorageAdapter {
           const existing = this.readLocalStorage<TraceEvent[]>('citrix_storage_trace_logs', []);
           const existingIds = new Set(existing.map((e) => e.id));
           const fresh = events.filter((e) => !existingIds.has(e.id));
-          const combined = [...existing, ...fresh].slice(-500);
+          // Retention is by sequence, not arrival: re-submitting evicted
+          // older events on retry must not displace newer retained records
+          // (append+tail-slice would oscillate evictions forward). Keep the
+          // newest 500 by seq; seq-less legacy records sort first stably.
+          const combined = [...existing, ...fresh]
+            .map((e, i) => [e, i] as const)
+            .sort((a, b) => ((a[0].seq ?? 0) - (b[0].seq ?? 0)) || a[1] - b[1])
+            .map(([e]) => e)
+            .slice(-500);
+          // Honest retention accounting: the 500-record tail slice can evict
+          // the oldest submitted events. Report only fresh events actually
+          // retained in the cache, never the submitted count.
+          // Exact-ID accounting: acknowledged = already-present submitted
+          // IDs (confirmed present, nothing new saved) + fresh IDs retained
+          // after the slice; dropped = fresh submitted IDs evicted.
+          const retainedIds = new Set(combined.map((e) => e.id));
+          const retainedFreshIds = fresh.filter((e) => retainedIds.has(e.id)).map((e) => e.id);
+          const acknowledgedIds = [
+            ...events.filter((e) => existingIds.has(e.id)).map((e) => e.id),
+            ...retainedFreshIds,
+          ];
+          const droppedIds = fresh.filter((e) => !retainedIds.has(e.id)).map((e) => e.id);
+          const retainedFresh = retainedFreshIds.length;
           const saved = this.writeLocalStorage('citrix_storage_trace_logs', combined);
           if (!saved) {
             const errorMsg = fileSystemError
@@ -555,7 +661,7 @@ class MemoryCitrixStorageAdapter implements CitrixStorageAdapter {
             reject(new Error(errorMsg));
             return;
           }
-          resolve({ destination: 'browser_cache', destinationId: 'browser_cache', recordsSaved: fresh.length });
+          resolve({ destination: 'browser_cache', destinationId: 'browser_cache', recordsSaved: retainedFresh, droppedCount: droppedIds.length, acknowledgedIds, droppedIds });
         } catch (err) {
           reject(err);
         }

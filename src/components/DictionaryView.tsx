@@ -15,6 +15,7 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from './ui/t
 type SortField = 'sig_code' | 'translation' | 'status' | 'is_high_risk';
 type SortDir = 'asc' | 'desc';
 type StatusFilter = 'ALL' | 'ACTIVE' | 'OBSOLETE';
+type EditableEntry = SigDictionaryInsert & { id?: string };
 
 const EMPTY_FORM: SigDictionaryInsert = {
   sig_code: '',
@@ -69,11 +70,11 @@ function EntryModal({
   open, entry, onClose, onSave,
 }: {
   open: boolean;
-  entry: SigDictionaryInsert | null;
+  entry: EditableEntry | null;
   onClose: () => void;
-  onSave: (data: SigDictionaryInsert) => Promise<void>;
+  onSave: (data: EditableEntry) => Promise<void>;
 }) {
-  const [form, setForm] = useState<SigDictionaryInsert>(entry ?? EMPTY_FORM);
+  const [form, setForm] = useState<EditableEntry>(entry ?? EMPTY_FORM);
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
@@ -90,6 +91,8 @@ function EntryModal({
     try {
       await onSave(form);
       onClose();
+    } catch (err: unknown) {
+      toast.error(err instanceof Error ? err.message : 'Failed to save SIG entry');
     } finally {
       setSaving(false);
     }
@@ -199,7 +202,7 @@ export function DictionaryView() {
   const [sortField, setSortField] = useState<SortField>('sig_code');
   const [sortDir, setSortDir] = useState<SortDir>('asc');
   const [modalOpen, setModalOpen] = useState(false);
-  const [editEntry, setEditEntry] = useState<SigDictionaryInsert | null>(null);
+  const [editEntry, setEditEntry] = useState<EditableEntry | null>(null);
   const [bulkImporting, setBulkImporting] = useState(false);
 
   const load = useCallback(async () => {
@@ -207,8 +210,8 @@ export function DictionaryView() {
     try {
       const data = await fetchAllSigEntries();
       setEntries(data);
-    } catch {
-      toast.error('Failed to load SIG dictionary');
+    } catch (err: unknown) {
+      toast.error(err instanceof Error ? err.message : 'Failed to load SIG dictionary');
     } finally {
       setLoading(false);
     }
@@ -221,9 +224,11 @@ export function DictionaryView() {
     else { setSortField(field); setSortDir('asc'); }
   };
 
-  const handleSave = async (data: SigDictionaryInsert) => {
-    await upsertSigEntry(data);
-    toast.success(`SIG code "${data.sig_code}" saved`);
+  const handleSave = async (data: EditableEntry) => {
+    const status = await upsertSigEntry(data);
+    const message = `SIG code "${data.sig_code}" saved on this device.`;
+    if (status === 'shared-unconfirmed') toast.warning(`${message} Shared save not confirmed. Reopen and save this entry again to retry.`);
+    else toast.success(status === 'shared-acknowledged' ? `${message} Shared save acknowledged.` : message);
     await load();
   };
 
@@ -233,8 +238,8 @@ export function DictionaryView() {
       await deleteSigEntry(entry.id);
       toast.success(`Deleted "${entry.sig_code}"`);
       await load();
-    } catch {
-      toast.error('Failed to delete entry');
+    } catch (err: unknown) {
+      toast.error(err instanceof Error ? err.message : 'Failed to delete entry');
     }
   };
 
@@ -250,8 +255,8 @@ export function DictionaryView() {
       const count = await bulkImportSigEntries(arr);
       toast.success(`Imported ${count} entries`);
       await load();
-    } catch {
-      toast.error('Bulk import failed — ensure valid JSON array');
+    } catch (err: unknown) {
+      toast.error(err instanceof Error ? err.message : 'Bulk import failed — ensure valid JSON array');
     } finally {
       setBulkImporting(false);
     }
@@ -446,8 +451,10 @@ export function DictionaryView() {
                 <td className="px-4 py-2.5">
                   <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
                     <button
+                      aria-label={`Edit ${entry.sig_code}`}
                       onClick={() => {
                         setEditEntry({
+                          id: entry.id,
                           sig_code: entry.sig_code,
                           translation: entry.translation,
                           status: entry.status,
@@ -462,6 +469,7 @@ export function DictionaryView() {
                       <Pencil className="w-3.5 h-3.5" />
                     </button>
                     <button
+                      aria-label={`Delete ${entry.sig_code}`}
                       onClick={() => handleDelete(entry)}
                       className="p-1.5 rounded hover:bg-destructive/10 text-muted-foreground hover:text-destructive transition-colors"
                     >

@@ -12,13 +12,13 @@ describe('clinicalEngine TESTS.txt validation', () => {
   it('passes Case 2: Miralax packets', () => {
     const raw = `2)MIRALAX PACKETS\nUSER ENTRY:Give 1 packet by mouth one time a day for supplement`;
     const res = translateClinicalSig(parseInboundOrder(raw));
-    expect(res.primarySig).toBe('1PKT PO QD FSU');
+    expect(res.primarySig).toBe('MIX 17 GM (1 PACKET) IN 8OZ OF WATER AND GIVE PO QD FSU');
   });
 
   it('passes Case 3: Humalog Sliding Scale', () => {
     const raw = `3)HumaLOG (LISPRO) KWIKPEN 100U/ML\nUSER ENTRY:Inject as per sliding scale: if 181 - 200 = 1 unit < 70 follow hypoglycemic protocol; 201 - 250 = 2 unit; 251 - 300 = 3 units; 301 - 350 = 4 units > 350 = 5 units, subcutaneously before meals for DM`;
     const res = translateClinicalSig(parseInboundOrder(raw));
-    expect(res.primarySig).toBe('CBS AC SS <70=HYPOGLYCEMIC PROTOCOL;181-200=1U;201-250=2U;251-300=3U;301-350=4U;>350=5U SQ FDM');
+    expect(res.primarySig).toBe('CBS AC SS <70=HYPOGLYCEMIC PROTOCOL;181-200=1U;201-250=2U;251-300=3U;301-350=4U;>350=5U');
   });
 
   it('passes Case 4: Trulicity Injection', () => {
@@ -339,6 +339,21 @@ describe('clinicalEngine TESTS.txt validation', () => {
     expect(res.subOrders[1].suggestedSig).toBe('1T PO QHS SBP100');
     expect(res.primarySig).toBe('2T (50MG) PO QAM AND 1T PO QHS SBP100');
     expect(res.abnormalities.some(a => a.title.includes('Hold Directive') || a.title.includes('Paxit Multi-Order Split'))).toBe(true);
+  });
+
+  it('translates Ferrous Sulfate 325 (65 Fe) MG from discrepancy report disc_bdc8f120-63be-41fe-8bb8-12a0b9095d0c', () => {
+    const order = {
+      id: 'disc_bdc8f120-63be-41fe-8bb8-12a0b9095d0c',
+      pon: '12413827',
+      drugName: 'Ferrous Sulfate Oral Tablet 325 (65 Fe) MG',
+      rawProse: 'Give 325 mg orally in the morning',
+      sourceFormat: 'manual_text' as const
+    };
+    const res = translateClinicalSig(order);
+    expect(res.primarySig).toBe('1T PO QAM');
+    expect(res.subOrders).toHaveLength(1);
+    expect(res.subOrders[0].suggestedSig).toBe('1T PO QAM');
+    expect(res.abnormalities.some(a => a.tier === 'uncorrected_gap')).toBe(false);
   });
 });
 

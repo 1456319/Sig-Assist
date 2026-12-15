@@ -4,6 +4,7 @@ import { splitSupplementalDirections } from './instructionClauses';
 import { normalizeNumericDirections } from './numericDirections';
 import { SIG_CODE_REFERENCE } from './sigCodeReference';
 import { resolvePegPreparation } from './pegPreparation';
+import { resolveCholestyraminePreparation } from './cholestyraminePreparation';
 
 export interface DoseCalculationResult {
   readonly doseToken: string;
@@ -14,6 +15,7 @@ export interface DoseCalculationResult {
   readonly siteToken?: string;
   readonly requiresManualTranslation?: boolean;
   readonly preparationTemplate?: string;
+  readonly preparationInstructions?: string;
   readonly scheduleProse?: string;
   readonly preparationWasExplicit?: boolean;
 }
@@ -31,6 +33,8 @@ const WORD_TO_NUM: Record<string, number> = {
   TEN: 10,
 };
 
+const NON_ORAL_ROUTE = /\b(?:TOPICAL(?:LY)?|TPCL|BUCCAL(?:LY)?|DENTAL|SUBLINGUAL(?:LY)?|SL|SUBCUTANEOUS(?:LY)?|SQ|SC|SUBQ|INTRAVENOUS(?:LY)?|IV|INTRAMUSCULAR(?:LY)?|IM|RECTAL(?:LY)?|PR|VAGINAL(?:LY)?|PV|ENTERALLY|ETUBE|INHAL(?:E|ATION|ED)|NEB(?:ULI[ZS]ER)?|(?:PEG|G|J|NG)[ -]?TUBE)\b/;
+
 function parseCountToken(token: string): number {
   const upper = token.trim().toUpperCase();
   if (WORD_TO_NUM[upper] !== undefined) {
@@ -39,13 +43,49 @@ function parseCountToken(token: string): number {
   return Number(upper);
 }
 
+function enteralRouteReviewText(prose: string): string {
+  const indicationAt = prose.search(/\bFOR\b/);
+  if (indicationAt < 0) return prose;
+  // These diagnostic qualifiers do not negate administration. Ignore them only
+  // in this validation view after FOR; keep the complete source for translation.
+  // Other NOT/AVOID/WITHOUT wording still requires review, including instructions
+  // that occur after the diagnosis. Do not strip the whole indication tail.
+  return prose.slice(0, indicationAt) + prose.slice(indicationAt)
+    .replace(/\b(?:NOT ELSEWHERE CLASSIFIED|WITHOUT COMPLICATIONS?)\b/g, '');
+}
+
+function oralSolidDoseText(drug: string, prose: string): { text: string; issue?: string } {
+  const original = { text: prose };
+  if (!/\b(?:TABLETS?|TABS?|CAPSULES?|CAPS?)\b/.test(drug)) return original;
+  const dose = prose.match(/^(\d+(?:\.\d+)?)\s*(MCG|MEQ|MG|GM|G)\s*,\s*ORAL\s*,\s*(?=\S)/);
+  if (dose && NON_ORAL_ROUTE.test(prose)) return { text: prose, issue: 'Conflicting Oral Routes' };
+  // Recognize only this explicit source format and one stated mass. The existing
+  // strength/formulation checks still decide whether a quantity can be derived.
+  // Multiple masses (e.g. a taper) keep their original manual-review path.
+  if (!dose || [...prose.matchAll(/\b\d+(?:\.\d+)?\s*(?:MCG|MEQ|MG|GM|G)\b/g)].length !== 1) return original;
+  const schedule = prose.slice(dose[0].length);
+  // This adapter accepts the documented simple structured schedule, not arbitrary
+  // prose. Unknown modifiers must remain visible in the manual-review fallback.
+  if (!/^(?:EVERY \d+ HOURS?|Q\d+H|ONCE (?:A DAY|DAILY)|TWICE (?:A DAY|DAILY)|\d+ TIMES? (?:(?:A|PER) DAY|DAILY)|DAILY)(?:\s*(?:-\s*)?(?:PRN|AS NEEDED))?(?:\s+FOR\b[\s\S]*)?$/.test(schedule)) return { text: prose, issue: 'Unrecognized Oral Dose Schedule' };
+  return { text: `GIVE ${dose[1]} ${dose[2]} BY MOUTH ${schedule}` };
+}
+
 function quantityFromStrength(drug: string, prose: string): { count: number; label: string; total: string } | undefined {
-  if (/[-/+]/.test(drug) || !/\b(?:BY MOUTH|ORALLY|PO)\b/.test(prose)) return undefined;
-  const strengths = [...drug.matchAll(/(?<![\d.])(\d+(?:\.\d+)?)\s*(MCG|MEQ|MG|GM|G)\b/g)];
-  const dose = prose.match(/\b(?:GIVE|TAKE|ADMINISTER)\s+(\d+(?:\.\d+)?)\s*(MCG|MEQ|MG|GM|G)\b/);
+  if (/[-/+]/.test(drug) || !/\b(?:BY MOUTH|ORALLY|PO|ENTERALLY|ETUBE)\b|\b(?:VIA|PER|BY|THROUGH)\s+(?:THE\s+)?(?:PEG|G|J|NG)[ -]?TUBE\b/.test(prose)) return undefined;
+  const normalizedDrug = drug
+    .replace(/(\d+(?:\.\d+)?)\s*\([^)]*\)\s*(MCG|MEQ|MG|GM|G)\b/gi, '$1 $2')
+    .replace(/\([^)]*(?:FE|IRON|CA|CALCIUM|ELEMENTAL)[^)]*\)/gi, '');
+  const unitDose = prose.match(/\b(?:GIVE|TAKE|ADMINISTER)\s+(\d+(?:\.\d+)?)\s*(?:UNITS?|IU|UT)\b/);
+  // Match a unit quantity explicitly printed on the product label, including
+  // parenthetical dual labels. Do not infer a vitamin mass/unit conversion.
+  const strengths = [...normalizedDrug.matchAll(unitDose
+    ? /(?<![\d.])(\d+(?:\.\d+)?)\s*(?:UNITS?|IU|UT)\b/g
+    : /(?<![\d.])(\d+(?:\.\d+)?)\s*(MCG|MEQ|MG|GM|G)\b/g)];
+  const dose = unitDose ? [unitDose[0], unitDose[1], 'UNIT'] : prose.match(/\b(?:GIVE|TAKE|ADMINISTER)\s+(\d+(?:\.\d+)?)\s*(MCG|MEQ|MG|GM|G)\b/);
   if (strengths.length !== 1 || !dose) return undefined;
   const strength = strengths[0];
-  const factors: Record<string, number> = { MCG: 0.001, MG: 1, GM: 1000, G: 1000, MEQ: 1 };
+  if (unitDose) strength[2] = 'UNIT';
+  const factors: Record<string, number> = { MCG: 0.001, MG: 1, GM: 1000, G: 1000, MEQ: 1, UNIT: 1 };
   if ((strength[2] === 'MEQ') !== (dose[2] === 'MEQ') || Number(strength[1]) <= 0) return undefined;
   const count = Number(dose[1]) * factors[dose[2]] / (Number(strength[1]) * factors[strength[2]]);
   const fractions: Record<string, string> = { '0.25': '1/4', '0.5': '1/2', '0.75': '3/4' };
@@ -56,7 +96,9 @@ function quantityFromStrength(drug: string, prose: string): { count: number; lab
 function calculateDoseAndVolumeInternal(drugName: string, rawProse: string): DoseCalculationResult {
   const upperDrug = drugName.toUpperCase();
   const fullProse = normalizeNumericDirections(rawProse);
-  const upperProse = normalizeNumericDirections(splitSupplementalDirections(rawProse).primary);
+  const primaryProse = normalizeNumericDirections(splitSupplementalDirections(rawProse).primary);
+  const doseProse = oralSolidDoseText(upperDrug, primaryProse);
+  const upperProse = doseProse.text;
   const abnormalities: AbnormalityFinding[] = [];
 
   if (!rawProse.trim()) {
@@ -83,7 +125,7 @@ function calculateDoseAndVolumeInternal(drugName: string, rawProse: string): Dos
       const amount = Number(explicitLimit[1].replace(/,/g, ''));
       const milligrams = explicitLimit[2] === 'MG' ? amount : amount * 1000;
       // 3GME is a daily APAP limit; never substitute it for another amount/time period.
-      if ((milligrams === 3000 || milligrams === 4000) && /\b(?:PER\s+DAY|DAILY|(?:IN|PER)\s+(?:A\s+)?24\s*(?:HOURS?|HRS?|HR|H)\b)/.test(fullProse.slice(explicitLimit.index))) apapLimitToken = milligrams === 3000 ? '3GME' : 'NTE4';
+      if ((milligrams === 3000 || milligrams === 4000) && /(?:\bPER\s+DAY|\bDAILY|(?:\bIN|\bPER|\/)\s+(?:A\s+)?24\s*(?:HOURS?|HRS?|HR|H)\b|\/24H\b)/.test(fullProse.slice(explicitLimit.index))) apapLimitToken = milligrams === 3000 ? '3GME' : 'NTE4';
     } else apapLimitToken = '3GM';
   }
 
@@ -92,10 +134,25 @@ function calculateDoseAndVolumeInternal(drugName: string, rawProse: string): Dos
     abnormalities: [...abnormalities, { id: `abn_manual_${Date.now()}`, tier: 'uncorrected_gap', title,
       message: 'Dose or formulation needs review. Recognized directions may be abbreviated; unrecognized wording is retained without guessing a dose or dosage form.', trigger: rawProse.trim() }],
   });
+  if (doseProse.issue) return manualResult(doseProse.issue);
   if (/^(?:(?:GIVE|TAKE|ADMINISTER|INSTILL|INSERT|APPLY|INHALE|USE)\s+)?-\s*\d/.test(upperProse)) return manualResult('Invalid Negative Dose');
 
+  // ORAL GEL is a product label, not a topical application. Support only an
+  // explicit measured oral dose, then reuse the existing liquid calculation.
+  // Never infer swallowing, a package quantity, or a tube/buccal/dental route.
+  const oralGel = /\bORAL\s+GEL\b/.test(upperDrug);
+  if (oralGel) {
+    const measuredOralDose = /^(?:GIVE|TAKE|ADMINISTER)\s+\d+(?:\.\d+)?\s*(?:ML|MILLILITERS?)\s+(?:BY MOUTH|ORALLY|PO)\b/.test(upperProse);
+    const otherRoute = NON_ORAL_ROUTE.test(upperProse);
+    if (!measuredOralDose || otherRoute || /\b(?:TOPICAL|BUCCAL|DENTAL|INJECTABLE)\b/.test(upperDrug)) return manualResult('Unverified Oral Gel Dose or Route');
+  }
+
   // A measured liquid is not necessarily oral. Resolve explicit inhalation first.
-  const nebulizer = /\b(?:NEB|NEBULI[ZS]ER|NEBULI[ZS]E)\b/.test(upperProse);
+  const inhaled = /\bINHAL(?:E|ATION|ED)\b/.test(upperProse);
+  const nebulizerProduct = !/\b(?:HFA|AEROSOL|INHALER|DISKUS)\b|\/ACT\b/.test(upperDrug) && (/\b(?:NEBULI[ZS]ATION|NEBULI[ZS]ER|DUONEB)\b/.test(upperDrug)
+    || /\bIPRATROPIUM\b/.test(upperDrug) && /\bALBUTEROL\b/.test(upperDrug) && /\bSOLUTION\b/.test(upperDrug)
+    || /\b(?:ALBUTEROL|BUDESONIDE)\b/.test(upperDrug) && /\b(?:INHALATION|INH)\b/.test(upperDrug) && /\b(?:SOLUTION|SUSPENSION|SOLN)\b/.test(upperDrug));
+  const nebulizer = /\b(?:NEB|NEBULI[ZS]ER|NEBULI[ZS]E)\b/.test(upperProse) || inhaled && nebulizerProduct;
   const inhaledVolume = /\bINHAL(?:E|ATION|ED)\b/.test(upperProse) && /\b\d+(?:\.\d+)?\s*(?:ML|MILLILITERS?)\b/.test(upperProse);
   if (nebulizer || inhaledVolume) {
     if (/\b(?:DO\s+NOT|NOT\s+TO|AVOID|WITHOUT)\b[^.;]{0,35}\b(?:NEB|NEBULI[ZS]ER|NEBULI[ZS]E)\b/.test(upperProse)) return manualResult('Unverified Nebulizer Route');
@@ -104,13 +161,15 @@ function calculateDoseAndVolumeInternal(drugName: string, rawProse: string): Dos
     const volume = upperProse.match(/(?<![\d./-])\b(\d+(?:\.\d+)?)\s*(?:ML|MILLILITERS?)\b/);
     const verifiedCombinationVial = /\b(?:47335075649|47335075652|47335-756-(?:49|52))\b/.test(upperDrug)
       && /\bIPRATROPIUM\b/.test(upperDrug) && /\bALBUTEROL\b/.test(upperDrug);
-    const albuterolUnitDose = /\bALBUTEROL\b/.test(upperDrug) && /\b(?:INH|INHALATION)\b/.test(upperDrug)
-      && /(?<![\d.])0\.083\s*%/.test(upperDrug) && !/\b(?:IPRATROPIUM|WITH|AND)\b|[+/]/.test(upperDrug);
-    const verified3mlVial = verifiedCombinationVial || albuterolUnitDose;
+    const albuterolUnitDose = /\bALBUTEROL\b/.test(upperDrug) && /\b(?:INH|INHALATION|NEBULI[ZS]ATION)\b/.test(upperDrug)
+      && /(?<![\d.])0\.083\s*%/.test(upperDrug) && !/\b(?:IPRATROPIUM|WITH|AND)\b|\+/.test(upperDrug);
+    const reportedCombinationVial = /\bIPRATROPIUM\b/.test(upperDrug) && /\bALBUTEROL\b/.test(upperDrug)
+      && /0\.5\s*-\s*2\.5\s*\(3\)\s*MG\s*\/\s*3\s*ML\b/.test(upperDrug);
+    const verified3mlVial = verifiedCombinationVial || albuterolUnitDose || reportedCombinationVial;
     if (volume && Number(volume[1]) === 3 && verified3mlVial) {
       abnormalities.push({ id: 'nebulizer_vial_conversion', tier: 'applied_correction', title: 'Nebulizer Vial Quantity Calculated',
         message: 'The source volume was converted to one vial using the verified product presentation. Verify the selected NDC before copying.',
-        correction: '3ML = 1V; route NEB', trigger: albuterolUnitDose ? 'Albuterol 0.083% inhalation solution: labeled 3 mL unit-dose presentation; verify selected product' : 'NDC 47335-756-49/52: 3 mL unit-dose vial for nebulizer use' });
+        correction: '3ML = 1V; route NEB', trigger: albuterolUnitDose ? 'Albuterol 0.083%: reported 3 mL unit-dose presentation; verify selected product' : reportedCombinationVial ? 'Reported ipratropium-albuterol 0.5-2.5 (3) MG/3ML unit-dose presentation' : 'NDC 47335-756-49/52: 3 mL unit-dose vial for nebulizer use' });
       return { doseToken: '1V', routeToken: 'NEB', abnormalities, isApap, apapLimitToken };
     }
     if (volume && Number(volume[1]) > 0 && nebulizer && !/\b(?:MIX|DILUTE|ADD)\b/.test(upperProse)) {
@@ -143,12 +202,38 @@ function calculateDoseAndVolumeInternal(drugName: string, rawProse: string): Dos
   if (sublingual && oral && !/\b(?:BY MOUTH|ORALLY|PO)\s+(?:OR|\/)\s*(?:SUBLINGUALLY|SL)\b|\bPO\/SL\b/.test(upperProse)) return manualResult('Conflicting Oral and Sublingual Routes');
   const tubeMatches = [...upperProse.matchAll(/\b(?:VIA|PER|BY|THROUGH)\s+(?:THE\s+)?(PEG|G|J|NG)[ -]?TUBE\b/g)];
   const tubeRoutes: Record<string, string> = { PEG: 'PEGT', G: 'GT', J: 'JT', NG: 'NG' };
-  const tubeRoute = tubeMatches[0] ? tubeRoutes[tubeMatches[0][1]] : undefined;
-  if (tubeRoute && (oral || sublingual || new Set(tubeMatches.map(m => m[1])).size > 1 || /\b(?:NOT|AVOID|WITHOUT)\b/.test(upperProse))) return manualResult('Conflicting Enteral Routes');
+  const tubeRoute = tubeMatches[0] ? tubeRoutes[tubeMatches[0][1]] : /\b(?:ENTERALLY|ETUBE)\b/.test(upperProse) ? 'ETUBE' : undefined;
+  if (tubeRoute && (oral || sublingual || new Set(tubeMatches.map(m => m[1])).size > 1 || /\b(?:NOT|AVOID|WITHOUT)\b/.test(enteralRouteReviewText(upperProse)))) return manualResult('Conflicting Enteral Routes');
   const enteralRoute = tubeRoute || 'PO';
   const solidRoute = tubeRoute || (sublingual ? oral ? 'PO/SL' : 'SL' : 'PO');
+  const cholestyramine = resolveCholestyraminePreparation(upperDrug, fullProse, oral && !sublingual && !tubeRoute ? 'PO' : '');
+  if (cholestyramine) return { doseToken: '1PKT', routeToken: 'PO', abnormalities, isApap, apapLimitToken, ...cholestyramine };
   const peg = resolvePegPreparation(upperDrug, fullProse, oral || !!tubeRoute ? enteralRoute : undefined);
-  if (peg) return { doseToken: 'ADM 17GM', routeToken: enteralRoute, abnormalities, isApap, apapLimitToken, ...peg };
+  if (peg) return { doseToken: peg.preparationTemplate.includes('PACKET') ? '1PKT' : 'ADM 17GM', routeToken: enteralRoute, abnormalities, isApap, apapLimitToken, ...peg };
+
+  if (/\bPATCH(?:ES)?\b/.test(upperDrug) && /\b(?:TRANSDERMALLY|TRANSDERMAL)\b/.test(upperProse)) {
+    const count = upperProse.match(/^(?:APPLY|ADMINISTER)\s+(\d+)\s+PATCH(?:ES)?\b/);
+    if (!count || Number(count[1]) <= 0) return manualResult('Unverified Patch Quantity');
+    return { doseToken: `${Number(count[1])}PA`, routeToken: 'TRANSDERMALLY', abnormalities, isApap, apapLimitToken };
+  }
+
+  // Explicit rectal/ophthalmic instructions outrank a product's generic CREAM
+  // or OINTMENT label. They must not fall through to generic topical dosing.
+  if (/\bRECTALLY\b|\bPR\b/.test(upperProse) && /\bAPPLICATOR(?:FUL)?S?\b/.test(upperProse)) {
+    const count = upperProse.match(/^(?:INSERT|APPLY|ADMINISTER)\s+(\d+)\s+(APPLICATOR(?:FUL)?S?)\b/);
+    if (!count || Number(count[1]) <= 0 || oral) return manualResult('Unverified Rectal Applicator Dose');
+    return { doseToken: `INSERT ${count[1]} ${count[2]}`, routeToken: 'PR', abnormalities, isApap, apapLimitToken };
+  }
+  if (/\bOINTMENT\b/.test(upperDrug) && /\bEYES?\b/.test(upperProse)) {
+    const eye = upperProse.match(/\b(LEFT|RIGHT|BOTH|EACH)\s+EYES?\b/);
+    const amount = upperProse.match(/^INSTILL\s+(0\.25|0\.5|1\/4|1\/2|1)\s+(INCH|APPLICATION)\b/);
+    if (!eye || !amount || oral) return manualResult('Unverified Eye Ointment Dose or Site');
+    const side = /BOTH|EACH/.test(eye[1]) ? 'BOTH EYES' : `${eye[1] === 'LEFT' ? 'LT' : 'RT'} EYE`;
+    const doseToken = amount[2] === 'APPLICATION' ? `INSTILL ${amount[1]} APPLICATION TO EYELID MARGIN OF ${side}`
+      : ['0.25', '1/4'].includes(amount[1]) ? `AP1/4 OF ${side}`
+        : `INSTILL ${['0.5', '1/2'].includes(amount[1]) ? 'A HALF-INCH' : 'A 1-INCH'} RIBBON TO EYELID MARGINS OF ${side}`;
+    return { doseToken, routeToken: '', abnormalities, isApap, apapLimitToken };
+  }
 
   if (/\b(?:VAGINALLY|PV)\b/.test(upperProse)) {
     const amount = upperProse.match(/^INSERT\s+(\d+(?:\.\d+)?)\s*(?:GRAMS?|GMS?|G)\b/);
@@ -171,7 +256,7 @@ function calculateDoseAndVolumeInternal(drugName: string, rawProse: string): Dos
   const topicalAmount = upperProse.match(/\b(?:APPLY|AP)\s+(?:TO\s+)?(\d+(?:\.\d+)?)\s*(?:GMS?|GRAMS?|G)\b/);
   const siteProse = topicalAmount ? upperProse.slice(topicalAmount.index! + topicalAmount[0].length) : upperProse;
   const topicalSite = siteProse.match(/\bTO\s+(?:THE\s+)?([\s\S]+?)(?=\s+(?:TOPICALLY|TPCL|EVERY|EACH|DAILY|TWICE|THREE|FOUR|\d+\s+TIMES|BID|TID|QID|QD|FOR|AS\s+NEEDED)\b|[.;]|$)/);
-  const siteToken = topicalSite ? `TO ${topicalSite[1].trim().replace(/\bLEFT\b/g, 'LT').replace(/\bRIGHT\b/g, 'RT')}` : undefined;
+  const siteToken = topicalSite ? `TO ${topicalSite[1].trim().replace(/^1 APPLICATION TO\s+/, '').replace(/\bLEFT\b/g, 'LT').replace(/\bRIGHT\b/g, 'RT')}` : undefined;
 
   // Existing institutional diclofenac 1% defaults remain visible as additions.
   // Explicit quantities always win; preserve the complete anatomical site.
@@ -197,7 +282,7 @@ function calculateDoseAndVolumeInternal(drugName: string, rawProse: string): Dos
   }
 
   // Generic topical products keep application/site and never fall through to oral tablets.
-  const isTopical = /\b(?:TOPICAL(?:LY)?|TPCL)\b/.test(upperProse) || /\b(?:SHAMPOO|CREAM|CRM|OINTMENT|OINT|LOTION|GEL)\b/.test(upperDrug);
+  const isTopical = /\b(?:TOPICAL(?:LY)?|TPCL)\b/.test(upperProse) || !oralGel && /\b(?:SHAMPOO|CREAM|CRM|OINTMENT|OINT|LOTION|GEL)\b/.test(upperDrug);
   if (isTopical) {
     if (/\b(?:BY\s+MOUTH|PO|ORALLY)\b/.test(upperProse)) return manualResult('Conflicting Topical Route');
     if (!topicalAmount && /\b(?:SMALL AMOUNT|THIN LAYER|SPARINGLY|PEA[- ]SIZED|FINGERTIP)\b/.test(upperProse)) return manualResult('Topical Amount Retained');
@@ -206,9 +291,9 @@ function calculateDoseAndVolumeInternal(drugName: string, rawProse: string): Dos
   }
 
   if (/\bSPRAYS?\b/.test(upperProse)) {
-    const spray = upperProse.match(/^(?:ADMINISTER\s+|USE\s+|GIVE\s+)?([12])\s+SPRAYS?\s+(?:IN|INTO)\s+(?:BOTH|EACH)\s+NOSTRILS?\b/);
+    const spray = upperProse.match(/^(?:ADMINISTER\s+|USE\s+|GIVE\s+)?([12])\s+SPRAYS?\s+(?:IN|INTO)\s+(?:(BOTH|EACH|LEFT|RIGHT)\s+)?NOSTRILS?\b/);
     if (!spray || oral || /\b(?:NOT|EXCEPT|AVOID)\b/.test(upperProse)) return manualResult('Unverified Nasal Spray Dose or Site');
-    return { doseToken: `${spray[1]}SP`, routeToken: 'ENOS', abnormalities, isApap, apapLimitToken };
+    return { doseToken: `${spray[1]}SP`, routeToken: /BOTH|EACH/.test(spray[2] || '') ? 'ENOS' : `IN ${spray[2] ? spray[2] + ' ' : ''}NOSTRIL`, abnormalities, isApap, apapLimitToken };
   }
 
   // Unsupported explicit non-oral instructions must be retained, not forced into the oral fallback.
@@ -232,9 +317,25 @@ function calculateDoseAndVolumeInternal(drugName: string, rawProse: string): Dos
     }
   }
 
-  // Inhaler / Diskus "take 1 capsule" correction rule
-  const isInhaler = upperDrug.includes('DISKUS') || upperDrug.includes('INHALER') || upperDrug.includes('AER') || upperDrug.includes('HFA');
-  if (isInhaler) {
+  const inhalerProduct = /\b(?:DISKUS|INHALERS?|HFA)\b|\b(?:INHALATION|INH)\s+(?:AEROSOL|POWDER)\b/.test(upperDrug);
+  if (inhalerProduct && /\b(?:PUFFS?|INHALATIONS?)\b/.test(upperProse)) {
+    const puffs = /^(?:(?:INHALE|USE|GIVE|ADMINISTER)\s+)?([1-9]\d*)\s*(?:PUFFS?|INHALATIONS?)\b/.exec(upperProse);
+    if (!puffs || /\b(?:DO NOT|NOT TO|AVOID|SWALLOW|TABLETS?|CAPSULES?)\b/.test(upperProse)) {
+      return manualResult('Unverified Inhaler Puff Dose');
+    }
+    abnormalities.push({
+      id: 'site_inhaler_puff_code',
+      tier: 'applied_correction',
+      title: 'Site Inhaler Code Applied',
+      message: 'This site uses PO with the puff code for oral inhalers. Compare Framework Preview Sig with the source inhalation directions before copying.',
+      correction: `${puffs[1]}P PO`,
+      trigger: rawProse,
+    });
+    return { doseToken: `${puffs[1]}P`, routeToken: 'PO', abnormalities, isApap, apapLimitToken };
+  }
+
+  // Legacy inhaler / Diskus "take 1 capsule" correction rule.
+  if (inhalerProduct || upperDrug.includes('AER')) {
     if (upperProse.includes('CAPSULE') || upperProse.includes('TABLET')) {
       abnormalities.push({
         id: `abn_inhaler_${Date.now()}`,
@@ -249,7 +350,7 @@ function calculateDoseAndVolumeInternal(drugName: string, rawProse: string): Dos
     const count = countMatch ? countMatch[1] : '1';
     return {
       doseToken: `${count}P`,
-      routeToken: oral ? 'PO' : 'BY INHALATION',
+      routeToken: oral && !inhaled && !/\b(?:PUFFS?|INHALATIONS?)\b/.test(upperProse) ? 'PO' : 'BY INHALATION',
       abnormalities,
       isApap,
       apapLimitToken
@@ -263,7 +364,7 @@ function calculateDoseAndVolumeInternal(drugName: string, rawProse: string): Dos
       return { doseToken: `INJ ${Number(units[1])} UN`, routeToken: 'SQ', abnormalities, isApap, apapLimitToken };
     }
 
-    const strengthMatch = upperDrug.match(/(\d+(?:\.\d+)?)\s*MG\s*\/\s*(\d+(?:\.\d+)?)\s*ML/);
+    const strengthMatch = upperDrug.match(/(\d+(?:\.\d+)?)\s*MG\s*\/\s*(\d+(?:\.\d+)?)?\s*ML/);
     const mgMatch = upperProse.match(/(\d+(?:\.\d+)?)\s*MG/);
     const mlMatch = upperProse.match(/(\d+(?:\.\d+)?)\s*ML/);
 
@@ -272,7 +373,8 @@ function calculateDoseAndVolumeInternal(drugName: string, rawProse: string): Dos
 
     if (strengthMatch) {
       const concMg = parseFloat(strengthMatch[1]);
-      const concMl = parseFloat(strengthMatch[2]);
+      const concMl = parseFloat(strengthMatch[2] || '1');
+      if (concMg <= 0 || concMl <= 0) return manualResult('Invalid Injectable Concentration');
       if (mgMatch) {
         mg = parseFloat(mgMatch[1]);
         vol = (mg * concMl) / concMg;
@@ -291,7 +393,7 @@ function calculateDoseAndVolumeInternal(drugName: string, rawProse: string): Dos
 
     return {
       doseToken,
-      routeToken: /\b(?:INTRAMUSCULAR|IM)\b/i.test(upperProse) ? 'IM' : 'SQ',
+      routeToken: /\b(?:INTRAMUSCULAR(?:LY)?|IM)\b/i.test(upperProse) ? 'IM' : /\b(?:INTRAVENOUS(?:LY)?|IV)\b/.test(upperProse) ? 'IV' : 'SQ',
       abnormalities,
       isApap,
       apapLimitToken
@@ -314,7 +416,7 @@ function calculateDoseAndVolumeInternal(drugName: string, rawProse: string): Dos
   // Powder packets precede liquid detection so mixing volumes cannot become
   // an oral liquid dose. Explicit preparation remains intact for manual review.
   if (/\b(?:PACKETS?|PKT)\b/.test(`${upperDrug} ${upperProse}`)) {
-    if (/\b(?:MIX(?:ED|ING)?|DISSOLV(?:E|ED|ING)|RECONSTITUT(?:E|ED|ION)|STIR(?:RED)?|WATER|JUICE|BEVERAGE|OZ|OUNCES?|ML|MILLILITERS?)\b/.test(fullProse)) return manualResult('Explicit Packet Preparation Requires Review');
+    if (/\b(?:MIX(?:ED|ING)?|DISSOLV(?:E|ED|ING)|RECONSTITUT(?:E|ED|ION)|STIR(?:RED)?|WATER|JUICE|BEVERAGE|OZ|OUNCES?|ML|MILLILITERS?)\b/.test(upperProse)) return manualResult('Explicit Packet Preparation Requires Review');
     const countMatch = upperProse.match(/(?<![\d./-])(\d+|ONE|TWO|THREE)\s*(?:PACKETS?|PKT)\b/);
     const calculated = !countMatch ? quantityFromStrength(upperDrug, upperProse) : undefined;
     if ((!countMatch && (!calculated || !Number.isInteger(calculated.count))) || /\b\d+\s*(?:-|TO|\/)\s*\d+\s*PACKETS?\b/.test(upperProse) || !/\b(?:ORALLY|BY\s+MOUTH|PO)\b/.test(upperProse)) return manualResult('Unspecified Packet Dose or Route');
@@ -326,7 +428,7 @@ function calculateDoseAndVolumeInternal(drugName: string, rawProse: string): Dos
       && /\b17(?:\.0+)?\s*(?:GM|GRAMS?|G)\b/.test(upperDrug)
       && !/\b(?:ELECTROLYTES?|SODIUM|POTASSIUM|SULFATE|CHLORIDE|ASCORBIC|WITH|AND)\b|[-+/]/.test(upperDrug);
     return { doseToken: `${count}PKT`, routeToken: 'PO', abnormalities, isApap, apapLimitToken,
-      preparationTemplate: isPeg17g && count === 1 ? 'MIX 17 GM (1 PACKET) IN 8OZ OF WATER AND GIVE PO' : undefined };
+      preparationTemplate: isPeg17g && count === 1 && !/\b(?:MIX|DISSOLVE|STIR|LIQUID|FLUID|WATER|OZ|ML)\b/.test(fullProse) ? 'MIX 17 GM (1 PACKET) IN 8OZ OF WATER AND GIVE PO' : undefined };
   }
 
   // Bulk powder quantities are mass, never a tablet count. Preserve source preparation.
@@ -342,25 +444,29 @@ function calculateDoseAndVolumeInternal(drugName: string, rawProse: string): Dos
   }
 
   // Oral liquid / syrup / elixir / solution / suspension
-  const isLiquid = /\b(?:SYR(?:UP)?|SOLN|SOLUTION|ELIX(?:IR)?|LIQ(?:UID)?|SUSP(?:ENSION)?)\b/.test(upperDrug) ||
+  const isLiquid = /\b(?:SYR(?:UP)?|SOLN|SOLUTION|ELIX(?:IR)?|LIQ(?:UID)?|SUSP(?:ENSION)?|CONCENTRATE)\b/.test(upperDrug) ||
     /\b\d+(?:\.\d+)?\s*ML\b/i.test(upperProse) ||
     upperProse.includes('MILLILITER');
 
   if (isLiquid) {
     const mlMatch = upperProse.match(/(?<![\d./-])\b(\d+(?:\.\d+)?)\s*(?:ML|MILLILITERS?)\b/);
-    if (!mlMatch || (!tubeRoute && !/\b(?:BY\s+MOUTH|PO|ORALLY|ORAL)\b/.test(upperProse))) return manualResult('Unspecified Liquid Dose or Route');
-    const vol = mlMatch ? parseFloat(mlMatch[1]) : 0;
-    if (vol <= 0 || /\b\d+(?:\.\d+)?\s*(?:-|TO|OR)\s*\d+(?:\.\d+)?\s*ML\b/.test(upperProse)) return manualResult('Invalid or Variable Liquid Dose');
+    if (!tubeRoute && !/\b(?:BY\s+MOUTH|PO|ORALLY|ORAL)\b/.test(upperProse)) return manualResult('Unspecified Liquid Dose or Route');
     const strengthMatch = upperDrug.match(/(\d+(?:\.\d+)?)(?:-(\d+(?:\.\d+)?))?\s*(MEQ|MG|GM|MCG)\s*\/\s*(\d+(?:\.\d+)?)?\s*ML/);
 
     const drugWithoutConc = upperDrug.replace(/\/\s*\d*(?:\.\d+)?\s*ML.*/, '');
     const isMultiIngredient = upperDrug.includes('-') || (upperDrug.match(/\//g) || []).length > 1 || drugWithoutConc.includes('/') || Boolean(strengthMatch?.[2]);
+    const mass = upperProse.match(/^(?:GIVE|TAKE|ADMINISTER)\s+(\d+(?:\.\d+)?)\s*(MEQ|MG|GM|MCG)\b/);
+    const vol = mlMatch ? Number(mlMatch[1]) : mass && strengthMatch && mass[2] === strengthMatch[3] && !isMultiIngredient
+      && Number(strengthMatch[1]) > 0 ? Number(mass[1]) * Number(strengthMatch[4] || 1) / Number(strengthMatch[1]) : 0;
+    if (!mlMatch && !vol) return manualResult('Unspecified Liquid Dose or Concentration');
+    if (vol <= 0 || /\b\d+(?:\.\d+)?\s*(?:-|TO|OR)\s*\d+(?:\.\d+)?\s*(?:ML|MG|MCG|GM|MEQ)\b/.test(upperProse)) return manualResult('Invalid or Variable Liquid Dose');
+    const volumeText = String(Number(vol.toFixed(6)));
 
     const swishSwallow = /\bSWISH\s+AND\s+SWALLOW\b/.test(fullProse);
     const swishSpit = /\bSWISH\s+AND\s+SPIT\b/.test(fullProse);
     if (swishSwallow && swishSpit) return manualResult('Conflicting Oral Rinse Instructions');
     const action = swishSwallow ? 'SSW' : swishSpit ? 'SSP' : 'ADM';
-    let doseToken = `${action} ${vol}ML`;
+    let doseToken = `${action} ${volumeText}ML`;
     if (strengthMatch && vol > 0 && !isMultiIngredient) {
       const concVal = parseFloat(strengthMatch[1]);
       const unit = strengthMatch[3];
@@ -368,9 +474,11 @@ function calculateDoseAndVolumeInternal(drugName: string, rawProse: string): Dos
       if (concVal <= 0 || concMl <= 0) return manualResult('Invalid Liquid Concentration');
       const calculatedDose = (vol * concVal) / concMl;
       const roundedDose = Number.isInteger(calculatedDose) ? calculatedDose.toString() : parseFloat(calculatedDose.toFixed(3)).toString();
-      doseToken = `${action} ${vol}ML (${roundedDose}${unit})`;
-      if (action === 'ADM' && vol === 0.5 && unit === 'MG' && calculatedDose === 1
-          && SIG_CODE_REFERENCE.LOR1MG === 'ADMINISTER 0.5 ML (1 MG)') doseToken = 'LOR1MG';
+      doseToken = `${action} ${volumeText}ML (${roundedDose}${unit})`;
+      if (action === 'ADM' && /\bLORAZEPAM\b/.test(upperDrug) && unit === 'MG') {
+        const code = `LOR${roundedDose}MG`;
+        if (SIG_CODE_REFERENCE[code] === `ADMINISTER ${volumeText} ML (${roundedDose} MG)`) doseToken = code;
+      }
     }
     if (!strengthMatch && /\bMAGNESIUM HYDROXIDE\b/.test(upperDrug)) abnormalities.push({
       id: 'missing_liquid_concentration', tier: 'uncorrected_gap', title: 'Liquid Concentration Missing',
@@ -393,7 +501,7 @@ function calculateDoseAndVolumeInternal(drugName: string, rawProse: string): Dos
   if (/\b\d+(?:\.\d+)?\s*(?:TO|OR|-)\s*\d+(?:\.\d+)?\s*(?:TABLETS?|TABS?|CAPSULES?|CAPS?)\b/.test(upperProse)) return manualResult('Dose Range Requires Review');
 
   if (/\b(?:TABLETS?|TABS?|CPLT|CAPLETS?|CAPS?|CAPSULES?)\b/.test(upperDrug)
-      && /\b(?:GIVE|TAKE|ADMINISTER)\s+\d+(?:\.\d+)?\s*(?:MCG|MEQ|MG|GM|G)\b/.test(upperProse)) {
+      && /\b(?:GIVE|TAKE|ADMINISTER)\s+\d+(?:\.\d+)?\s*(?:MCG|MEQ|MG|GM|G|UNITS?|IU|UT)\b/.test(upperProse)) {
     const calculated = quantityFromStrength(upperDrug, upperProse);
     if (!calculated || (isCapsule && !Number.isInteger(calculated.count)) || (!Number.isInteger(calculated.count) && /\b(?:ER|DR|EC)\b/.test(upperDrug))) return manualResult('Unverified Oral Solid Quantity');
     abnormalities.push({ id: 'solid_quantity_from_strength', tier: 'applied_correction', title: 'Oral Solid Quantity Calculated',
@@ -401,7 +509,7 @@ function calculateDoseAndVolumeInternal(drugName: string, rawProse: string): Dos
     return { doseToken: `${calculated.label}${unitChar}${calculated.count === 1 ? '' : ` (${calculated.total})`}`, routeToken: solidRoute, abnormalities, isApap, apapLimitToken };
   }
 
-  const strengthMatch = upperDrug.match(/(\d+(?:\.\d+)?)\s*(MG|MCG|GM)/);
+  const strengthMatch = upperDrug.match(/(\d+(?:\.\d+)?)\s*(MG|MCG|GM|MEQ)\b/);
   const getTargetDose = (multiplier: number): string => {
     if (multiplier <= 0) return '';
     if (strengthMatch && !upperDrug.includes('/') && !upperDrug.includes('-')) {
@@ -546,6 +654,9 @@ function calculateDoseAndVolumeInternal(drugName: string, rawProse: string): Dos
 
 export function calculateDoseAndVolume(drugName: string, rawProse: string): DoseCalculationResult {
   let result = calculateDoseAndVolumeInternal(drugName, rawProse);
+  if (/\bCHEWABLE\b/i.test(drugName) && result.routeToken === 'PO') {
+    result = { ...result, doseToken: result.doseToken.replace(/^([12])T\b/, '$1CHT') };
+  }
   if (/\b(?:ODT|ORALLY DISINTEGRATING|TABLET DISINTEGRATING)\b/i.test(drugName) && result.routeToken === 'PO' && /^\d+(?:\/\d+)?T\b/.test(result.doseToken)) {
     result = { ...result, doseToken: `DIS ${result.doseToken}` };
   }

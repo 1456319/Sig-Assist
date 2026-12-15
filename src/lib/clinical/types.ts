@@ -1,4 +1,5 @@
 import type { IguanaOrderMetadata } from '../iguana/types';
+import type { TranslationFeedbackData } from '../translationFeedbackModel';
 
 export interface InboundOrder {
   readonly id: string;
@@ -7,6 +8,8 @@ export interface InboundOrder {
   readonly rawProse: string;
   readonly defaultSigTemplate?: string;
   readonly indication?: string;
+  readonly primaryDiagnosisDescription?: string | null;
+  readonly structuredSig?: IguanaOrderMetadata['structuredSig'];
   readonly sourceFormat: 'ncpdp_xml' | 'manual_text' | 'hl7';
   readonly traceId?: string;
 }
@@ -37,6 +40,8 @@ export interface ClinicalSigResult {
 }
 
 export interface DiscrepancyReport {
+  readonly translationFeedback?: TranslationFeedbackData;
+  readonly storageUpdatedAt?: string;
   readonly archivedAt?: string;
   readonly id: string;
   readonly timestamp: string;
@@ -47,6 +52,7 @@ export interface DiscrepancyReport {
   readonly technicianSig: string;
   readonly notes: string;
   readonly flaggedForRph: boolean;
+  readonly appVersion?: string;
   readonly buildId?: string;
   readonly context?: {
     readonly source: 'queue' | 'workbench';
@@ -58,6 +64,7 @@ export interface DiscrepancyReport {
     readonly abnormalities?: readonly AbnormalityFinding[];
     readonly subOrders?: readonly { id: string; label: string; suggestedSig: string; draftSig?: string }[];
     readonly iguana?: IguanaOrderMetadata;
+    readonly diagnostics?: Record<string, unknown>;
   };
 }
 

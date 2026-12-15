@@ -7,6 +7,9 @@ import { resolveDuration } from './durationEngine';
 import { SIG_CODE_REFERENCE } from './sigCodeReference';
 import { normalizeNumericDirections } from './numericDirections';
 import { hourlySchedule } from './hourlySchedule';
+import { looksLikeSlidingScale, parseSlidingScale } from './slidingScale';
+import { fitSlidingScaleBudget, scaleBudgetFindings } from './slidingScaleBudget';
+import { fixedScaleDoseRemainder } from './slidingScaleProse';
 
 export interface FrequencyScheduleResult {
   readonly frequencyToken: string;
@@ -21,8 +24,14 @@ export interface FrequencyScheduleResult {
   readonly requiresManualTranslation?: boolean;
 }
 
-function resolveFrequencyAndScheduleInternal(rawProse: string, defaultTemplate?: string): FrequencyScheduleResult {
-  let upper = normalizeNumericDirections(splitSupplementalDirections(rawProse).primary)
+/** A named meal list is more specific than WITH MEALS; preserve its full scope. */
+export function namedMealQualifier(primaryProse: string): string | undefined {
+  return primaryProse.toUpperCase().match(/\bWITH\s+(?:BREAKFAST|LUNCH|DINNER|SUPPER)\b(?:\s*(?:,\s*(?:(?:AND|OR)\s+)?|(?:AND|OR)\s+|[&/]\s*)(?:WITH\s+)?(?:BREAKFAST|LUNCH|DINNER|SUPPER)\b)+/)?.[0].replace(/\s+/g, ' ').trim();
+}
+
+function resolveFrequencyAndScheduleInternal(rawProse: string, defaultTemplate?: string, drugName?: string, deferScaleBudget = false): FrequencyScheduleResult {
+  const scaleCandidate = looksLikeSlidingScale(rawProse, drugName);
+  const upper = normalizeNumericDirections(scaleCandidate ? rawProse : splitSupplementalDirections(rawProse).primary)
     .replace(/\bDAY\(S\)/g, 'DAYS')
     .replace(/\b(?:VIA|USING|WITH)\s+(?:A\s+)?NEBULI[ZS]ER\b/g, '').trim();
   const abnormalities: AbnormalityFinding[] = [];
@@ -41,130 +50,69 @@ function resolveFrequencyAndScheduleInternal(rawProse: string, defaultTemplate?:
     };
   }
 
-  // Sliding scale insulin check
-  if (upper.includes('SLIDING SCALE')) {
-    if (/\b\d+\s+UNIS\b/.test(upper)) {
-      upper = upper.replace(/\bUNIS\b/g, 'UNITS');
-      abnormalities.push({ id: 'insulin_unit_typo', tier: 'applied_correction', title: 'Insulin Unit Typo Normalized',
-        message: 'UNIS was interpreted as UNITS on the numeric insulin scale. Verify the original electronic hardcopy before copying.', trigger: 'Numeric insulin scale specifies UNIS' });
-    }
-    const isAcHs = /\b(BEDTIME|HS|ACHS)\b/i.test(upper);
-    const prefix = isAcHs ? 'CBS ACHS SS' : 'CBS AC SS';
-
-    if (upper.includes('ML')) {
-      abnormalities.push({
-        id: `abn_ss_ml_${Date.now()}`,
-        tier: 'applied_correction',
-        title: 'Insulin Volume Normalization',
-        message: 'The generated Sig CONTAINS A CORRECTION.',
-        correction: 'Normalized mL volume to Units (U)',
-        trigger: 'Prescriber specified mL instead of Units on insulin order'
-      });
-    }
-
-    const segments: Array<{ sortKey: number; text: string }> = [];
-    const translatedMarkers = new Set<number>();
-    let unrecognizedNotification = false;
-
-    // Hypoglycemic protocol / low MD call
-    const lowMatch = upper.match(/(?:<|LESS THAN)\s*(\d+)[^;,\n]*(?:HYPOGLYCEMIC PROTOCOL|NOTIFY MD|CALL MD)/i);
-    if (lowMatch) {
-      const val = parseInt(lowMatch[1], 10);
-      const action = /HYPOGLYCEMIC/.test(lowMatch[0]) ? `HYPOGLYCEMIC PROTOCOL${/CALL MD|NOTIFY MD/.test(lowMatch[0]) ? '&CALL MD' : ''}` : 'CALL MD';
-      segments.push({ sortKey: val, text: `<${val}=${action}` });
-      translatedMarkers.add(lowMatch.index!);
-    }
-
-    // Bracket matches: 181 - 200 = 1 unit or 200 - 300 = 5ml
-    const bracketRegex = /(\d+)\s*-\s*(\d+)\s*=\s*(\d+)\s*(?:UNITS?|U|ML)\b/gi;
-    let bMatch: RegExpExecArray | null;
-    while ((bMatch = bracketRegex.exec(upper)) !== null) {
-      const low = parseInt(bMatch[1], 10);
-      const high = parseInt(bMatch[2], 10);
-      const units = parseInt(bMatch[3], 10);
-      segments.push({ sortKey: low, text: `${low}-${high}=${units}U` });
-      translatedMarkers.add(bMatch.index);
-    }
-
-    // High threshold: > 350 = 5 units or Greater than 500 notify MD
-    const highActionMatch = upper.match(/(?:>|GREATER THAN)\s*(\d+)[^;,\n]*(?:NOTIFY MD|CALL MD)/i);
-    if (highActionMatch) {
-      const val = parseInt(highActionMatch[1], 10);
-      segments.push({ sortKey: val + 1000, text: `>${val}=CALL MD` });
-      translatedMarkers.add(highActionMatch.index!);
-      if (/\b(?:ADMINISTER|GIVE)\b/.test(highActionMatch[0])) unrecognizedNotification = true;
-    } else {
-      const highUnitMatch = upper.match(/(?:>|GREATER THAN)\s*(\d+)\s*=\s*(\d+)\s*(?:UNITS?|U)\b/i);
-      if (highUnitMatch) {
-        const val = parseInt(highUnitMatch[1], 10);
-        const units = parseInt(highUnitMatch[2], 10);
-        segments.push({ sortKey: val + 1000, text: `>${val}=${units}U` });
-        translatedMarkers.add(highUnitMatch.index!);
+  if (scaleCandidate) {
+    const scale = parseSlidingScale(upper);
+    abnormalities.push(...scale.abnormalities);
+    const tail = splitSupplementalDirections(scale.schedule);
+    const schedule = resolveFrequencyAndScheduleInternal(tail.primary);
+    let frequency = schedule.frequencyToken;
+    if (frequency === 'TIDAC' && !/\b(?:3|THREE) TIMES|\bTID\b/.test(tail.primary)) frequency = 'AC';
+    if (!schedule.frequencyToken || schedule.requiresManualTranslation || scale.incomplete) {
+      // A retained later half-scale action can contaminate the parser's common
+      // schedule. An explicit single-code table header still owns that table;
+      // do not replace its TID with the later action's bedtime qualifier.
+      const header = upper.match(/^(?:SLIDING|CORRECTION)\s+SCALE\s+(?:(?:SQ|SC|SUBQ|SUBCUTANEOUS(?:LY)?)\s+)?(QD|BID|TID|QID|QAM|QPM|QHS|ACHS|WMHS|AC)\s*:/);
+      if (scale.incomplete && header) frequency = header[1];
+      if (!abnormalities.some(finding => finding.id === 'incomplete_sliding_scale')) {
+        abnormalities.push({ id: 'incomplete_sliding_scale', tier: 'uncorrected_gap', title: 'Scale Schedule Requires Review',
+          message: 'Review the retained scale wording and any frequency placeholder. No unresolved dose or instruction was discarded.', trigger: rawProse });
       }
+      frequency ||= '[FREQUENCY]';
+      const text = `CBS ${frequency} SS ${scale.retainedSource || upper}`;
+      const budget = deferScaleBudget ? undefined : fitSlidingScaleBudget([text]);
+      return { frequencyToken: `CBS ${frequency} SS`, slidingScaleString: budget?.parts[0] ?? text, abnormalities: [...abnormalities, ...(budget ? scaleBudgetFindings(budget) : [])], requiresManualTranslation: true };
     }
-
-    // Inclusive plus thresholds retain both dose and notification recipient.
-    for (const match of upper.matchAll(/\b(\d+)\s*\+\s*=\s*(\d+)\s*(?:UNITS?|U)\b/g)) {
-      const tail = upper.slice(match.index! + match[0].length).split(/[;,]/)[0];
-      const notify = tail.match(/\b(?:NOTIFY|CALL)\s+(MD|NP\s*\/\s*PA|PA\s*\/\s*NP|NP|PA|PROVIDER|PRESCRIBER|PHYSICIAN)\b/);
-      if (/\b(?:NOTIFY|CALL)\b/.test(tail) && !notify) unrecognizedNotification = true;
-      const action = notify ? `&CALL ${notify[1].replace(/\s*\/\s*/g, '/')}` : '';
-      segments.push({ sortKey: Number(match[1]) + 1000, text: `${match[1]}+=${match[2]}U${action}` });
-      translatedMarkers.add(match.index!);
-    }
-    if (highActionMatch && /(?:>|GREATER THAN)\s*\d+\s*=/.test(highActionMatch[0])) {
-      const dose = highActionMatch[0].match(/(?:>|GREATER THAN)\s*(\d+)\s*=\s*(\d+)\s*(?:UNITS?|U)\b/);
+    const prefix = `CBS ${frequency} SS`;
+    let base = '';
+    if (scale.baseInstruction) {
+      const dose = scale.baseInstruction.match(/\b(?:INJ|INJECT|GIVE|ADMINISTER)?\s*(\d+(?:\.\d+)?)\s*(?:UNITS?|U)\b/);
       if (dose) {
-        const high = segments.find(s => s.text === `>${dose[1]}=CALL MD`);
-        if (high) high.text = `>${dose[1]}=${dose[2]}U&CALL MD`;
-        translatedMarkers.add(highActionMatch.index!);
-      }
+        const baseSchedule = resolveFrequencyAndScheduleInternal(scale.baseInstruction).frequencyToken;
+        const rawHold = scale.baseInstruction.match(/\bH(?:OLD)?\s+(?:IF|WHEN|FOR)\s+[^.;)]+/)?.[0];
+        const hold = rawHold
+          ?.replace(/^HOLD\b/, 'H').replace(/\bRESIDENT\s+/g, '').replace(/DID NOT EAT|DOES NOT EAT|NOT EATEN/g, 'NOT EATING');
+        base = `PLUS${dose[1]}U${baseSchedule && baseSchedule !== frequency ? ` ${baseSchedule}` : ''}${hold ? `(${hold})` : ''}`;
+        const rest = fixedScaleDoseRemainder(scale.baseInstruction, rawHold);
+        if (rest) {
+          base += ` ${rest}`;
+          abnormalities.push({ id: 'sliding_scale_unparsed_action', tier: 'uncorrected_gap', title: 'Fixed-Dose Qualifier Retained',
+            message: 'Additional fixed-dose wording remains beside its own dose for review.', trigger: rest });
+        }
+      } else base = scale.baseInstruction.replace(/[.;]+$/, '');
     }
-    for (const match of upper.matchAll(/(?:>\s*(?:OR\s*)?=|GREATER THAN OR EQUAL TO)\s*(\d+)\s*(?:ADMINISTER|GIVE|=)\s*(\d+)\s*(?:UNITS?|U)\b/g)) {
-      const tail = upper.slice(match.index! + match[0].length).split(/[;,]/)[0];
-      const notify = tail.match(/\b(?:NOTIFY|NOTIFIED|CALL)\s+(MD|NP\s*\/\s*PA|PA\s*\/\s*NP|NP|PA|PROVIDER|PRESCRIBER|PHYSICIAN)\b/);
-      if (/\b(?:NOTIFY|NOTIFIED|CALL)\b/.test(tail) && !notify) unrecognizedNotification = true;
-      segments.push({ sortKey: Number(match[1]) + 1000, text: `${match[1]}+=${match[2]}U${notify ? `&CALL ${notify[1].replace(/\s*\/\s*/g, '/')}` : ''}` });
-      translatedMarkers.add(match.index!);
-    }
-    // Check all condition starts, not just the successfully parsed bands.
-    // Unknown <= thresholds or unsupported doses must retain the complete scale.
-    const markers = [...upper.matchAll(/\b\d+\s*-\s*\d+\s*=|\b\d+\s*\+\s*=|(?:[<>]\s*(?:(?:OR\s*)?=)?|(?:GREATER|LESS) THAN(?: OR EQUAL TO)?)\s*\d+/g)];
-    const sourceNotifications = [...upper.matchAll(/\b(?:NOTIFY|NOTIFIED|CALL)\b/g)].length;
-    const capturedNotifications = segments.filter(s => s.text.includes('CALL ')).length;
-    const hasMealSchedule = /\b(?:BEFORE MEALS|AC|ACHS)\b/.test(upper);
-    if (!segments.length || !hasMealSchedule || unrecognizedNotification || sourceNotifications > capturedNotifications || markers.some(m => !translatedMarkers.has(m.index!))) {
-      abnormalities.push({ id: 'incomplete_sliding_scale', tier: 'uncorrected_gap', title: 'Incomplete Sliding Scale',
-        message: 'At least one scale band or notification could not be translated. Original directions were retained; no partial scale was proposed.', trigger: rawProse });
-      return { frequencyToken: '', abnormalities, requiresManualTranslation: true };
-    }
-    segments.sort((a, b) => a.sortKey - b.sortKey);
-    const scaleDuration = resolveDuration(upper);
-    if (scaleDuration.unsupported) return { frequencyToken: '', abnormalities: [...abnormalities, ...scaleDuration.abnormalities], requiresManualTranslation: true };
-    const lastIndication = upper.match(/\bFOR\s+((?:T1DM|DM2?|TYPE [12] DIABETES))\s*$/)?.[0];
-    const route = /\bSUBCUTANEOUS(?:LY)?\b/.test(upper) ? 'SQ' : '';
-    const slidingScaleString = [prefix, segments.map(s => s.text).join(';'), route, scaleDuration.token, lastIndication ? extractIndicationToken(lastIndication) : ''].filter(Boolean).join(' ');
-
-    return {
-      frequencyToken: prefix,
-      slidingScaleString,
-      abnormalities
-    };
+    const compactBands = scale.bands.replace(/\bRECHECK\s+(?:(?:BS|BG|CBS|BLOOD SUGAR|BLOOD GLUCOSE)\s+)?IN\s+(\d+(?:\.\d+)?)\s+(HOURS?|HRS?|MINUTES?|MINS?)\b/g,
+      (_m, amount: string, units: string) => `RECHECK ${amount}${units.startsWith('H') ? 'H' : 'MIN'}`);
+    const core = [prefix, compactBands, scale.route && scale.route !== 'SQ' ? scale.route : '', schedule.prnToken, schedule.durationToken,
+      schedule.indicationToken, schedule.holdToken, schedule.stopToken].filter(Boolean).join(' ');
+    const retained = [scale.retainedInstructions, tail.supplemental].filter(Boolean).join('. ');
+    if (tail.supplemental) abnormalities.push({ id: 'sliding_scale_unparsed_action', tier: 'uncorrected_gap', title: 'Scale Instruction Retained for Review',
+      message: 'An additional instruction was retained with its source qualifier. Compare its scope with the common scale schedule.', trigger: tail.supplemental });
+    const text = [core, base, retained.toUpperCase()].filter(Boolean).join('. ');
+    const budget = deferScaleBudget ? undefined : fitSlidingScaleBudget([text]);
+    return { frequencyToken: prefix, slidingScaleString: budget?.parts[0] ?? text, abnormalities: [...abnormalities, ...schedule.abnormalities, ...(budget ? scaleBudgetFindings(budget) : [])] };
   }
 
   // Hold parameters
   let holdToken: string | undefined;
-  if (upper.includes('HOLD FOR SBP LESS THAN 100 OR HEART RATE LESS THAN 60')) {
+  const hold = upper.match(/\bHOLD\s+(?:IF|FOR|WHEN)\s+[^;.]+/)?.[0].trim();
+  if (hold && /^HOLD (?:IF|FOR) (?:SBP|SYSTOLIC BLOOD PRESSURE) (?:LESS THAN|<)\s*100 OR (?:HEART RATE|HR) (?:LESS THAN|<)\s*60$/.test(hold)) {
     holdToken = 'HR60SBP100';
-  } else if (/HOLD\s+(?:IF|FOR)\s+SBP\s*(?:<|LESS\s+THAN)\s*100/i.test(upper)) {
+  } else if (hold && /^HOLD\s+(?:IF|FOR)\s+SBP\s*(?:<|LESS\s+THAN)\s*100$/.test(hold)) {
     holdToken = 'SBP100';
-  } else if (upper.includes('HOLD IF MORE THAN 2 BOWEL MOVEMENT')) {
+  } else if (hold && /^HOLD IF MORE THAN 2 BOWEL MOVEMENTS?(?: DAILY)?$/.test(hold)) {
     holdToken = '(H >2 BOWEL MOVEMENTS DAILY)';
-  } else {
-    const genericHoldMatch = upper.match(/\b(HOLD\s+(?:IF|FOR|WHEN)\s+[^;,\n.]+)/i);
-    if (genericHoldMatch) {
-      holdToken = `(${genericHoldMatch[1].trim()})`;
-    }
+  } else if (hold) {
+    holdToken = `(${hold.replace(/^HOLD FOR\b/, 'H').replace(/\bLOOSE STOOLS?\b/g, 'LS')})`;
   }
 
   if (holdToken) {
@@ -186,7 +134,7 @@ function resolveFrequencyAndScheduleInternal(rawProse: string, defaultTemplate?:
 
   const duration = resolveDuration(upper);
   const administrations = upper.match(/\bFOR\s+(\d+)\s+ADMINISTRATIONS?\b/);
-  const durationToken = duration.token || (administrations && administrations[1] !== '1' ? `FOR ${administrations[1]} DOSES` : undefined);
+  let durationToken = duration.token || (administrations && administrations[1] !== '1' ? `FOR ${administrations[1]} DOSES` : undefined);
   abnormalities.push(...duration.abnormalities);
   if (duration.unsupported) return { frequencyToken: '', abnormalities, requiresManualTranslation: true };
 
@@ -199,6 +147,7 @@ function resolveFrequencyAndScheduleInternal(rawProse: string, defaultTemplate?:
   // Frequency tokens
   let frequencyToken = '';
   const weekday = resolveWeekdaySchedule(scheduleProse);
+  if (weekday.token && administrations?.[1] === '1' && !duration.token) durationToken = 'X1 ONLY';
   const compoundShift = scheduleProse.match(/\b(?:EVERY|EACH)\s+(DAY|EVENING|NIGHT)\s+AND\s+(DAY|EVENING|NIGHT)\s+SHIFT\b/);
   const dayInterval = scheduleProse.match(/\bEVERY\s+(\d+)\s+DAYS?\b/);
   const shift = scheduleProse.match(/\b(?:EVERY|EACH)\s+(DAY|EVENING|NIGHT)\s+SHIFT\b/);
@@ -206,7 +155,7 @@ function resolveFrequencyAndScheduleInternal(rawProse: string, defaultTemplate?:
     abnormalities.push({ id: 'unsupported_weekday_schedule', tier: 'uncorrected_gap', title: 'Weekday Schedule Requires Review',
       message: 'The complete weekday schedule could not be translated. Original directions were retained; no day or qualifier was discarded.', trigger: rawProse });
     return { frequencyToken: '', abnormalities, requiresManualTranslation: true };
-  } else if (administrations && (duration.token || weekday.token || Number(administrations[1]) <= 0)) {
+  } else if (administrations && (duration.token || Number(administrations[1]) <= 0)) {
     abnormalities.push({ id: 'complex_administration_count', tier: 'uncorrected_gap', title: 'Administration Count Requires Review', message: 'The administration count and other course restrictions were retained together for review.', trigger: rawProse });
     return { frequencyToken: '', abnormalities, requiresManualTranslation: true };
   } else if (weekday.token) {
@@ -226,6 +175,15 @@ function resolveFrequencyAndScheduleInternal(rawProse: string, defaultTemplate?:
     if (/\bAT BEDTIME\b/.test(scheduleProse)) frequencyToken += ' AT BEDTIME';
   } else if (shift) {
     frequencyToken = `QD (DURING ${shift[1]} SHIFT)`;
+  } else if (/\b(?:EVERY|EACH) SHIFT\b/.test(scheduleProse)) {
+    frequencyToken = 'QS';
+  } else if (/\bSTAT\b/.test(scheduleProse)) {
+    frequencyToken = 'STAT';
+  } else if (/\bEVERY\s+\d+\s+MINUTES?\b/.test(scheduleProse)) {
+    const minutes = Number(scheduleProse.match(/\bEVERY\s+(\d+)\s+MINUTES?\b/)![1]);
+    const code = `Q${minutes}M`;
+    frequencyToken = SIG_CODE_REFERENCE[code] === `EVERY ${minutes} MINUTES` ? code : `EVERY ${minutes} MINUTES`;
+    if (/\bQD\b/.test(scheduleProse)) frequencyToken += ' QD';
   } else if (/\b(?:EVERY OTHER DAY|EVERY 2 DAYS|QOD|QDQ2D)\b/.test(scheduleProse)) {
     if (/\b(?:[2-9] TIMES|TWICE|BID|TID|QID|Q\d+H)\b|\bMORNING\b.*\bBEDTIME\b/.test(scheduleProse)) {
       abnormalities.push({ id: 'complex_alternate_day_schedule', tier: 'uncorrected_gap', title: 'Alternate-Day Schedule Requires Review',
@@ -241,14 +199,20 @@ function resolveFrequencyAndScheduleInternal(rawProse: string, defaultTemplate?:
     frequencyToken = 'QDA/B';
   } else if (scheduleProse.includes('AFTER DINNER')) {
     frequencyToken = scheduleProse.includes('IN THE EVENING') ? 'QDP/D IN THE EVENING' : 'QDP/D';
-  } else if (/\bBEFORE MEALS AND AT BEDTIME\b/.test(scheduleProse)) {
+  } else if (/\b(?:AFTER\s+(?:EACH\s+)?MEALS?\s+(?:AND|&)\s+(?:AT\s+)?BEDTIME|PCHS)\b/i.test(scheduleProse)) {
+    frequencyToken = 'PCHS';
+  } else if (/\b(?:BEFORE\s+(?:EACH\s+)?MEALS?\s+(?:AND|&)\s+(?:AT\s+)?BEDTIME|ACHS|AC\s*\/\s*HS)\b/i.test(scheduleProse)) {
     frequencyToken = 'ACHS';
+  } else if (/\b(?:WITH\s+(?:EACH\s+)?MEALS?\s+(?:AND|&)\s+(?:AT\s+)?BEDTIME|WMHS)\b/i.test(scheduleProse)) {
+    frequencyToken = 'WMHS';
   } else if (scheduleProse.includes('AT BEDTIME') || /\bBEDTIME\b/i.test(scheduleProse) || /\bQHS\b/i.test(scheduleProse)) {
     frequencyToken = 'QHS';
   } else if (scheduleProse.includes('EVERY MORNING') || scheduleProse.includes('IN THE MORNING') || /\bQAM\b/i.test(scheduleProse)) {
     frequencyToken = 'QAM';
   } else if (/\b(?:IN THE EVENING|EVERY EVENING|QPM)\b/.test(scheduleProse)) {
     frequencyToken = 'QPM';
+  } else if (/\b(?:IN THE AFTERNOON|EVERY AFTERNOON)\b/.test(scheduleProse)) {
+    frequencyToken = 'QD IN THE AFTERNOON';
   } else if (scheduleProse.includes('EVERY 12 HOURS') || /\bQ12H\b/i.test(scheduleProse)) {
     frequencyToken = 'Q12H';
   } else if (scheduleProse.includes('EVERY 8 HOURS') || /\bQ8H\b/i.test(scheduleProse)) {
@@ -260,11 +224,11 @@ function resolveFrequencyAndScheduleInternal(rawProse: string, defaultTemplate?:
   } else if (/\bEVERY\s+(\d+)\s*HOURS?\b/i.test(scheduleProse) || /\bQ(\d+)H\b/i.test(scheduleProse)) {
     const qhMatch = scheduleProse.match(/\bEVERY\s+(\d+)\s*HOURS?\b/i) || scheduleProse.match(/\bQ(\d+)H\b/i);
     frequencyToken = /\bEVERY\b/.test(qhMatch![0]) ? hourlySchedule(qhMatch![1]) : `Q${qhMatch![1]}H`;
-  } else if (/\b(?:FOUR|4) TIMES (?:A|PER|EACH) DAY\b|\bQID\b/.test(scheduleProse)) {
+  } else if (/\b(?:FOUR|4) TIMES (?:(?:A|PER|EACH) DAY|DAILY)\b|\bQID\b/.test(scheduleProse)) {
     frequencyToken = 'QID';
-  } else if (/\b(?:THREE|3) TIMES (?:A|PER|EACH) DAY\b|\bTID\b/.test(scheduleProse)) {
+  } else if (/\b(?:THREE|3) TIMES (?:(?:A|PER|EACH) DAY|DAILY)\b|\bTID\b/.test(scheduleProse)) {
     frequencyToken = 'TID';
-  } else if (/\b(?:TWO|2) TIMES (?:A|PER|EACH) DAY\b|\bTWICE DAILY\b|\bBID\b/.test(scheduleProse)) {
+  } else if (/\b(?:TWO|2)\s+TIMES\s+(?:(?:A|PER|EACH)\s+DAY|DAILY)\b|\bTWICE\s+(?:A\s+DAY|DAILY)\b|\bBID\b/i.test(scheduleProse)) {
     frequencyToken = 'BID';
   } else if (/\b(?:(?:ONE|1) TIME ONLY|ONCE ONLY|X1)\b/.test(scheduleProse)) {
     frequencyToken = /\bONLY\b/.test(scheduleProse) ? 'X1 ONLY' : 'X1';
@@ -272,18 +236,61 @@ function resolveFrequencyAndScheduleInternal(rawProse: string, defaultTemplate?:
     frequencyToken = 'QD';
   }
 
-  if (/\bBEFORE MEALS\b/.test(scheduleProse)) {
-    const mealCodes: Record<string, string> = { QD: 'QDAC', BID: 'BIDAC', TID: 'TIDAC', QID: 'QIDAC' };
-    if (mealCodes[frequencyToken] && SIG_CODE_REFERENCE[mealCodes[frequencyToken]]) frequencyToken = mealCodes[frequencyToken];
-    else if (!frequencyToken) {
-      frequencyToken = 'TIDAC';
-      abnormalities.push({ id: 'before_meals_schedule', tier: 'applied_correction', title: 'Before-Meals Schedule Applied',
-        message: 'Before meals was represented as TIDAC using the site convention. Verify three meals per day for this order.', correction: 'BEFORE MEALS → TIDAC', trigger: rawProse });
-    } else if (frequencyToken !== 'ACHS') frequencyToken += ' BEFORE MEALS';
+  if (/\bAFTER\s+(?:EACH\s+)?MEALS?\b|\bPC\b/i.test(scheduleProse)) {
+    if (frequencyToken !== 'PCHS') {
+      if (!frequencyToken || frequencyToken === 'TID') {
+        frequencyToken = 'PC';
+      } else {
+        frequencyToken = `${frequencyToken} PC`.trim();
+      }
+    }
+  } else if (/\bBEFORE\s+(?:EACH\s+)?MEALS?\b|\bAC\b/i.test(scheduleProse)) {
+    if (frequencyToken !== 'ACHS') {
+      const mealCodes: Record<string, string> = { QD: 'QDAC', BID: 'BIDAC', TID: 'TIDAC', QID: 'QIDAC' };
+      if (mealCodes[frequencyToken] && SIG_CODE_REFERENCE[mealCodes[frequencyToken]]) {
+        frequencyToken = mealCodes[frequencyToken];
+      } else if (!frequencyToken) {
+        frequencyToken = 'TIDAC';
+        abnormalities.push({
+          id: 'before_meals_schedule',
+          tier: 'applied_correction',
+          title: 'Before-Meals Schedule Applied',
+          message: 'Before meals was represented as TIDAC using the site convention. Verify three meals per day for this order.',
+          correction: 'BEFORE MEALS → TIDAC',
+          trigger: rawProse,
+        });
+      } else {
+        frequencyToken += ' BEFORE MEALS';
+      }
+    }
   }
-  if (frequencyToken && /\bWITH MEALS\b/.test(scheduleProse)) {
-    const code = ({ QD: 'WMQD', BID: 'WMBID', TID: 'WMTID' } as Record<string, string>)[frequencyToken];
-    frequencyToken = code && SIG_CODE_REFERENCE[code] ? code : `${frequencyToken} WM`.trim();
+
+  const namedMeals = namedMealQualifier(scheduleProse);
+  if (namedMeals) {
+    // Do not infer a daily count from the number of named meals or let the
+    // single-breakfast shorthand silently discard the later meal(s).
+    frequencyToken = [frequencyToken, namedMeals].filter(Boolean).join(' ');
+    abnormalities.push({ id: 'named_meal_schedule_retained', tier: 'uncorrected_gap', title: 'Named Meal Timing Retained',
+      message: 'The named meals were kept beside the supplied frequency. Verify that the frequency and named meal timing agree before copying.', trigger: namedMeals });
+  } else if (/\bWITH BREAKFAST\b/.test(scheduleProse)) {
+    frequencyToken = ['QD', 'QAM', ''].includes(frequencyToken) ? 'QDW/B' : `${frequencyToken} WITH BREAKFAST`;
+  } else if (/\bWITH LUNCH\b/.test(scheduleProse)) {
+    // QDW/L is the technician-reported site code. Keep an explicit afternoon
+    // qualifier alongside it and retain other supplied frequencies literally.
+    frequencyToken = /^QD(?: |$)/.test(frequencyToken) ? frequencyToken.replace(/^QD/, 'QDW/L') : frequencyToken ? `${frequencyToken} WITH LUNCH` : 'QDW/L';
+    abnormalities.push({ id: 'site_lunch_code', tier: 'applied_correction', title: 'Site Lunch Code Applied',
+      message: 'QDW/L follows the reported once-daily-with-lunch convention. Verify its expansion in Framework Preview Sig.', trigger: rawProse });
+  }
+  if (/\bWITH\s+(?:EACH\s+)?(?:MEALS?|FOOD)\b/i.test(scheduleProse) || /\bWM\b/.test(scheduleProse)) {
+    if (!frequencyToken && /\bWITH\s+(?:EACH\s+)?MEALS?\b/.test(scheduleProse)) {
+      frequencyToken = 'TID';
+      abnormalities.push({ id: 'with_meals_schedule', tier: 'applied_correction', title: 'With-Meals Schedule Applied',
+        message: 'With meals uses the reported site convention of three meals daily. Compare the source before copying.', trigger: rawProse });
+    }
+    if (frequencyToken !== 'WMHS') {
+      const code = ({ QD: 'WMQD', BID: 'WMBID', TID: 'WMTID' } as Record<string, string>)[frequencyToken];
+      frequencyToken = code && SIG_CODE_REFERENCE[code] ? code : `${frequencyToken} WM`.trim();
+    }
   }
   if (frequencyToken && /\bON AN? EMPTY STOMACH\b/.test(scheduleProse)) frequencyToken = `${frequencyToken} ON AN EMPTY STOMACH`.trim();
 
@@ -298,7 +305,7 @@ function resolveFrequencyAndScheduleInternal(rawProse: string, defaultTemplate?:
   let blendedTemplate: string | undefined;
   if (defaultTemplate) {
     let base = defaultTemplate.trim();
-    const scheduledPreparation = base.match(/^((?:MIX|DISSOLVE)\b[\s\S]*\b(?:GIVE|TAKE)(?:\s+(?:PO|GT|PEGT|JT|NG))?)\s+(QD|BID|TID|QID|Q\d+H|QAM|QPM|QHS|(?:QD|QAM|QPM)DAY[1-7]+)\s*$/i);
+    const scheduledPreparation = base.match(/^((?:MIX|DISSOLVE)\b[\s\S]*\b(?:GIVE|TAKE)(?:\s+(?:PO|ETUBE|GT|PEGT|JT|NG))?)\s+(QD|BID|TID|QID|Q\d+H|QAM|QPM|QHS|(?:QD|QAM|QPM)DAY[1-7]+)\s*$/i);
     if (scheduledPreparation) {
       base = scheduledPreparation[1];
       if (scheduledPreparation[2].toUpperCase() !== frequencyToken) {
@@ -308,7 +315,7 @@ function resolveFrequencyAndScheduleInternal(rawProse: string, defaultTemplate?:
       }
     }
     const ind = indicationToken ? ` ${indicationToken}` : '';
-    if (/\b(?:PO|GT|PEGT|JT|NG|GIVE|TAKE)$/.test(base.toUpperCase())) {
+    if (/\b(?:PO|ETUBE|GT|PEGT|JT|NG|GIVE|TAKE)$/.test(base.toUpperCase())) {
       const scheduleParts = [frequencyToken];
       if (prnToken) scheduleParts.push(prnToken, indicationToken || '', durationToken || '');
       else scheduleParts.push(durationToken || '', indicationToken || '');
@@ -332,8 +339,8 @@ function resolveFrequencyAndScheduleInternal(rawProse: string, defaultTemplate?:
   };
 }
 
-export function resolveFrequencyAndSchedule(rawProse: string, defaultTemplate?: string): FrequencyScheduleResult {
-  const result = resolveFrequencyAndScheduleInternal(rawProse, defaultTemplate);
+export function resolveFrequencyAndSchedule(rawProse: string, defaultTemplate?: string, drugName?: string, options?: { deferScaleBudget?: boolean }): FrequencyScheduleResult {
+  const result = resolveFrequencyAndScheduleInternal(rawProse, defaultTemplate, drugName, options?.deferScaleBudget);
   traceLogger.debug('clinical', 'frequencyEngine', 'Resolved frequency and schedule tokens', {
     frequencyToken: result.frequencyToken,
     durationToken: result.durationToken,

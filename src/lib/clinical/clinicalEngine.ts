@@ -1,7 +1,7 @@
 import { InboundOrder, ClinicalSigResult, SubOrderResult, AbnormalityFinding, TechnicianPreferences } from './types';
 import { calculateDoseAndVolume } from './doseCalculator';
 import { resolveFrequencyAndSchedule } from './frequencyEngine';
-import { resolveIndicationToken } from './indicationEngine';
+import { hasSigIndication, resolveIndicationToken, resolvePrimaryDiagnosisIndication } from './indicationEngine';
 import { evaluatePaxitPackaging } from './paxitEngine';
 import { traceLogger } from '../diagnostics/traceLogger';
 import { splitSupplementalDirections, uppercaseDirections } from './instructionClauses';
@@ -9,6 +9,23 @@ import { translateRecognizedPhrases } from './partialTranslation';
 import { mergeRepeatedSolidDirections } from './repeatedDirections';
 import { splitMixedTabletDose } from './paxitFractionalDose';
 import { applyOutputCodePolicy } from './outputCodePolicy';
+import { resolveTreatmentOrder } from './treatmentOrderEngine';
+import { resolveLidocainePatch } from './lidocainePatch';
+import { isInsulinProduct, looksLikeSlidingScale } from './slidingScale';
+import { fitSlidingScaleBudget, scaleBudgetFindings } from './slidingScaleBudget';
+import { evaluateStructuredSplit } from './structuredSplit';
+
+function sameStandaloneApapLimit(supplemental: string | undefined, code: string | undefined, drugName: string): boolean {
+  const expectedMg = code === '3GME' ? 3000 : code === 'NTE4' ? 4000 : undefined;
+  if (!supplemental || expectedMg === undefined) return false;
+  const limit = /^(?:DO NOT|NOT TO) EXCEED\s+(\d+(?:,\d{3})*(?:\.\d+)?)\s*(MG|GMS?|GRAMS?|G)(?:\s+OF\s+(ACETAMINOPHEN|TYLENOL|APAP))?\s+(?:IN|PER)\s+(?:A\s+)?24\s*(?:HOURS?|HRS?|HR|H)(?:\s+PERIOD)?[.;]?$/i.exec(supplemental.trim());
+  if (!limit) return false;
+  // An unnamed limit is equivalent only for an identifiable single-ingredient
+  // product. Leave a combination product's unnamed limit in the source wording.
+  if (!limit[3] && !/^(?:ACETAMINOPHEN|APAP|TYLENOL(?: (?:EXTRA|REGULAR) STRENGTH)?)\s+(?:(?:ORAL|TAB(?:LET)?S?|CAPLETS?)\s+)*\d+(?:\.\d+)?\s*MG(?:\s+(?:ORAL|TAB(?:LET)?S?|CAPLETS?))*$/i.test(drugName.trim())) return false;
+  const amount = Number(limit[1].replace(/,/g, ''));
+  return (limit[2].toUpperCase() === 'MG' ? amount : amount * 1000) === expectedMg;
+}
 
 function assembleSig(
   drugName: string,
@@ -19,10 +36,30 @@ function assembleSig(
 ): { sig: string; abnormalities: AbnormalityFinding[] } {
   const repeated = mergeRepeatedSolidDirections(drugName, rawProse);
   rawProse = repeated.prose;
+  // Scale doses, rescue medication, and fixed additions have their own parser.
+  // The ordinary single-dose calculator must not read glucagon mL as insulin.
+  if (looksLikeSlidingScale(rawProse, drugName)) {
+    const scale = resolveFrequencyAndSchedule(rawProse, undefined, drugName, { deferScaleBudget: true });
+    return { sig: scale.slidingScaleString || uppercaseDirections(rawProse), abnormalities: scale.abnormalities };
+  }
   const doseRes = calculateDoseAndVolume(drugName, rawProse);
-  const clauses = splitSupplementalDirections(doseRes.scheduleProse || rawProse);
+  const clauses = looksLikeSlidingScale(rawProse, drugName)
+    ? { primary: rawProse, supplemental: '' }
+    : splitSupplementalDirections(doseRes.scheduleProse || rawProse);
   const preparationTemplate = doseRes.preparationWasExplicit ? doseRes.preparationTemplate : defaultTemplate?.trim() || doseRes.preparationTemplate;
-  const freqRes = resolveFrequencyAndSchedule(clauses.primary, preparationTemplate);
+  const duplicateApapLimit = sameStandaloneApapLimit(clauses.supplemental, doseRes.apapLimitToken, drugName);
+  const primary = duplicateApapLimit ? clauses.primary.replace(/\s+PLEASE$/i, '') : clauses.primary;
+  const schedule = resolveFrequencyAndSchedule(primary, preparationTemplate, drugName);
+  // A terminal meal phrase after a simple BP hold is already represented by
+  // the with-meals frequency code. Leave separate or qualified hold actions alone.
+  const mealHold = !clauses.supplemental && !schedule.blendedTemplate && /^(?:WMQD|WMBID|WMTID)$/.test(schedule.frequencyToken)
+    ? /^(\((?:H|HOLD (?:IF|WHEN)) (?:SBP|SYSTOLIC BLOOD PRESSURE) (?:GREATER THAN|LESS THAN|[<>])\s*\d{2,3}(?: MMHG)?),\s*WITH MEALS\)$/.exec(schedule.holdToken || '') : null;
+  const freqRes = mealHold ? {
+    ...schedule,
+    holdToken: `${mealHold[1]})`,
+    abnormalities: schedule.abnormalities.map(finding => finding.title === 'Hold Directive Detected'
+      ? { ...finding, correction: `Preserved hold parameter directive: ${mealHold[1]})` } : finding),
+  } : schedule;
   const allAbnormalities = [...doseRes.abnormalities, ...freqRes.abnormalities];
   if (/\bNAUSEA AND VOMITING\b/i.test(rawProse)) allAbnormalities.push({ id: 'site_fnv_alias', tier: 'applied_correction', title: 'Site Nausea/Vomiting Code Applied',
     message: 'FNV replaces nausea and vomiting under the reported site packaging convention. The root expansion says nausea OR vomiting; verify the source indication.', correction: 'NAUSEA AND VOMITING → FNV', trigger: rawProse });
@@ -34,7 +71,12 @@ function assembleSig(
       message: 'The provided template says DISSOLVE. Product labeling states that the granules do not dissolve; verify the preparation wording with the pharmacist.', trigger: preparationTemplate });
   }
 
-  if (doseRes.preparationTemplate && (!defaultTemplate?.trim() || doseRes.preparationWasExplicit)) {
+  const generatedPreparation = doseRes.preparationTemplate && (!defaultTemplate?.trim() || doseRes.preparationWasExplicit);
+  if (generatedPreparation && doseRes.preparationInstructions) {
+    allAbnormalities.push({ id: 'cholestyramine_preparation_wording', tier: 'potential_error', title: 'Cholestyramine Site Preparation Requires Review',
+      message: 'The reported site template adds a 4 oz preparation and spacing instructions. DIS expands to DISSOLVE. Product labeling describes mixing to a uniform suspension. Verify preparation wording, the selected product and other-drug spacing with the pharmacist.',
+      correction: `${doseRes.preparationTemplate} ${doseRes.preparationInstructions}`, trigger: drugName });
+  } else if (generatedPreparation) {
     const packet = doseRes.preparationTemplate.includes('PACKET');
     allAbnormalities.push({ id: 'peg_packet_preparation', tier: 'applied_correction', title: packet ? 'PEG Packet Preparation Added' : 'PEG Powder Preparation Added',
       message: doseRes.preparationWasExplicit ? 'The source mixing amount and liquid were retained in the PEG 17 g preparation. Verify the container and route.' : 'Preparation instructions were added from the PEG 17 g template. Verify the container, route and Framework Preview Sig before copying.',
@@ -50,8 +92,9 @@ function assembleSig(
   }
 
   const finish = (sig: string) => {
+    if (generatedPreparation && doseRes.preparationInstructions) sig += ` ${doseRes.preparationInstructions}`;
     if (clauses.supplemental) {
-      if (doseRes.apapLimitToken && sig.split(/\s+/).includes(doseRes.apapLimitToken) && /^(?:DO NOT|NOT TO) EXCEED\s*\d[\d,]*(?:\.\d+)?\s*(?:MG|GMS?|GRAMS?|G)\s+OF\s+(?:ACETAMINOPHEN|TYLENOL|APAP)\s+(?:IN|PER)\s+(?:A\s+)?24\s*(?:HOURS?|HRS?|HR|H)(?:\s+PERIOD)?[.;]?$/i.test(clauses.supplemental.trim())) return sig;
+      if (duplicateApapLimit && doseRes.apapLimitToken && sig.split(/\s+/).includes(doseRes.apapLimitToken)) return sig;
       const repeat = clauses.supplemental.toUpperCase().trim();
       const simpleEyeRepeat = /^(?:APPLY|INSTILL)\s+(?:\d+|ONE|TWO)\s+DROPS?\s+(?:(?:EVERY MORNING|IN THE MORNING|DAILY)\s+(?:IN|TO)\s+(?:THE\s+)?(?:LEFT|RIGHT|BOTH|EACH)\s+EYES?|(?:IN|TO)\s+(?:THE\s+)?(?:LEFT|RIGHT|BOTH|EACH)\s+EYES?\s+(?:EVERY MORNING|IN THE MORNING|DAILY))[.;]?$/;
       if (simpleEyeRepeat.test(repeat)) {
@@ -68,7 +111,10 @@ function assembleSig(
         title: 'Additional Instructions Require Review',
         message: 'Additional instructions were retained verbatim after the translated tokens. Verify every clause and Framework Preview Sig before copying.',
         trigger: clauses.supplemental });
-      return `${sig.replace(/[.;]+$/, '')}. ${uppercaseDirections(clauses.supplemental)}`;
+      const supplemental = uppercaseDirections(clauses.supplemental)
+        .replace(/^RINSE MOUTH WITH WATER AFTER USE\b/, 'RMAU WITH WATER')
+        .replace(/^HOSPICE RESIDENT[.]?$/, '(HOSPICE)');
+      return `${sig.replace(/[.;]+$/, '')}. ${supplemental}`;
     }
     return sig;
   };
@@ -80,10 +126,12 @@ function assembleSig(
   let effectiveDoseToken = doseRes.doseToken;
   if (preferences?.drugCodeOverrides) {
     const upperDrug = drugName.toUpperCase();
-    for (const [key, overrideCode] of Object.entries(preferences.drugCodeOverrides)) {
-      if (upperDrug.includes(key.toUpperCase())) {
-        effectiveDoseToken = overrideCode;
-        break;
+    for (const key in preferences.drugCodeOverrides) {
+      if (Object.prototype.hasOwnProperty.call(preferences.drugCodeOverrides, key)) {
+        if (upperDrug.includes(key.toUpperCase())) {
+          effectiveDoseToken = preferences.drugCodeOverrides[key];
+          break;
+        }
       }
     }
   }
@@ -169,7 +217,162 @@ function translateClinicalSigInternal(inbound: InboundOrder, preferences?: Parti
       rawProseLength: inbound.rawProse.length
     }, undefined, traceId);
 
+    const lidocaineEval = resolveLidocainePatch(
+      inbound.drugName,
+      inbound.rawProse,
+      inbound.indication
+    );
+    if (lidocaineEval) {
+      traceLogger.info('clinical', 'clinicalEngine', 'Resolved Lidocaine patch order', {
+        sig: lidocaineEval.sig,
+      });
+      const policy = applyOutputCodePolicy(lidocaineEval.sig, preferences?.exclusions);
+      const findings = [...lidocaineEval.abnormalities];
+      if (policy.changes.length) {
+        findings.push({
+          id: 'applied_output_exclusions',
+          tier: 'applied_correction',
+          title: 'Packaging Restrictions Applied',
+          message: 'Packaging restrictions and saved exclusions were applied to the suggestion. Verify the expanded instructions.',
+          correction: policy.changes.join('; '),
+        });
+      }
+      return {
+        primarySig: policy.sig,
+        subOrders: [
+          {
+            id: `${inbound.id}_single`,
+            label: 'Order 1 of 1',
+            suggestedSig: policy.sig,
+            abnormalities: findings,
+          },
+        ],
+        abnormalities: findings,
+        traceId,
+      };
+    }
+
+    const treatmentEval = resolveTreatmentOrder(inbound.drugName, inbound.rawProse);
+    if (treatmentEval) {
+      if (treatmentEval.isSplit && treatmentEval.splitParts.length >= 2) {
+        const subOrders: SubOrderResult[] = treatmentEval.splitParts.map((part, index) => ({
+          id: `${inbound.id}_split_${index + 1}`,
+          label: part.label,
+          suggestedSig: part.sig,
+          abnormalities: part.abnormalities
+        }));
+        const allAbnormalities: AbnormalityFinding[] = [
+          ...treatmentEval.abnormalities,
+          ...subOrders.flatMap(s => s.abnormalities),
+          {
+            id: `treatment_order_split_${inbound.id}`,
+            tier: 'applied_correction',
+            title: 'Treatment Order Routine and PRN Split',
+            message: 'Treatment directions were split into separately reviewed orders. Check each routine, PRN and retained application against its source.',
+            correction: subOrders.map((part, index) => `Split ${index + 1}: ${part.suggestedSig}`).join(' | '),
+            trigger: inbound.rawProse
+          }
+        ];
+        const unifiedSig = subOrders.map(part => part.suggestedSig).join(' **SPLIT** ');
+        traceLogger.info('clinical', 'clinicalEngine', 'Formulated split sub-orders for treatment order', {
+          primarySig: unifiedSig,
+          subOrdersCount: subOrders.length,
+          abnormalitiesCount: allAbnormalities.length
+        }, undefined, traceId);
+        return {
+          primarySig: unifiedSig,
+          subOrders,
+          abnormalities: allAbnormalities,
+          traceId
+        };
+      }
+
+      // Single treatment order
+      const abnormalities: AbnormalityFinding[] = [
+        ...treatmentEval.abnormalities,
+        {
+          id: `treatment_order_${inbound.id}`,
+          tier: 'applied_correction',
+          title: 'Wound Care Treatment Order Formatted',
+          message: 'Treatment actions were condensed in source order. Review retained wording, schedule findings and the destination length limit against the original directions.',
+          correction: treatmentEval.singleSig!,
+          trigger: inbound.rawProse
+        }
+      ];
+      return {
+        primarySig: treatmentEval.singleSig!,
+        subOrders: [{
+          id: `${inbound.id}_single`,
+          label: 'Order 1 of 1',
+          suggestedSig: treatmentEval.singleSig!,
+          abnormalities
+        }],
+        abnormalities,
+        traceId
+      };
+    }
+
     const paxitEval = evaluatePaxitPackaging(inbound.drugName, inbound.rawProse);
+
+    // Scheduled insulin followed by an explicit AND + sliding scale is two
+    // distinct regimens (scheduled dose + correction scale).
+    const scaleRegimens = inbound.rawProse.split(/\s+AND\s+(?=(?:(?:INJECT|GIVE|ADMINISTER)\s+(?:AS\s+PER\s+|PER\s+)?(?:THE\s+)?(?:SLIDING|CORRECTION)\s+SCALE|(?:SLIDING|CORRECTION)\s+SCALE)\b)/i);
+    if (scaleRegimens.length > 1) {
+      const [scheduled, scale] = scaleRegimens;
+      const routine = splitSupplementalDirections(scheduled).primary;
+      const scheduledDose = /^\s*INJECT\s+\d+(?:\.\d+)?\s+UNITS?\s+(?:SUBCUTANEOUS(?:LY)?|SQ|SC|SUBQ)\b/i.test(routine);
+      const schedule = resolveFrequencyAndSchedule(routine);
+      if (scaleRegimens.length !== 2 || !isInsulinProduct(inbound.drugName) || !scheduledDose
+          || !schedule.frequencyToken || schedule.prnToken || looksLikeSlidingScale(scheduled, inbound.drugName)
+          || !looksLikeSlidingScale(scale, inbound.drugName)) {
+        const primarySig = uppercaseDirections(inbound.rawProse);
+        const abnormalities: AbnormalityFinding[] = [{
+          id: 'unverified_scheduled_scale_regimens',
+          tier: 'uncorrected_gap',
+          title: 'Combined Sliding-Scale Directions Require Review',
+          message: 'The fixed-dose and sliding-scale regimens could not be independently established. Review the full source directions before splitting or copying.',
+          trigger: inbound.rawProse,
+        }];
+        return { primarySig, abnormalities, traceId, subOrders: [{
+          id: `${inbound.id}_single`, label: 'Order 1 of 1', suggestedSig: primarySig, abnormalities,
+        }] };
+      }
+      const compiled = scaleRegimens.map(p => assembleSig(inbound.drugName, p, inbound.defaultSigTemplate, preferences, inbound.indication));
+      const abnormalities = compiled.flatMap(p => p.abnormalities);
+      const primarySig = compiled.map(p => p.sig).join(' **SPLIT** ');
+      abnormalities.push({
+        id: 'scheduled_and_sliding_scale_split',
+        tier: 'applied_correction',
+        title: 'Scheduled Insulin and Sliding Scale Separated',
+        message: 'Scheduled insulin and sliding-scale directions are presented separately. Verify both orders and any shared maximum daily dose against the original.',
+        trigger: inbound.rawProse,
+      });
+      const subOrders = compiled.map((p, i) => ({
+        id: `${inbound.id}_split_${i + 1}`,
+        label: `Order ${i + 1} of ${compiled.length}`,
+        suggestedSig: p.sig,
+        abnormalities: p.abnormalities,
+      }));
+      return { primarySig, subOrders, abnormalities, traceId };
+    }
+
+    // An explicit second administration is a separate regimen, not an
+    // indication or supplemental sentence. Keep routine and PRN frequencies,
+    // doses and course restrictions on their own clauses.
+    const regimens = inbound.rawProse.split(/\s+AND\s+(?=(?:(?:GIVE|TAKE|ADMINISTER|INJECT)\s+\d+(?:\.\d+)?|\d+(?:\.\d+)?\s*(?:ML|MILLILITERS?|VIALS?)\s+INHALE)\b)/i);
+    if (regimens.length > 1 && regimens.some(p => /\b(?:AS NEEDED|PRN)\b/i.test(p))
+        && regimens.some(p => !/\b(?:AS NEEDED|PRN)\b/i.test(p))) {
+      const compiled = regimens.map(p => assembleSig(inbound.drugName, p, inbound.defaultSigTemplate, preferences, inbound.indication));
+      const abnormalities = compiled.flatMap(p => p.abnormalities);
+      const primarySig = compiled.map(p => p.sig).join(' **SPLIT** ');
+      abnormalities.push({ id: 'explicit_routine_prn_regimens', tier: 'applied_correction', title: 'Routine and PRN Directions Separated',
+        message: paxitEval.isControlled ? 'Both regimens remain on one controlled-drug order. Compare each clause with the original.'
+          : 'Routine and PRN directions are presented separately. Compare each dose, interval and duration with the original.', trigger: inbound.rawProse });
+      const subOrders = paxitEval.isControlled
+        ? [{ id: `${inbound.id}_single`, label: 'Order 1 of 1', suggestedSig: primarySig, abnormalities }]
+        : compiled.map((p, i) => ({ id: `${inbound.id}_split_${i + 1}`, label: `Order ${i + 1} of ${compiled.length}`, suggestedSig: p.sig, abnormalities: p.abnormalities }));
+      return { primarySig, subOrders, abnormalities, traceId };
+    }
 
     // Case A: Controlled substance with differential dosing or titration -> Compound SIG on single order
     if (paxitEval.isControlled && paxitEval.splitParts.length > 0) {
@@ -259,8 +462,21 @@ function translateClinicalSigInternal(inbound: InboundOrder, preferences?: Parti
     // Case C: Standard single order (including non-split controlled substances)
     const compiled = assembleSig(inbound.drugName, inbound.rawProse, inbound.defaultSigTemplate, preferences, inbound.indication);
     const abnormalities = [...compiled.abnormalities];
+    let hasOverride = false;
+    if (!paxitEval.isControlled && !inbound.defaultSigTemplate && preferences?.drugCodeOverrides) {
+      const upperDrug = inbound.drugName.toUpperCase();
+      for (const key in preferences.drugCodeOverrides) {
+        if (Object.prototype.hasOwnProperty.call(preferences.drugCodeOverrides, key)) {
+          if (upperDrug.includes(key.toUpperCase())) {
+            hasOverride = true;
+            break;
+          }
+        }
+      }
+    }
+
     const mixed = !paxitEval.isControlled && !inbound.defaultSigTemplate
-      && !Object.keys(preferences?.drugCodeOverrides || {}).some(key => inbound.drugName.toUpperCase().includes(key.toUpperCase()))
+      && !hasOverride
       ? splitMixedTabletDose(inbound.drugName, inbound.rawProse) : undefined;
     if (mixed && !abnormalities.some(a => a.tier === 'uncorrected_gap' || a.tier === 'potential_error')) {
       const finding: AbnormalityFinding = { id: `paxit_fractional_split_${inbound.id}`, tier: 'applied_correction', title: 'Paxit Whole/Fractional Tablet Split',
@@ -310,22 +526,81 @@ function translateClinicalSigInternal(inbound: InboundOrder, preferences?: Parti
 // Apply output restrictions after every assembly path, including templates,
 // retained wording and all Paxit cards. Source directions remain unchanged.
 export function translateClinicalSig(inbound: InboundOrder, preferences?: Partial<TechnicianPreferences>): ClinicalSigResult {
-  const result = translateClinicalSigInternal(inbound, preferences);
+  const structured = evaluateStructuredSplit(inbound);
+  const reviewStructured = (message: string): ClinicalSigResult => {
+    const primarySig = uppercaseDirections(inbound.rawProse);
+    const abnormalities: AbnormalityFinding[] = [{
+      id: 'structured_sig_split_review', tier: 'uncorrected_gap', title: 'Structured SIG Needs Split Review', message,
+    }];
+    return { primarySig, abnormalities, traceId: inbound.traceId, subOrders: [{
+      id: `${inbound.id}_single`, label: 'Order 1 of 1', suggestedSig: primarySig, abnormalities,
+    }] };
+  };
+  if (structured?.kind === 'review') return reviewStructured(structured.message);
+  let result: ClinicalSigResult;
+  if (structured?.kind === 'split') {
+    const finding: AbnormalityFinding = {
+      id: 'structured_sig_split', tier: 'applied_correction', title: 'Split Suggested from E-Rx Instructions',
+      message: 'The E-Rx supplies two separate doses and schedules that agree with the original directions. Review each part and confirm the order can be split in FrameworkLTC.',
+    };
+    const subOrders = structured.directions.map((directions, index) => {
+      const compiled = assembleSig(inbound.drugName, directions, undefined, preferences && { ...preferences, drugCodeOverrides: undefined });
+      return { id: `${inbound.id}_structured_split_${index + 1}`, label: `Order ${index + 1} of ${structured.directions.length}`,
+        suggestedSig: compiled.sig, abnormalities: compiled.abnormalities };
+    });
+    result = { primarySig: subOrders.map(sub => sub.suggestedSig).join(' **SPLIT** '), subOrders,
+      abnormalities: [finding, ...subOrders.flatMap(sub => sub.abnormalities)], traceId: inbound.traceId };
+  } else {
+    result = translateClinicalSigInternal(inbound, preferences);
+    if (inbound.structuredSig?.relationship === 'single' && result.subOrders.length > 1) {
+      return reviewStructured('The original directions suggest a split and the E-Rx supplies one structured instruction. Verify the complete directions before entering a split.');
+    }
+  }
+  const scale = looksLikeSlidingScale(inbound.rawProse, inbound.drugName);
+  const description = inbound.primaryDiagnosisDescription;
+  const diagnosis = description && !hasSigIndication(inbound.rawProse) && !hasSigIndication(result.primarySig)
+    ? resolvePrimaryDiagnosisIndication(description)
+    : undefined;
+  const diagnosisFinding: AbnormalityFinding[] = diagnosis ? [{
+    id: 'primary_diagnosis_added',
+    tier: 'applied_correction',
+    title: 'Primary Diagnosis Added to SIG',
+    message: 'The incoming NewRx supplied this description separately from the directions. Compare it with the E-Rx before approving.',
+    correction: diagnosis,
+    trigger: description ?? undefined,
+  }] : [];
+  const withDiagnosis = (sig: string) => {
+    if (!diagnosis || !sig.trim()) return sig;
+    const boundary = /[.;]\s+|\b(?:CALL|NOTIFY|RECHECK)\b/.test(sig) ? '. ' : ' ';
+    return `${sig.trim().replace(/[.;]$/, '')}${boundary}${diagnosis}`;
+  };
   const finalize = (sig: string) => {
-    const policy = applyOutputCodePolicy(sig, preferences?.exclusions);
+    const policy = applyOutputCodePolicy(sig.replace(/\bPRN\.(?=\s+IF\b)/g, 'PRN'), preferences?.exclusions);
     const findings: AbnormalityFinding[] = [];
+    if (!scale && policy.sig.length > 199) findings.push({ id: 'sig_length_review', tier: 'uncorrected_gap', title: 'SIG Length Requires Review',
+      message: `The suggestion is ${policy.sig.length} characters. Condense it for the reported 199-character destination limit; no instructions were truncated.` });
     if (policy.changes.length) findings.push({ id: 'output_code_replacement', tier: 'applied_correction', title: 'Rejected Codes Replaced',
       message: 'Packaging restrictions and saved exclusions were applied to the suggestion. Verify the expanded instructions.', correction: policy.changes.join('; ') });
     if (policy.unresolved.length) findings.push({ id: 'unresolved_output_exclusion', tier: 'uncorrected_gap', title: 'Excluded SIG Requires Manual Translation',
       message: 'No permitted expansion is available. The suggestion was withheld; use the original directions to enter a complete corrected SIG.', trigger: policy.unresolved.join(', ') });
     return { ...policy, findings };
   };
-  const primary = finalize(result.primarySig);
+  const primary = finalize(diagnosis && result.subOrders.length > 1
+    ? result.subOrders.map(sub => withDiagnosis(sub.suggestedSig)).join(' **SPLIT** ')
+    : withDiagnosis(result.primarySig));
   const subOrders = result.subOrders.map(sub => {
-    const final = finalize(sub.suggestedSig);
-    return { ...sub, suggestedSig: final.sig, abnormalities: [...sub.abnormalities, ...final.findings] };
+    const final = finalize(withDiagnosis(sub.suggestedSig));
+    return { ...sub, suggestedSig: final.sig, abnormalities: [...sub.abnormalities, ...diagnosisFinding, ...final.findings] };
   });
-  return { ...result, primarySig: primary.sig, subOrders, abnormalities: [...result.abnormalities, ...primary.findings] };
+  if (scale) {
+    // Only entered parts count. The unified read-only preview duplicates them.
+    const budget = fitSlidingScaleBudget(subOrders.length > 1 ? subOrders.map(sub => sub.suggestedSig) : [primary.sig]);
+    const findings = scaleBudgetFindings(budget);
+    return { ...result, primarySig: budget.parts.join(subOrders.length > 1 ? ' **SPLIT** ' : ''),
+      subOrders: subOrders.map((sub, index) => ({ ...sub, suggestedSig: budget.parts[index] ?? budget.parts[0], abnormalities: [...sub.abnormalities, ...findings] })),
+      abnormalities: [...result.abnormalities, ...diagnosisFinding, ...primary.findings, ...findings] };
+  }
+  return { ...result, primarySig: primary.sig, subOrders, abnormalities: [...result.abnormalities, ...diagnosisFinding, ...primary.findings] };
 }
 
 const clinicalSigCache = new Map<string, ClinicalSigResult>();

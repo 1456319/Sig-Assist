@@ -22,6 +22,10 @@ import { translateClinicalSig } from '../lib/clinical/clinicalEngine';
 import { parseInboundOrder } from '../lib/clinical/inboundParser';
 import type { ClinicalSigResult, InboundOrder } from '../lib/clinical/types';
 import { HL7_SAMPLE } from '../lib/clinical/fixtures';
+import { queueSigSample } from '../lib/sigDatasetCapture';
+import { SigDatasetConfirmation } from './SigDatasetPanel';
+import type { QueueOrder } from '../lib/orderQueue';
+import type { TranslationFeedbackSnapshot } from '../lib/translationFeedbackModel';
 
 const FREETEXT_SAMPLE = 'Take 1 tablet twice daily after meals prn';
 
@@ -113,7 +117,7 @@ function TraceStepCard({ step, defaultOpen }: { step: TraceStep; defaultOpen?: b
   );
 }
 
-function WorkbenchReview({ result, source }: { result: ParseResult; source: string }) {
+function WorkbenchReview({ result, source, datasetOrder, ratingSource }: { result: ParseResult; source: string; datasetOrder: QueueOrder; ratingSource: Omit<TranslationFeedbackSnapshot, 'presentedSig' | 'currentDraft'> }) {
   const [draft, setDraft] = useState(result.finalSig.toUpperCase());
   const [approved, setApproved] = useState<string>();
   const isUserEditedRef = useRef(false);
@@ -129,7 +133,9 @@ function WorkbenchReview({ result, source }: { result: ParseResult; source: stri
     }
   }, [result.finalSig]);
 
-  return <SigReviewPanel source={source} suggestion={result.finalSig} draft={draft} approved={approved}
+  const { exclusions } = useReviewSession();
+  return <><SigReviewPanel source={source} originalDirections={datasetOrder.directions} drugName={datasetOrder.drug} suggestion={result.finalSig} draft={draft} approved={approved}
+    ratingSource={ratingSource}
     unavailable={result.inputMode === 'hl7' && !!result.hl7Extraction?.warning}
     warnings={result.steps.flatMap(step => step.warnings)}
     onEdit={value => {
@@ -142,13 +148,18 @@ function WorkbenchReview({ result, source }: { result: ParseResult; source: stri
       setDraft(result.finalSig.toUpperCase());
       setApproved(undefined);
     }}
-    onApprove={setApproved} />;
+    onApprove={setApproved}
+    onCopied={() => { void queueSigSample({ orderKey: datasetOrder.id, revision: 1, stage: 'reviewed_copy', captureKind: 'erx_source', origin: 'manual',
+      drug: datasetOrder.drug, rawSig: datasetOrder.directions, defaultSigTemplate: datasetOrder.defaultSig, suggestedSig: result.finalSig, finalSig: draft.trim().toUpperCase(), exclusions }); }} />
+    <SigDatasetConfirmation order={{ ...datasetOrder, draft }} suggestion={result.finalSig} exclusions={exclusions} />
+  </>;
 }
 
 export function WorkbenchView() {
   const { exclusions, policyRevision } = useReviewSession();
   const [inputMode, setInputMode] = useState<InputMode>('freetext');
   const [rawInput, setRawInput] = useState('');
+  const [datasetPartDrafts, setDatasetPartDrafts] = useState<Record<string, string>>({});
   const [dictionary, setDictionary] = useState<SigDictionaryEntry[]>([]);
   const [techRules, setTechRules] = useState<TechRule[]>([]);
   const [expansions, setExpansions] = useState<SigExpansion[]>([]);
@@ -157,6 +168,7 @@ export function WorkbenchView() {
   
   const [drugName, setDrugName] = useState('');
   const [defaultSig, setDefaultSig] = useState('');
+  useEffect(() => setDatasetPartDrafts({}), [rawInput, inputMode, drugName, defaultSig]);
   
   const diagnosticSinkRef = useRef(new SessionDiagnosticSink());
   const diagnosticKeysRef = useRef(new Set<string>());
@@ -217,7 +229,8 @@ export function WorkbenchView() {
           label: 'Clinical Regimen Translation',
           input: clinicalInbound?.rawProse || '',
           output: clinicalResult.primarySig,
-          warnings: clinicalResult.abnormalities.map(a => `${a.title}: ${a.message}`),
+          // Current editable panels re-evaluate the scale length on every edit.
+          warnings: clinicalResult.abnormalities.filter(a => a.id !== 'sliding_scale_budget_exceeded').map(a => `${a.title}: ${a.message}`),
           rulesApplied: ['clinical-translation-engine']
         }
       ];
@@ -233,6 +246,22 @@ export function WorkbenchView() {
   }, [result, clinicalResult, rawInput, clinicalInbound]);
 
   const source = JSON.stringify([rawInput, inputMode, drugName, defaultSig, effectiveResult]);
+  const baselineClinical = useMemo(() => clinicalInbound ? translateClinicalSig(clinicalInbound).primarySig : '', [clinicalInbound]);
+  const datasetRawSig = clinicalInbound?.rawProse || rawInput;
+  const datasetDrug = drugName || clinicalInbound?.drugName || '';
+  const datasetOrder: QueueOrder = {
+    id: JSON.stringify(['workbench', clinicalInbound?.pon || '', datasetDrug, datasetRawSig, defaultSig]),
+    facility: '', patientRef: '', pon: clinicalInbound?.pon || '', drug: datasetDrug, directions: datasetRawSig,
+    defaultSig: defaultSig || clinicalInbound?.defaultSigTemplate, revision: 1, previousSources: [],
+    draft: effectiveResult?.finalSig || '', cancelled: false,
+  };
+  const ratingSource: Omit<TranslationFeedbackSnapshot, 'presentedSig' | 'currentDraft'> = {
+    orderKey: datasetOrder.id, pon: datasetOrder.pon || 'MANUAL_ENTRY', drugName: datasetDrug, rawProse: datasetRawSig,
+    generatedSig: baselineClinical || result?.finalSig || '', preferences: { exclusions, policyRevision },
+    context: { source: 'workbench', revision: 1, policyRevision, exclusions, defaultSigTemplate: datasetOrder.defaultSig,
+      abnormalities: clinicalResult?.abnormalities, subOrders: clinicalResult?.subOrders,
+      diagnostics: { inputMode, parserSteps: result?.steps, dictionary, techRules, expansions } },
+  };
 
   useEffect(() => {
     const target = effectiveResult || result;
@@ -411,22 +440,31 @@ export function WorkbenchView() {
               </p>
 
               {clinicalResult && clinicalResult.abnormalities.length > 0 && (
-                <AbnormalityBanner findings={clinicalResult.abnormalities} />
+                <AbnormalityBanner findings={clinicalResult.abnormalities} liveScaleBudget />
               )}
 
               {clinicalResult && clinicalResult.subOrders.length > 1 ? (
                 <MultiOrderCards
+                  ratingSource={ratingSource}
                   key={clinicalInbound?.id || `${drugName}:${rawInput}`}
                   primarySig={clinicalResult.primarySig}
+                  originalDirections={clinicalInbound?.rawProse}
+                  drugName={clinicalInbound?.drugName}
                   subOrders={clinicalResult.subOrders}
                   unavailable={result?.inputMode === 'hl7' && Boolean(result?.hl7Extraction?.warning)}
                   traceId={clinicalInbound?.traceId || clinicalResult?.traceId}
+                  onDraftChange={(id, draftSig) => setDatasetPartDrafts(previous => ({ ...previous, [id]: draftSig }))}
+                  onCopySubOrder={(part, draftSig) => { void queueSigSample({ orderKey: datasetOrder.id, revision: 1, stage: 'reviewed_copy', captureKind: 'erx_source', origin: 'manual',
+                    drug: datasetDrug, rawSig: datasetRawSig, defaultSigTemplate: datasetOrder.defaultSig, suggestedSig: part.suggestedSig, finalSig: draftSig, partId: part.id, exclusions }); }}
                 />
               ) : effectiveResult ? (
-                <WorkbenchReview key={`${inputMode}:${rawInput}:${drugName}:${defaultSig}`} result={effectiveResult} source={source} />
+                <WorkbenchReview key={`${inputMode}:${rawInput}:${drugName}:${defaultSig}`} result={effectiveResult} source={source} datasetOrder={datasetOrder} ratingSource={ratingSource} />
               ) : (
                 <p className="text-sm text-muted-foreground">Enter original directions to prepare a draft for review.</p>
               )}
+              {clinicalResult && clinicalResult.subOrders.length > 1 && <SigDatasetConfirmation key={`dataset:${datasetOrder.id}`}
+                order={datasetOrder} suggestion={clinicalResult.primarySig} exclusions={exclusions}
+                parts={clinicalResult.subOrders.map(part => ({ id: part.id, label: part.label, suggestion: part.suggestedSig, sig: datasetPartDrafts[part.id] ?? part.suggestedSig }))} />}
 
               <DiscrepancyPanel
                 key={`report:${inputMode}:${drugName}:${defaultSig}:${rawInput}`}

@@ -4,9 +4,13 @@ import { AlertTriangle, Info, AlertOctagon } from 'lucide-react';
 
 interface AbnormalityBannerProps {
   findings: AbnormalityFinding[];
+  liveScaleBudget?: boolean;
 }
 
-export const AbnormalityBanner: React.FC<AbnormalityBannerProps> = ({ findings }) => {
+export const AbnormalityBanner: React.FC<AbnormalityBannerProps> = ({ findings, liveScaleBudget = false }) => {
+  // The initial engine result remains intact for diagnostics. The editable review
+  // panel owns this live warning so a corrected draft cannot retain a stale block.
+  if (liveScaleBudget) findings = findings.filter(finding => finding.id !== 'sliding_scale_budget_exceeded');
   if (findings.length === 0) return null;
 
   return (

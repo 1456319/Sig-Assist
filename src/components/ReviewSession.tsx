@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode, type Dispatch, type SetStateAction } from 'react';
-import type { QueueOrder } from '../lib/orderQueue';
+import { sourceStamp, type QueueOrder } from '../lib/orderQueue';
 import type { SigExclusion } from '../lib/reviewPolicy';
 import { ReviewContext } from '../hooks/use-review-session';
 import { getCitrixStorageAdapter, StoredQueueOrder } from '../lib/citrixStorage';
@@ -84,30 +84,32 @@ export function ReviewSession({ children }: { children: ReactNode }) {
                 orderMap.set(local.id, local);
               } else {
                 // Cancellation precedence: cancellation is a terminal lifecycle state
-                const isCancelled = Boolean(remote.cancelled || local.cancelled);
-                if (local.revision > remote.revision) {
-                  orderMap.set(local.id, {
-                    ...local,
-                    cancelled: isCancelled
-                  });
-                } else {
-                  const hasLocalSplitEdits = Boolean(
-                    (local.subOrderDrafts && Object.keys(local.subOrderDrafts).length > 0) ||
-                    (local.subOrderApprovals && Object.keys(local.subOrderApprovals).length > 0) ||
-                    (local.subOrderCopied && Object.keys(local.subOrderCopied).length > 0)
-                  );
-                  if (local.revision === remote.revision && (local.approved || local.copied || local.draft !== remote.draft || hasLocalSplitEdits)) {
-                    orderMap.set(local.id, {
-                      ...local,
-                      cancelled: isCancelled
-                    });
-                  } else {
-                    orderMap.set(local.id, {
-                      ...remote,
-                      cancelled: isCancelled
-                    });
-                  }
-                }
+                const flags = {
+                  cancelRxReceived: Boolean(remote.cancelRxReceived || local.cancelRxReceived),
+                  manualCancellation: Boolean(remote.manualCancellation || local.manualCancellation),
+                  legacyReleased: Boolean(remote.legacyReleased || local.legacyReleased),
+                };
+                const isCancelled = flags.manualCancellation || (!flags.legacyReleased && Boolean(remote.cancelled || local.cancelled));
+                const sameRevision = local.revision === remote.revision;
+                const hasLocalReview = Boolean(
+                  local.approved || local.copied || local.draft !== remote.draft ||
+                  Object.keys(local.subOrderDrafts ?? {}).length ||
+                  Object.keys(local.subOrderApprovals ?? {}).length ||
+                  Object.keys(local.subOrderCopied ?? {}).length
+                );
+                const preferred = local.revision > remote.revision || (sameRevision && hasLocalReview) ? local : remote;
+                const differentSource = sameRevision && sourceStamp(local) !== sourceStamp(remote);
+                const intakeHold = sameRevision
+                  ? remote.intakeHold || local.intakeHold ||
+                    (differentSource ? 'Saved copies have different source data for this revision. Investigate source, then use Revise source to resolve.' : undefined)
+                  : preferred.intakeHold;
+                // Preserve drafts for review, but never restore an approval across
+                // a hold, cancellation, or a newly reconciled CancelRx notice.
+                const clearReview = intakeHold || isCancelled || (flags.cancelRxReceived && !preferred.cancelRxReceived);
+                orderMap.set(local.id, {
+                  ...preferred, ...flags, cancelled: isCancelled, intakeHold,
+                  ...(clearReview ? { approved: undefined, copied: undefined, subOrderApprovals: undefined, subOrderCopied: undefined } : {}),
+                });
               }
             });
             return Array.from(orderMap.values());
@@ -154,33 +156,39 @@ export function ReviewSession({ children }: { children: ReactNode }) {
       let isReviewed = Boolean(o.approved);
       let isCompleted = Boolean(o.copied);
 
-      try {
-        const clinical = getCachedClinicalSig({
-          id: o.id,
-          pon: o.pon,
-          drugName: o.drug,
-          rawProse: o.directions,
-          defaultSigTemplate: o.defaultSig,
-          sourceFormat: 'manual_text',
-        }, { exclusions: policy.exclusions });
-        if (clinical.subOrders.length > 1) {
-          const allApproved = clinical.subOrders.every(sub => Boolean(o.subOrderApprovals?.[sub.id]));
-          const allCopied = allApproved && clinical.subOrders.every(sub => Boolean(o.subOrderCopied?.[sub.id]));
-          isReviewed = allApproved;
-          isCompleted = allCopied;
-        }
-      } catch {
-        const subOrderDraftKeys = o.subOrderDrafts ? Object.keys(o.subOrderDrafts) : [];
-        const subOrderApprovalKeys = o.subOrderApprovals ? Object.keys(o.subOrderApprovals) : [];
-        const subOrderCopiedKeys = o.subOrderCopied ? Object.keys(o.subOrderCopied) : [];
-
-        if (subOrderDraftKeys.length > 1 || subOrderApprovalKeys.length > 1 || subOrderCopiedKeys.length > 1) {
-          const allIds = Array.from(new Set([...subOrderDraftKeys, ...subOrderApprovalKeys, ...subOrderCopiedKeys]));
-          if (allIds.length > 0) {
-            const allApproved = allIds.every(id => Boolean(o.subOrderApprovals?.[id]));
-            const allCopied = allApproved && allIds.every(id => Boolean(o.subOrderCopied?.[id]));
+      // Pending rows need no clinical evaluation just to persist pending status.
+      // Keep validation for all reviewed/copied split parts and the active order.
+      if (o.approved || o.copied || Object.values(o.subOrderApprovals || {}).some(Boolean) || Object.values(o.subOrderCopied || {}).some(Boolean)) {
+        try {
+          const clinical = getCachedClinicalSig({
+            id: o.id,
+            pon: o.pon,
+            drugName: o.drug,
+            rawProse: o.directions,
+            defaultSigTemplate: o.defaultSig,
+            primaryDiagnosisDescription: o.iguana?.primaryDiagnosisDescription,
+            structuredSig: o.iguana?.structuredSig,
+            sourceFormat: 'manual_text',
+          }, { exclusions: policy.exclusions });
+          if (clinical.subOrders.length > 1) {
+            const allApproved = clinical.subOrders.every(sub => Boolean(o.subOrderApprovals?.[sub.id]));
+            const allCopied = allApproved && clinical.subOrders.every(sub => Boolean(o.subOrderCopied?.[sub.id]));
             isReviewed = allApproved;
             isCompleted = allCopied;
+          }
+        } catch {
+          const subOrderDraftKeys = o.subOrderDrafts ? Object.keys(o.subOrderDrafts) : [];
+          const subOrderApprovalKeys = o.subOrderApprovals ? Object.keys(o.subOrderApprovals) : [];
+          const subOrderCopiedKeys = o.subOrderCopied ? Object.keys(o.subOrderCopied) : [];
+
+          if (subOrderDraftKeys.length > 1 || subOrderApprovalKeys.length > 1 || subOrderCopiedKeys.length > 1) {
+            const allIds = Array.from(new Set([...subOrderDraftKeys, ...subOrderApprovalKeys, ...subOrderCopiedKeys]));
+            if (allIds.length > 0) {
+              const allApproved = allIds.every(id => Boolean(o.subOrderApprovals?.[id]));
+              const allCopied = allApproved && allIds.every(id => Boolean(o.subOrderCopied?.[id]));
+              isReviewed = allApproved;
+              isCompleted = allCopied;
+            }
           }
         }
       }
@@ -201,6 +209,7 @@ export function ReviewSession({ children }: { children: ReactNode }) {
         revision: o.revision,
         previousSources: o.previousSources,
         cancelled: o.cancelled,
+        manualCancellation: o.manualCancellation, cancelRxReceived: o.cancelRxReceived, legacyReleased: o.legacyReleased,
         intakeHold: o.intakeHold,
         approved: o.approved,
         copied: o.copied,

@@ -88,6 +88,25 @@ describe('TraceLogDrawer', () => {
     });
   });
 
+  it('displays pending retention loss instead of synchronized when flushedCount is 0 with pending records', async () => {
+    const { render, screen, fireEvent, waitFor } = await import('@testing-library/react');
+    traceLogger.info('clinical', 'doseCalculator', 'Pending event');
+    vi.spyOn(traceLogger, 'flush').mockResolvedValue({
+      flushedCount: 0,
+      destination: 'browser_cache',
+      pendingCount: 20,
+      droppedCount: 20,
+    });
+    render(<TraceLogDrawer isOpen={true} onClose={vi.fn()} />);
+    fireEvent.click(screen.getByTitle(/Flush pending memory traces/i));
+    await waitFor(() => {
+      const banner = screen.getByTestId('flush-feedback-banner');
+      expect(banner.textContent).toContain('0 new saved; 20 still pending');
+      expect(banner.textContent).toContain('dropped by retention');
+      expect(banner.textContent).not.toContain('already synchronized');
+    });
+  });
+
   it('displays error feedback and retry button when flush fails', async () => {
     const { render, screen, fireEvent, waitFor } = await import('@testing-library/react');
     traceLogger.info('storage', 'citrixStorage', 'Unflushed event');
