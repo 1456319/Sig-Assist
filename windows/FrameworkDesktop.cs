@@ -288,7 +288,7 @@ public static class FrameworkDesktop {
         try { int handle = root.Current.NativeWindowHandle; return order.ContainsKey(handle) ? order[handle] : Int32.MaxValue; }
         catch { return Int32.MaxValue; }
     }
-    static DesktopSnapshot Scan(string testProcess, bool expandGrids = false, bool positionReview = false, EntryWindow entry = null, bool inspectPatterns = false) {
+    static DesktopSnapshot Scan(string testProcess, bool expandGrids = false, bool positionReview = false, EntryWindow entry = null, bool inspectPatterns = false, bool noActivation = false) {
         var result = new DesktopSnapshot { scanMode = entry == null ? "discover-entry" : "remembered-entry", entryWindow = entry };
         var processes = new Dictionary<int, Process>();
         AutomationElement[] roots;
@@ -365,7 +365,7 @@ public static class FrameworkDesktop {
         var budget = Stopwatch.StartNew();
         foreach (var window in result.windows.Where(w => w.openErx)) {
             foreach (var grid in window.controls.Where(c => c.inOpenErx && !c.hidden && c.enabled && c.type == "ControlType.DataGrid" && c.automationId == "ERxGrid")) {
-                window.grids.Add(ReadGrid(grid, expandGrids, positionReview, budget, window));
+                window.grids.Add(ReadGrid(grid, expandGrids, positionReview, budget, window, noActivation));
             }
         }
         if (result.windows.Count == 0) {
@@ -703,11 +703,14 @@ public static class FrameworkDesktop {
         if (matches.Count != 1) throw new InvalidOperationException("Recovery found " + matches.Count + " visible E-Rx detail grids in the entry window. Keep only the intended detail screen open.");
         return matches[0];
     }
-    static GridInfo ReadGrid(ControlInfo control, bool expand, bool positionReview, Stopwatch budget, WindowInfo window) {
+    static GridInfo ReadGrid(ControlInfo control, bool expand, bool positionReview, Stopwatch budget, WindowInfo window, bool noActivation) {
         var info = new GridInfo { id = control.id, expanded = expand };
         ScrollPattern scroll = null;
         AccessibilityLease lease = null;
+        // A one-shot request must never take focus back from a technician.
+        // Keep bounded grid discovery but skip activation and focus recovery.
         int handle = window.handle;
+        if (noActivation) info.activation = "suppressed";
         int readDeadline = Math.Min(26000, (int)budget.ElapsedMilliseconds + 22000);
         int reviewDeadline = Math.Min(34000, readDeadline + 8000);
         try {
@@ -718,7 +721,7 @@ public static class FrameworkDesktop {
             scroll = GridScroll(control.element);
             CaptureRows(control.element, info, scroll, "initial", budget, readDeadline, expand); info.initialRows = info.rows.Count;
             if (!expand) return info;
-            if (info.initialRows == 0 && info.rowCount > 0 && info.columnCount == 2) {
+            if (!noActivation && info.initialRows == 0 && info.rowCount > 0 && info.columnCount == 2) {
                 // Only an empty provider needs this fallback; normal fast scans
                 // don't change accessibility settings or start an extra process.
                 lease = AccessibilityLease.Start(info.accessibility);
@@ -882,6 +885,22 @@ public static class FrameworkDesktop {
         var root = RememberedRoot(entry, testProcess);
         return root.Current.IsEnabled && Text(Map(Json.DeserializeObject(Serialize(OrdinaryPreview(entry))))["code"]) == "NONE";
     }
+    // WPF can host a modal alongside the wizard in the same HWND. An owned
+    // top-level dialog check alone misses these and visible warning banners.
+    static bool QueueBlocked(WindowInfo window) {
+        return window.controls.Any(c => !c.hidden && !c.offscreen && c.id != window.id &&
+            (c.type == "ControlType.Window" || MatchesName(c, "EPCSMessageTextbox", "HL7WarningTextbox") ||
+            Regex.IsMatch(c.className ?? "", @"(?:Modal|Dialog|MessageBox|ERxRefuseRequestView|ConfirmPrinterView|FrameworkEcmPopup)", RegexOptions.IgnoreCase) ||
+            Regex.IsMatch(c.automationId ?? "", @"(?:Modal|Dialog|MessageBox|ERxRefuseRequestView|ConfirmPrinterView|FrameworkEcmPopup)", RegexOptions.IgnoreCase)));
+    }
+    static bool ContradictsQueue(WindowInfo window, QueueBinding expected) {
+        return ActiveControls(window).Any(c => Pon(c) != "" && Pon(c) != expected.pon) ||
+            window.grids.SelectMany(g => g.rows).Any(row =>
+                (PonTitle(row.title) && Trim(row.value) != expected.pon) ||
+                (Trim(row.title) == "Message ID" && Trim(row.value) != expected.messageId) ||
+                (Trim(row.title) == "Sender ID" && Trim(row.value) != expected.sender) ||
+                (expected.facility != null && Trim(row.title) == "Facility ID" && Trim(row.value) != expected.facility));
+    }
     static QueueBinding BindQueue(DesktopSnapshot snapshot, string pon, string testProcess, out ControlInfo process) {
         process = null;
         try {
@@ -895,8 +914,7 @@ public static class FrameworkDesktop {
             var page = active.Single(c => WorkflowPage(c.automationId, c.name, c.className) != "");
             if (!wizard.enabled || !page.enabled || page.parentId != wizard.id || page.className != "ERxWorkQueueView" ||
                 page.automationId != "WorkQueueView" || !WorkflowWithin(wizard.element, entry.id, entry)) return null;
-            if (active.Any(c => MatchesName(c, "EPCSMessageTextbox", "HL7WarningTextbox", "ShowCertificateCommand") ||
-                c.type == "ControlType.Window" || c.className == "ERxRefuseRequestView" || c.className == "ERxSelectFolderModalView")) return null;
+            if (QueueBlocked(window)) return null;
             var fields = active.Where(c => QueueChild(c, page.id, nodes)).ToArray();
             string folder = QueueField(fields, "CurrentFolder");
             if (!Regex.IsMatch(folder, @"^Process\s*-\s*[A-Za-z0-9]{1,12}$") ||
@@ -926,6 +944,26 @@ public static class FrameworkDesktop {
                 facility = grid.rows.Where(r => Trim(r.title) == "Facility ID").Select(r => Trim(r.value)).Distinct().SingleOrDefault() };
         } catch { return null; }
     }
+    static bool BoundCell(AutomationElement cell, string grid, int row, int column, EntryWindow entry) {
+        if (cell == null) return false;
+        // Indexed providers can expose connected cells outside the viewport.
+        // Require both exact coordinates and ancestry to the selected grid.
+        object item;
+        if (cell.TryGetCurrentPattern(GridItemPattern.Pattern, out item)) {
+            var p = ((GridItemPattern)item).Current;
+            if (p.Row != row || p.Column != column || Id(p.ContainingGrid) != grid) return false;
+        } else {
+            var match = GridCellName.Match(cell.Current.Name ?? "");
+            if (!match.Success || match.Groups[1].Value != row.ToString() || match.Groups[2].Value != column.ToString()) return false;
+        }
+        for (int depth = 0; cell != null && depth < 24; depth++) {
+            var current = cell.Current;
+            if (current.ProcessId != entry.pid || current.IsPassword || current.ClassName == "ERxTriageManagerView") return false;
+            if (Id(cell) == grid) return !current.IsOffscreen && current.IsEnabled;
+            cell = TreeWalker.RawViewWalker.GetParent(cell);
+        }
+        return false;
+    }
     static bool FreshQueueRows(WindowInfo window, QueueBinding bound, EntryWindow entry) {
         var table = window.controls.Single(c => c.id == bound.grid).element;
         if (!WorkflowWithin(table, bound.page, entry)) return false;
@@ -937,25 +975,33 @@ public static class FrameworkDesktop {
             if (index < 0 || index >= grid.Current.RowCount) return false;
             var title = grid.GetItem(index, 0);
             var value = grid.GetItem(index, 1);
-            if (title == null || value == null || !DatasetWithin(title, bound.grid, entry) || !DatasetWithin(value, bound.grid, entry)) return false;
+            if (!BoundCell(title, bound.grid, index, 0, entry) || !BoundCell(value, bound.grid, index, 1, entry)) return false;
             string label = CellText(title), content = CellText(value);
+            var info = window.grids.Single();
+            if (info.rows.Any(r => r.index == index && (Trim(r.title) != label || Trim(r.value) != content))) return false;
+            AddRow(info, index, label, content);
             if (index == bound.messageRow && (label != "Message ID" || content != bound.messageId) ||
                 index == bound.senderRow && (label != "Sender ID" || content != bound.sender) ||
                 index == bound.ponRow && (!PonTitle(label) || content != bound.pon)) return false;
         }
         return true;
     }
-    static string AdvancedPage(EntryWindow entry, string testProcess, QueueBinding expected) {
+    static string AdvancedPage(EntryWindow entry, string testProcess, QueueBinding expected, out string pageId) {
+        pageId = null;
         if (!QueueUnobstructed(entry, testProcess)) return null;
         var window = Scan(testProcess, false, false, entry).windows.Single();
-        if (window.incomplete || !window.openErx) return null;
+        if (window.incomplete || !window.openErx || QueueBlocked(window) || ContradictsQueue(window, expected)) return null;
         var active = ActiveControls(window);
-        if (active.Single(QueueWizard).id != expected.wizard || active.Any(c => c.type == "ControlType.Window" ||
-            (Pon(c) != "" && Pon(c) != expected.pon))) return null;
+        if (active.Single(QueueWizard).id != expected.wizard) return null;
         var pages = active.Where(c => WorkflowPage(c.automationId, c.name, c.className) != "").ToArray();
-        if (pages.Length != 1 || !pages[0].enabled || pages[0].id == expected.page ||
-            !WorkflowWithin(pages[0].element, expected.wizard, entry)) return "";
+        // Some layouts retain WorkQueueView as a shell. Its Process action
+        // must have disappeared or changed before a child counts as progress.
+        if (active.Any(c => c.type == "ControlType.Button" && c.name == "BackButton" &&
+            WizardButtonText(c.element, entry) != "_Back")) return "";
+        pages = pages.Where(c => c.id != expected.page).ToArray();
+        if (pages.Length != 1 || !pages[0].enabled || !WorkflowWithin(pages[0].element, expected.wizard, entry)) return "";
         var next = WorkflowPage(pages[0].automationId, "", pages[0].className);
+        pageId = pages[0].id;
         if (new[] { "patient_selection", "patient_orders", "product_selection", "generic_substitution",
             "biosimilar_substitution", "house_stock", "directions" }.Contains(next) && QueueUnobstructed(entry, testProcess)) return next;
         return "";
@@ -967,25 +1013,45 @@ public static class FrameworkDesktop {
             var expected = Json.Deserialize<QueueBinding>(Serialize(input["queueBinding"]));
             if (expected == null || !QueueUnobstructed(entry, testProcess)) return held;
             var clock = Stopwatch.StartNew();
-            var snapshot = Scan(testProcess, true, false, entry);
+            // Re-read just the three identified rows, never scroll the
+            // queue or run accessibility recovery to make a click possible.
+            var initial = Scan(testProcess, false, false, entry).windows.Single();
+            if (initial.incomplete || QueueBlocked(initial) || ContradictsQueue(initial, expected) ||
+                !FreshQueueRows(initial, expected, entry)) return held;
+            // GetItem can cause a provider refresh. Rebuild the entire shell
+            // afterwards to catch a late modal, order change or disabled button.
+            var snapshot = Scan(testProcess, false, false, entry);
+            var final = snapshot.windows.Single();
+            if (final.incomplete || QueueBlocked(final) || ContradictsQueue(final, expected)) return held;
+            var grid = final.grids.Single();
+            if (grid.id != expected.grid) return held;
+            foreach (var row in initial.grids.Single().rows.Where(r =>
+                r.index == expected.ponRow || r.index == expected.messageRow || r.index == expected.senderRow)) {
+                if (grid.rows.Any(r => r.index == row.index && (r.title != row.title || r.value != row.value))) return held;
+                AddRow(grid, row.index, row.title, row.value);
+            }
             ControlInfo process;
             var fresh = BindQueue(snapshot, expected.pon, testProcess, out process);
-            if (fresh == null || Serialize(fresh) != Serialize(expected)) return held;
+            if (fresh == null || fresh.facility != null && expected.facility != null && expected.facility != fresh.facility) return held;
+            // Facility is often above the scrolled viewport. All three stable
+            // identifiers, their indices, the wizard, controls and header must match.
+            fresh.facility = expected.facility;
+            if (Serialize(fresh) != Serialize(expected)) return held;
             var button = process.element;
             var invoke = (InvokePattern)button.GetCurrentPattern(InvokePattern.Pattern);
-            if (!FreshQueueRows(snapshot.windows.Single(), expected, entry) ||
-                !QueueCaption(process, "BackButton", "Process Request", entry, expected.wizard) ||
+            if (!QueueCaption(process, "BackButton", "Process Request", entry, expected.wizard) ||
                 !QueueUnobstructed(entry, testProcess) || !WorkflowWithin(button, entry.id, entry) ||
-                !button.Current.IsEnabled || button.Current.IsOffscreen || clock.ElapsedMilliseconds > 30000 ||
+                !button.Current.IsEnabled || button.Current.IsOffscreen || clock.ElapsedMilliseconds > 12000 ||
                 GetForegroundWindow() != new IntPtr(entry.handle)) return held;
             writeAttempted = true;
             invoke.Invoke();
             var wait = Stopwatch.StartNew();
             while (wait.ElapsedMilliseconds < 5000) {
                 Thread.Sleep(200);
-                var next = AdvancedPage(entry, testProcess, expected);
+                string firstId, secondId;
+                var next = AdvancedPage(entry, testProcess, expected, out firstId);
                 if (next == null) return uncertain;
-                if (next != "" && next == AdvancedPage(entry, testProcess, expected))
+                if (next != "" && next == AdvancedPage(entry, testProcess, expected, out secondId) && firstId == secondId)
                     return new { ok = true, attempted = true, verified = true, code = "ADVANCED", page = next };
             }
             return uncertain;
@@ -1043,7 +1109,7 @@ public static class FrameworkDesktop {
     static object ChooseEntryWindow(string testProcess, bool positionReview, bool armQueue) {
         System.Threading.Thread.Sleep(8000);
         var entry = FocusedWindow(AutomationElement.FocusedElement, testProcess);
-        var snapshot = Scan(testProcess, true, positionReview, entry); snapshot.scanMode = "chosen-entry";
+        var snapshot = Scan(testProcess, true, positionReview, entry, false, armQueue); snapshot.scanMode = "chosen-entry";
         return Detect(snapshot, null, null, armQueue, testProcess);
     }
     static object ChooseTarget(string field, string testProcess) {

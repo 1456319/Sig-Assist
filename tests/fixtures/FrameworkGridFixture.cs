@@ -28,6 +28,7 @@ public class DetailGrid : FrameworkElement {
     public bool AutoScrollNull, DelayedIndex, ZeroCount, InteriorOnly, StalePage;
     public bool AccessibilityTest, ScreenReaderRequired, AccessibilityFault;
     public bool PhaseOne;
+    public Action OnIdentityRead;
     public int RequestedRow = -1, PonRow = -1;
     public int IndexedRow = -1;
     public int RowCount = 80;
@@ -98,6 +99,7 @@ public class DetailGridPeer : FrameworkElementAutomationPeer, IGridProvider, ISc
     public int ColumnCount { get { return 2; } }
     public IRawElementProviderSimple GetItem(int row, int column) {
         grid.GetCalls++; grid.Save();
+        if (row == 10 && column == 1 && grid.OnIdentityRead != null) grid.OnIdentityRead();
         if (grid.AutoScrollNull || grid.DelayedIndex) {
             if (grid.RequestedRow != row) {
                 grid.RequestedRow = row; grid.Start = Math.Max(0, Math.Min(grid.RowCount - 30, row));
@@ -228,12 +230,23 @@ public static class Fixture {
                 grid.DelayedIndex = mode == "auto-scroll-delayed"; grid.Ready = !grid.DelayedIndex;
             }
             if (mode.StartsWith("phase-")) {
-                grid.PhaseOne = true; grid.ScrollOnly = false; grid.Start = 0; grid.PonRow = 10;
+                grid.PhaseOne = true; grid.ScrollOnly = false; grid.Start = 0; grid.PonRow = mode == "phase-indexed" ? 67 : 10;
                 AutomationProperties.SetAutomationId(page, "WorkQueueView");
                 page.Children.Add(TextField("MessageReceivedTextbox", "12/14/2026 14:51:16"));
                 page.Children.Add(TextField("MessageTypeTextbox", "New Prescription Request"));
                 page.Children.Add(TextField("CurrentFolder", "Process - 69B"));
                 if (mode == "phase-control") page.Children.Add(TextField("EPCSMessageTextbox", "Warning"));
+                Action overlay = delegate {
+                    var sibling = new View { ProviderClass = "ERxSelectFolderModalView" };
+                    sibling.Children.Add(TextField("Synthetic", "Blocked")); root.Children.Add(sibling);
+                };
+                if (mode == "phase-overlay") overlay();
+                if (mode == "phase-late") grid.OnIdentityRead = delegate {
+                    if (File.Exists(Path.Combine(folder, "mutate"))) {
+                        grid.OnIdentityRead = null;
+                        grid.Dispatcher.BeginInvoke(overlay);
+                    }
+                };
                 foreach (var key in new[] { "BackButton", "NextButton", "CancelButton" }) {
                     string name = key;
                     var label = name == "BackButton" ? (mode == "phase-denial" ? "Process Denial" : "Process Request") :
@@ -244,9 +257,13 @@ public static class Fixture {
                     button.Click += delegate {
                         File.AppendAllText(Path.Combine(folder, "invocations"), name + "\n");
                         if (name != "BackButton" || mode == "phase-stuck") return;
-                        wizard.Children.Remove(page);
+                        button.Content = new TextBlock { Text = "Back" };
+                        if (mode != "phase-shell") wizard.Children.Remove(page);
                         var destination = new View { ProviderClass = "PatientSelectionView" };
-                        destination.Children.Add(TextField("Synthetic", "Select")); wizard.Children.Add(destination);
+                        destination.Children.Add(TextField("Synthetic", "Select"));
+                        if (mode == "phase-wrong") destination.Children.Add(new DetailGrid(folder, "OTHER", false) { PonRow = 8 });
+                        if (mode == "phase-shell") page.Children.Add(destination);
+                        else wizard.Children.Add(destination);
                     };
                 }
             }
