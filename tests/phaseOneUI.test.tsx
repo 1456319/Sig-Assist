@@ -69,7 +69,7 @@ describe('Phase 1 Auto Process E-Rx UI and automatic holds', () => {
     enablePhaseOne();
     fireEvent.click(screen.getByRole('button', { name: 'Auto Process E-Rx' }));
 
-    await screen.findByText(/Phase 1 complete: Process Request invoked once; Framework advanced to Patient Selection/i);
+    await screen.findByText(/Phase 1 complete: Process Request invoked once; Framework advanced to Patient Selection/i, { selector: '[role="status"]' });
     expect(JSON.parse(String(fetcher.mock.calls[0][1]?.body))).toEqual({ positionReview: false, chooseWindow: true, processOnce: true });
     expect(JSON.parse(String(fetcher.mock.calls[1][1]?.body))).toMatchObject({ filter: pon, phaseToken: 'phase1-token', before: '' });
     const processCalls = fetcher.mock.calls.filter(([url]) => url === '/connector/desktop/process-request');
@@ -109,7 +109,7 @@ describe('Phase 1 Auto Process E-Rx UI and automatic holds', () => {
     enablePhaseOne();
     fireEvent.click(screen.getByRole('button', { name: 'Auto Process E-Rx' }));
 
-    await screen.findByText(/Phase 1 hold: a DocuTrack E-DC discontinuation warning/i);
+    await screen.findByText(/Phase 1 hold: a DocuTrack E-DC discontinuation warning/i, { selector: '[role="status"]' });
     expect(fetcher.mock.calls.some(([url]) => url === '/connector/desktop/process-request')).toBe(false);
   });
 
@@ -137,7 +137,7 @@ describe('Phase 1 Auto Process E-Rx UI and automatic holds', () => {
     enablePhaseOne();
     fireEvent.click(screen.getByRole('button', { name: 'Auto Process E-Rx' }));
 
-    await screen.findByText(/Phase 1 hold:/i);
+    await screen.findByText(/Phase 1 hold:/i, { selector: '[role="status"]' });
     expect(fetcher.mock.calls.some(([url]) => url === '/connector/desktop/process-request')).toBe(false);
   });
 
@@ -195,7 +195,7 @@ describe('Phase 1 Auto Process E-Rx UI and automatic holds', () => {
     enablePhaseOne();
     fireEvent.click(screen.getByRole('button', { name: 'Auto Process E-Rx' }));
 
-    await screen.findByText(/Phase 1 uncertain \(CHECK_FRAMEWORK\)/i);
+    await screen.findByText(/Phase 1 uncertain \(CHECK_FRAMEWORK\)/i, { selector: '[role="status"]' });
     expect(fetcher.mock.calls.filter(([url]) => url === '/connector/desktop/process-request')).toHaveLength(1);
   });
 });

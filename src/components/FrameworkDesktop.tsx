@@ -63,7 +63,9 @@ export function FrameworkDetect({
       if (!result.ok) { setStatus(result.error || 'Framework could not be detected.'); return; }
       if (inspect) { downloadDesktopDiagnostics(result.diagnostics); setStatus('Desktop diagnostics saved. They contain order information.'); }
       else {
-        setFound(result); onDetected(result, isPhaseOne ? { autoProcess: true } : undefined);
+        setFound(result);
+        if (isPhaseOne) onDetected(result, { autoProcess: true });
+        else onDetected(result);
         const instances = result.entryWindow ? 'Using the remembered Framework entry window. ' : result.instances === undefined ? '' : `${result.instances} Framework instance${result.instances === 1 ? '' : 's'}; ${result.openErxWindows ?? 0} open E-Rx window${result.openErxWindows === 1 ? '' : 's'}. `;
         const fallbackHold = receivedTimeFallbackHold(result.erxContext);
         let message = 'No open E-Rx with a readable PON was found. Open the E-Rx wizard and detect again, or use the search below.';
