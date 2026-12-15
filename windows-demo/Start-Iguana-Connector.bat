@@ -89,6 +89,11 @@ exit /b %SIG_EXIT%
 :ensure_source_build
 "%SIG_NODE%" "%~dp0..\scripts\build-identity.mjs" >nul 2>nul
 if not errorlevel 1 exit /b 0
+rem Skip rebuilding if the shared folder is read-only to this user.
+set "SIG_WRITE_TEST=%~dp0.sig-write-test-%RANDOM%-%RANDOM%"
+(type nul >"%SIG_WRITE_TEST%") 2>nul
+if errorlevel 1 exit /b 0
+del "%SIG_WRITE_TEST%" >nul 2>nul
 set "SIG_NPM="
 for %%I in ("%SIG_NODE%") do if exist "%%~dpInpm.cmd" set "SIG_NPM=%%~dpInpm.cmd"
 if not defined SIG_NPM for /f "delims=" %%N in ('where npm.cmd 2^>nul') do if not defined SIG_NPM set "SIG_NPM=%%N"

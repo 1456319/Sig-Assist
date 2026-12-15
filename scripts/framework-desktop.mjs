@@ -1,6 +1,6 @@
 import { extractErxContext } from './framework-erx-context.mjs';
 import { execFile } from 'node:child_process';
-import { readFile, mkdir, access } from 'node:fs/promises';
+import { readFile, writeFile, mkdir, access } from 'node:fs/promises';
 import { createHash, randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -80,7 +80,7 @@ export async function helperExecutable() {
   if (process.platform !== 'win32') throw new Error('Detect open E-Rx requires the Windows connector in the same Windows/Citrix session as Framework.');
   if (compiling) return compiling;
   compiling = (async () => {
-    const { filename, source } = await sourceFile();
+    const { source } = await sourceFile();
     const hash = createHash('sha256').update(source).digest('hex').slice(0, 20);
     const folder = path.join(process.env.LOCALAPPDATA || process.env.TEMP, 'Sig-Assist', 'desktop', hash);
     const exe = path.join(folder, 'SigAssist.FrameworkDesktop.exe');
@@ -89,11 +89,15 @@ export async function helperExecutable() {
     const compiler = path.join(framework, 'csc.exe');
     try { await access(compiler); } catch { throw new Error('Windows .NET Framework 4 compiler is unavailable. Desktop detection needs .NET Framework 4; normal E-Rx search still works.'); }
     await mkdir(folder, { recursive: true });
+    // Stage the C# source locally in the user's profile so csc.exe never
+    // needs to read from a shared UNC path with spaces or zone restrictions.
+    const localSource = path.join(folder, 'FrameworkDesktop.cs');
+    await writeFile(localSource, source);
     await executeDesktopHelper(compiler, ['/nologo', '/target:exe', '/platform:anycpu', `/out:${exe}`,
       `/reference:${path.join(framework, 'WPF', 'UIAutomationClient.dll')}`,
       `/reference:${path.join(framework, 'WPF', 'UIAutomationTypes.dll')}`,
       `/reference:${path.join(framework, 'WPF', 'WindowsBase.dll')}`,
-      '/reference:System.Web.Extensions.dll', '/reference:Accessibility.dll', '/reference:System.Drawing.dll', '/reference:System.Windows.Forms.dll', filename], '');
+      '/reference:System.Web.Extensions.dll', '/reference:Accessibility.dll', '/reference:System.Drawing.dll', '/reference:System.Windows.Forms.dll', localSource], '');
     await advancementHelperId();
     return exe;
   })();

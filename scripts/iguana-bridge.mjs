@@ -2,6 +2,7 @@ import { createServer } from 'node:http';
 import { readFile, writeFile, access } from 'node:fs/promises';
 import { readFileSync, createReadStream, realpathSync } from 'node:fs';
 import { createHash, randomUUID } from 'node:crypto';
+import { userInfo } from 'node:os';
 import { inflateRawSync } from 'node:zlib';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -26,6 +27,22 @@ const bridgeBuildId = createHash('sha256').update(readFileSync(fileURLToPath(imp
 const service = 'sig-assist-iguana-connector';
 const log = (stage, details) => console.log(JSON.stringify({ time: new Date().toISOString(), stage, ...details }));
 const unavailableMessage = 'The order service is temporarily unavailable. Try the lookup again shortly; saved orders and manual translation are still available.';
+
+function safeUsername() {
+  try { return userInfo().username || ''; } catch { return ''; }
+}
+// One-way per-user fingerprint so two technicians on a shared Citrix RDSH host
+// never reuse each other's localhost connector or cross desktop sessions.
+export function connectorOwnerHash(env = process.env, username = safeUsername()) {
+  const uid = typeof process.getuid === 'function' ? process.getuid() : '';
+  const parts = [
+    String(env.USERDOMAIN || '').toLowerCase(),
+    String(username || env.USERNAME || env.USER || '').toLowerCase(),
+    String(env.LOCALAPPDATA || '').toLowerCase(),
+    String(uid),
+  ];
+  return createHash('sha256').update(parts.join('\0')).digest('hex');
+}
 
 export function sameEntrypoint(argv1, modulePath, platform = process.platform) {
   if (!argv1 || !modulePath) return false;
@@ -744,7 +761,7 @@ export function sanitizeFullAutoGap(raw) {
     writeAttempted: raw.writeAttempted, writeUncertain: raw.writeUncertain };
 }
 
-export function createBridge({ htmlPath = defaultHtmlPath(), fetchImpl = fetch, timeoutMs = 20000, discoveryTimeoutMs = 3000, siteProfile = loadSiteProfile(), startup = {}, desktop = createDesktopSession(), journal = createPilotJournal({ baseDirs: pilotLogDirectories() }), observationIntervalMs = 5000, observerOptions = {}, readDesktopBuildId = desktopBuildId, readAdvancementHelperId = advancementHelperId, captureFixtureImage = captureSyntheticIncidentImage, imageNow = Date.now } = {}) {
+export function createBridge({ htmlPath = defaultHtmlPath(), fetchImpl = fetch, timeoutMs = 20000, discoveryTimeoutMs = 3000, siteProfile = loadSiteProfile(), startup = {}, desktop = createDesktopSession(), journal = createPilotJournal({ baseDirs: pilotLogDirectories() }), observationIntervalMs = 5000, observerOptions = {}, readDesktopBuildId = desktopBuildId, readAdvancementHelperId = advancementHelperId, captureFixtureImage = captureSyntheticIncidentImage, imageNow = Date.now, ownerHash = connectorOwnerHash() } = {}) {
   const connectorInstanceId = randomUUID();
   // Session-local, bounded, allowlisted synthetic gap records. Browser archive
   // persists sanitized records separately; no clinical journal/payload reuse.
@@ -789,7 +806,7 @@ export function createBridge({ htmlPath = defaultHtmlPath(), fetchImpl = fetch, 
       let helperId = null, artifactId = null;
       try { helperId = await readDesktopBuildId(); } catch { /* retain read-only diagnostics */ }
       try { artifactId = await readAdvancementHelperId(); } catch { /* unavailable for advancement */ }
-      send(200, { ok: true, service, protocolVersion: 1, connectorInstanceId, bridgeBuildId, desktopBuildId: helperId, advancementHelperId: artifactId, pilotLogging: true, readOnly: true, readOnlyScope: 'Iguana upstream', desktopTransfer: true, upstreamEndpoints: ['GET /login.html', 'GET /api_query'], runtime: process.version, pid: process.pid, page: profile, startup, connection }); return;
+      send(200, { ok: true, service, protocolVersion: 1, connectorInstanceId, ownerHash, bridgeBuildId, desktopBuildId: helperId, advancementHelperId: artifactId, pilotLogging: true, readOnly: true, readOnlyScope: 'Iguana upstream', desktopTransfer: true, upstreamEndpoints: ['GET /login.html', 'GET /api_query'], runtime: process.version, pid: process.pid, page: profile, startup, connection }); return;
     }
     if (request.method === 'GET' && request.url === '/favicon.ico') { response.writeHead(204); response.end(); return; }
     if (request.method === 'GET' && ['/', '/index.html'].includes(request.url)) {
@@ -1062,23 +1079,23 @@ function listen(server, port) {
     server.once('error', failed); server.once('listening', ready); server.listen(port, '127.0.0.1');
   });
 }
-async function matchingBridge(port, pageSha256) {
+async function matchingBridge(port, pageSha256, ownerHash) {
   try {
     const response = await fetch(`http://127.0.0.1:${port}/connector/health`, { signal: AbortSignal.timeout(500), redirect: 'error' });
     if (!response.ok) return false;
     const health = JSON.parse(await limitedText(response.body, 32 * 1024));
-    return health.service === service && health.protocolVersion === 1 && health.readOnly === true && health.bridgeBuildId === bridgeBuildId && health.desktopBuildId === await desktopBuildId() && health.page?.ok === true && health.page.sha256 === pageSha256;
+    return health.service === service && health.protocolVersion === 1 && health.readOnly === true && health.ownerHash === ownerHash && health.bridgeBuildId === bridgeBuildId && health.desktopBuildId === await desktopBuildId() && health.page?.ok === true && health.page.sha256 === pageSha256;
   } catch { return false; }
 }
 // A second launch must neither stop an unrelated listener nor open an old build.
 // Reuse a matching bridge; otherwise search nearby ports, then let Windows pick.
-export async function startBridge({ port = 4190, htmlPath = defaultHtmlPath(), onNotice = console.log, checkConnectionOnStart = false, siteProfile = loadSiteProfile(), fetchImpl = fetch } = {}) {
+export async function startBridge({ port = 4190, htmlPath = defaultHtmlPath(), onNotice = console.log, checkConnectionOnStart = false, siteProfile = loadSiteProfile(), fetchImpl = fetch, ownerHash = connectorOwnerHash() } = {}) {
   if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error('SIG_ASSIST_CONNECTOR_PORT must be an integer from 0 to 65535.');
   const { profile } = await portablePage(htmlPath);
   const candidates = port === 0 ? [0] : [...Array.from({ length: Math.min(20, 65536 - port) }, (_, i) => port + i), 0];
   for (const candidate of candidates) {
     const startup = { requestedPort: port };
-    const server = createBridge({ htmlPath, startup, siteProfile, fetchImpl });
+    const server = createBridge({ htmlPath, startup, siteProfile, fetchImpl, ownerHash });
     try {
       const actualPort = await listen(server, candidate);
       Object.assign(startup, { actualPort, ...(port && actualPort !== port ? { fallbackFrom: port } : {}) });
@@ -1090,7 +1107,7 @@ export async function startBridge({ port = 4190, htmlPath = defaultHtmlPath(), o
       return { server, reused: false, port: actualPort, url: `http://127.0.0.1:${actualPort}/` };
     } catch (error) {
       if (error.code !== 'EADDRINUSE' && !(error.code === 'EACCES' && candidate !== 0)) throw error;
-      if (profile.ok && await matchingBridge(candidate, profile.sha256)) {
+      if (profile.ok && await matchingBridge(candidate, profile.sha256, ownerHash)) {
         onNotice(`Reusing the matching Sig-Assist connector already running on port ${candidate}. Keep its original console window open.`);
         return { server: null, reused: true, port: candidate, url: `http://127.0.0.1:${candidate}/` };
       }
