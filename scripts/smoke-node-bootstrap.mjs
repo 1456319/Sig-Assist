@@ -26,9 +26,11 @@ const env = Object.fromEntries(Object.entries(process.env).map(([key, value]) =>
 env.LOCALAPPDATA = profile;
 env.PATH = path.join(process.env.SystemRoot, 'System32');
 env.PROCESSOR_ARCHITECTURE = 'AMD64';
+env.SIG_ASSIST_NO_UPDATE = '1';
 delete env.PROCESSOR_ARCHITEW6432;
 let live;
 let occupied;
+let updateServer;
 function run(file, args, environment = env) {
   const child = spawn(process.env.ComSpec, ['/d', '/s', '/c', `""${file}" ${args}"`], {
     cwd: process.env.SystemRoot, env: environment, windowsVerbatimArguments: true, stdio: ['pipe', 'pipe', 'pipe'],
@@ -133,6 +135,63 @@ try {
   console.log('PASS: launching the actual BAT twice reuses the existing matching connector and preserves its origin.');
   await stopTree(live); live = undefined;
 
+  // Verify autonomous self-update from a local HTTP mirror into %LOCALAPPDATA%\Sig-Assist\app\<buildId>\
+  // while preserving private iguana-site.json from beside the shared launcher.
+  const updateBuildId = 'a'.repeat(64);
+  const updateManifest = JSON.stringify({ schemaVersion: 1, version: '9.9.9', buildId: updateBuildId });
+  const updateStage = path.join(temp, 'update-stage');
+  await mkdir(updateStage, { recursive: true });
+  for (const name of ['iguana-bridge.mjs', 'framework-desktop.mjs', 'framework-erx-context.mjs', 'pilot-journal.mjs', 'pilot-deidentification.mjs', 'framework-observer.mjs', 'FrameworkDesktop.cs']) {
+    await cp(path.join(folder, name), path.join(updateStage, name));
+  }
+  await writeFile(path.join(updateStage, 'BUILD.json'), updateManifest);
+  const updatedHtml = `<!DOCTYPE html><html><head><meta name="sig-assist-version" content="9.9.9"><meta name="sig-assist-build" content="${updateBuildId}"></head><body><div id="root"></div><script type="module">document.getElementById("root").textContent="AUTO_UPDATED";</script></body></html>`;
+  await writeFile(path.join(updateStage, 'index.html'), updatedHtml);
+  const updateZipPath = path.join(temp, 'Sig-Assist-Windows-Demo.zip');
+  const tarResult = spawnSync(path.join(process.env.SystemRoot, 'System32/tar.exe'), [
+    '-a', '-c', '-f', updateZipPath, '-C', updateStage,
+    'BUILD.json', 'index.html', 'iguana-bridge.mjs', 'framework-desktop.mjs', 'framework-erx-context.mjs',
+    'pilot-journal.mjs', 'pilot-deidentification.mjs', 'framework-observer.mjs', 'FrameworkDesktop.cs',
+  ], { encoding: 'utf8' });
+  assert.equal(tarResult.status, 0, tarResult.stderr);
+  const updateZipBytes = await readFile(updateZipPath);
+  updateServer = createHttpServer((request, response) => {
+    if (request.url === '/BUILD.json') { response.setHeader('content-type', 'application/json'); response.end(updateManifest); return; }
+    if (request.url === '/Sig-Assist-Windows-Demo.zip') { response.setHeader('content-type', 'application/zip'); response.end(updateZipBytes); return; }
+    response.writeHead(404); response.end();
+  });
+  await new Promise(resolve => updateServer.listen(0, '127.0.0.1', resolve));
+  const updateBaseUrl = `http://127.0.0.1:${updateServer.address().port}`;
+  const updateEnv = { ...env, SIG_ASSIST_CONNECTOR_PORT: String(port), SIG_ASSIST_UPDATE_URL: updateBaseUrl };
+  delete updateEnv.SIG_ASSIST_NO_UPDATE;
+  live = run(launcher, '--no-browser', updateEnv);
+  let updatedReady = false;
+  for (let i = 0; i < 100; i++) {
+    try {
+      const response = await fetch(`http://127.0.0.1:${port}/connector/health`, { signal: AbortSignal.timeout(1000) });
+      const health = await response.json();
+      if (health.page?.buildId === updateBuildId) { updatedReady = true; break; }
+    } catch { await new Promise(resolve => setTimeout(resolve, 100)); }
+  }
+  assert.equal(updatedReady, true, live.output());
+  const autoUpdatedPage = await (await fetch(`http://127.0.0.1:${port}/`)).text();
+  assert.ok(autoUpdatedPage.includes('AUTO_UPDATED'));
+  assert.ok(autoUpdatedPage.includes(connectorMeta));
+  await stopTree(live); live = undefined;
+  await new Promise(resolve => { updateServer.closeAllConnections(); updateServer.close(resolve); }); updateServer = undefined;
+  // Offline launch falls back to the newest verified local cache automatically.
+  live = run(launcher, '--no-browser', updateEnv);
+  let cachedReady = false;
+  for (let i = 0; i < 100; i++) {
+    try {
+      const response = await fetch(`http://127.0.0.1:${port}/connector/health`, { signal: AbortSignal.timeout(1000) });
+      if ((await response.json()).page?.buildId === updateBuildId) { cachedReady = true; break; }
+    } catch { await new Promise(resolve => setTimeout(resolve, 100)); }
+  }
+  assert.equal(cachedReady, true, live.output());
+  await stopTree(live); live = undefined;
+  console.log('PASS: launcher self-updates into %LOCALAPPDATA%, preserves private site config, and falls back to cache offline.');
+
   occupied = createHttpServer((_request, response) => response.end('Unrelated listener'));
   await new Promise(resolve => occupied.listen(0, '127.0.0.1', resolve));
   const busyPort = occupied.address().port;
@@ -177,5 +236,6 @@ try {
     await stopTree(live);
   }
   if (occupied) await new Promise(resolve => { occupied.closeAllConnections(); occupied.close(resolve); });
+  if (updateServer) await new Promise(resolve => { updateServer.closeAllConnections(); updateServer.close(resolve); });
   await rm(temp, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
 }

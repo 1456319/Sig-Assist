@@ -5,7 +5,7 @@ import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSy
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { buildInputPaths, getBuildIdentity, verifyPortableBuild } from '../scripts/build-identity.mjs';
-import { generatedFiles, publishPrototype } from '../scripts/publish-prototype.mjs';
+import { bumpPatchVersion, generatedFiles, publishPrototype } from '../scripts/publish-prototype.mjs';
 
 const folders: string[] = [];
 function temporary() { const p = mkdtempSync(path.join(tmpdir(), 'sig-package-')); folders.push(p); return p; }
@@ -61,6 +61,11 @@ function repository(branch = 'prototype') {
 }
 
 describe('prototype automatic publication', () => {
+  it('increments semantic patch versions and rejects invalid strings', () => {
+    expect(bumpPatchVersion('0.1.43')).toBe('0.1.44');
+    expect(bumpPatchVersion('1.2.9')).toBe('1.2.10');
+    expect(() => bumpPatchVersion('0.1')).toThrow(/Invalid semantic version/);
+  });
   it.each(['prototype', 'Prototype-FullAuto'])('publishes only generated downloads to %s and leaves unrelated work out of the commit', branch => {
     const { cwd, git, sourceSha } = repository(branch);
     for (const file of generatedFiles) writeFileSync(path.join(cwd, file), 'new package');
@@ -71,6 +76,14 @@ describe('prototype automatic publication', () => {
     expect(git('diff-tree', '--no-commit-id', '--name-only', '-r', head).split(/\r?\n/).sort()).toEqual([...generatedFiles].sort());
     expect(git('show', 'HEAD:source.txt')).toBe('source');
     expect(git('show', `origin/${branch}:windows-demo/index.html`)).toBe('new package');
+  });
+  it('includes explicit extraFiles such as auto-bumped package.json when supplied', () => {
+    const { cwd, git, sourceSha } = repository('prototype');
+    for (const file of generatedFiles) writeFileSync(path.join(cwd, file), 'new package');
+    writeFileSync(path.join(cwd, 'package.json'), '{"version":"0.1.44"}');
+    expect(publishPrototype({ cwd, sourceSha, branch: 'prototype', extraFiles: ['package.json'] })).toBe('published');
+    const head = git('rev-parse', 'HEAD');
+    expect(git('diff-tree', '--no-commit-id', '--name-only', '-r', head).split(/\r?\n/).sort()).toEqual([...generatedFiles, 'package.json'].sort());
   });
   it('does not add a commit when the downloads already match', () => {
     const { cwd, git, sourceSha } = repository(); expect(publishPrototype({ cwd, sourceSha })).toBe('unchanged');

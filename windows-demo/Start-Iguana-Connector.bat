@@ -68,14 +68,18 @@ if not defined SIG_NODE goto runtime_error
 echo Using Node.js: "%SIG_NODE%"
 "%SIG_NODE%" --version
 if /i "%~1"=="--check" goto check_ok
-if exist "%~dp0..\package.json" if exist "%~dp0..\scripts\build-identity.mjs" call :ensure_source_build
-if not exist "%~dp0index.html" if exist "%~dp0Sig-Assist-Windows-Demo.zip" (
-    echo Restoring prebuilt index.html from Sig-Assist-Windows-Demo.zip...
-    tar.exe -xf "%~dp0Sig-Assist-Windows-Demo.zip" index.html >nul 2>nul
-)
+rem Preserve site-private config beside the shared launcher before any local cache launch.
+if not defined SIG_ASSIST_IGUANA_PROFILE if exist "%~dp0iguana-site.json" set "SIG_ASSIST_IGUANA_PROFILE=%~dp0iguana-site.json"
+if not defined SIG_ASSIST_IGUANA_PROFILE if exist "%~dp0..\config\iguana-site.json" set "SIG_ASSIST_IGUANA_PROFILE=%~dp0..\config\iguana-site.json"
+if not defined SIG_ASSIST_PILOT_LOG_LOCATION if exist "%~dp0pilot-log-location.json" set "SIG_ASSIST_PILOT_LOG_LOCATION=%~dp0pilot-log-location.json"
+if not defined SIG_ASSIST_PILOT_LOG_LOCATION if exist "%~dp0..\config\pilot-log-location.json" set "SIG_ASSIST_PILOT_LOG_LOCATION=%~dp0..\config\pilot-log-location.json"
 set "SIG_ASSIST_HTML_PATH=%~dp0index.html"
 set "SIG_BRIDGE=%~dp0iguana-bridge.mjs"
 if not exist "%SIG_BRIDGE%" set "SIG_BRIDGE=%~dp0..\scripts\iguana-bridge.mjs"
+set "SIG_UPDATED="
+if not "%SIG_ASSIST_NO_UPDATE%"=="1" call :sync_app_update
+if not defined SIG_UPDATED if exist "%~dp0..\package.json" if exist "%~dp0..\scripts\build-identity.mjs" call :ensure_source_build
+if not defined SIG_UPDATED if not exist "%~dp0index.html" if exist "%~dp0Sig-Assist-Windows-Demo.zip" call :restore_local_index
 if not exist "%SIG_BRIDGE%" goto missing_bridge
 "%SIG_NODE%" "%SIG_BRIDGE%" %*
 set "SIG_EXIT=%ERRORLEVEL%"
@@ -85,6 +89,88 @@ if "%SIG_ASSIST_BACKGROUND%"=="1" if "%SIG_EXIT%"=="0" exit /b 0
 echo Connector command finished. See the address or error above.
 pause
 exit /b %SIG_EXIT%
+
+:sync_app_update
+if "%LOCALAPPDATA%"=="" exit /b 0
+set "SIG_UPD_CURL=%SystemRoot%\System32\curl.exe"
+set "SIG_UPD_TAR=%SystemRoot%\System32\tar.exe"
+if not exist "%SIG_UPD_CURL%" exit /b 0
+if not exist "%SIG_UPD_TAR%" exit /b 0
+set "SIG_APP_CACHE=%LOCALAPPDATA%\Sig-Assist\app"
+if not exist "%SIG_APP_CACHE%" mkdir "%SIG_APP_CACHE%" >nul 2>nul
+if not exist "%SIG_APP_CACHE%" exit /b 0
+set "SIG_UPDATE_PROTO==https"
+set "SIG_UPDATE_BASE=https://raw.githubusercontent.com/1456319/Sig-Assist/prototype/windows-demo"
+if defined SIG_ASSIST_UPDATE_URL set "SIG_UPDATE_BASE=%SIG_ASSIST_UPDATE_URL%"
+if defined SIG_ASSIST_UPDATE_URL set "SIG_UPDATE_PROTO==http,https"
+set "SIG_UPD_NONCE=%RANDOM%-%RANDOM%"
+set "SIG_REMOTE_MANIFEST=%SIG_APP_CACHE%\manifest-%SIG_UPD_NONCE%.json"
+set "SIG_REMOTE_BUILD_FILE=%SIG_APP_CACHE%\build-%SIG_UPD_NONCE%.txt"
+set "SIG_REMOTE_VER_FILE=%SIG_APP_CACHE%\ver-%SIG_UPD_NONCE%.txt"
+set "SIG_REMOTE_BUILD="
+set "SIG_REMOTE_VER="
+"%SIG_UPD_CURL%" --fail --location --proto "%SIG_UPDATE_PROTO%" --proto-redir "%SIG_UPDATE_PROTO%" --connect-timeout 4 --max-time 8 --silent --output "%SIG_REMOTE_MANIFEST%" "%SIG_UPDATE_BASE%/BUILD.json" >nul 2>nul
+if errorlevel 1 goto sync_offline
+"%SIG_NODE%" -e "const fs=require('fs');const d=JSON.parse(fs.readFileSync(process.env.SIG_REMOTE_MANIFEST,'utf8'));if(!/^[a-f0-9]{64}$/i.test(d.buildId||'')||!/^\d+\.\d+\.\d+$/.test(d.version||''))process.exit(1);fs.writeFileSync(process.env.SIG_REMOTE_BUILD_FILE,d.buildId.toLowerCase());fs.writeFileSync(process.env.SIG_REMOTE_VER_FILE,d.version);" >nul 2>nul
+if errorlevel 1 goto sync_offline
+set /p SIG_REMOTE_BUILD=<"%SIG_REMOTE_BUILD_FILE%"
+set /p SIG_REMOTE_VER=<"%SIG_REMOTE_VER_FILE%"
+del "%SIG_REMOTE_MANIFEST%" "%SIG_REMOTE_BUILD_FILE%" "%SIG_REMOTE_VER_FILE%" >nul 2>nul
+if not defined SIG_REMOTE_BUILD goto sync_offline
+set "SIG_TARGET_DIR=%SIG_APP_CACHE%\%SIG_REMOTE_BUILD%"
+if exist "%SIG_TARGET_DIR%\iguana-bridge.mjs" if exist "%SIG_TARGET_DIR%\index.html" if exist "%SIG_TARGET_DIR%\BUILD.json" goto sync_activate
+echo Updating Sig-Assist to v%SIG_REMOTE_VER% (%SIG_REMOTE_BUILD:~0,8%)...
+set "SIG_ZIP_DL=%SIG_APP_CACHE%\update-%SIG_UPD_NONCE%.zip"
+set "SIG_STAGE_DIR=%SIG_APP_CACHE%\stage-%SIG_UPD_NONCE%"
+"%SIG_UPD_CURL%" --fail --location --proto "%SIG_UPDATE_PROTO%" --proto-redir "%SIG_UPDATE_PROTO%" --connect-timeout 8 --max-time 60 --retry 1 --silent --output "%SIG_ZIP_DL%" "%SIG_UPDATE_BASE%/Sig-Assist-Windows-Demo.zip" >nul 2>nul
+if errorlevel 1 goto sync_download_failed
+mkdir "%SIG_STAGE_DIR%" >nul 2>nul
+"%SIG_UPD_TAR%" -xf "%SIG_ZIP_DL%" -C "%SIG_STAGE_DIR%" >nul 2>nul
+if errorlevel 1 goto sync_download_failed
+"%SIG_NODE%" -e "const fs=require('fs'),p=require('path'),dir=process.env.SIG_STAGE_DIR,exp=process.env.SIG_REMOTE_BUILD,q=String.fromCharCode(34);const m=JSON.parse(fs.readFileSync(p.join(dir,'BUILD.json'),'utf8'));const h=fs.readFileSync(p.join(dir,'index.html'),'utf8');fs.accessSync(p.join(dir,'iguana-bridge.mjs'));if((m.buildId||'').toLowerCase()!==exp)process.exit(1);if(!h.includes('content='+q+exp+q))process.exit(1);" >nul 2>nul
+if errorlevel 1 goto sync_download_failed
+move "%SIG_STAGE_DIR%" "%SIG_TARGET_DIR%" >nul 2>nul
+del "%SIG_ZIP_DL%" >nul 2>nul
+if exist "%SIG_STAGE_DIR%" rmdir /s /q "%SIG_STAGE_DIR%" >nul 2>nul
+if exist "%SIG_TARGET_DIR%\iguana-bridge.mjs" if exist "%SIG_TARGET_DIR%\index.html" goto sync_activate
+goto sync_offline
+
+:sync_download_failed
+del "%SIG_ZIP_DL%" >nul 2>nul
+if exist "%SIG_STAGE_DIR%" rmdir /s /q "%SIG_STAGE_DIR%" >nul 2>nul
+echo Update download unavailable. Continuing with cached or local version.
+goto sync_offline
+
+:sync_activate
+"%SIG_NODE%" -e "const fs=require('fs'),p=require('path'),root=process.env.SIG_APP_CACHE,cur=process.env.SIG_REMOTE_BUILD;fs.writeFileSync(p.join(root,'current.txt'),cur);const dirs=fs.readdirSync(root,{withFileTypes:true}).filter(e=>e.isDirectory()&&/^[a-f0-9]{64}$/.test(e.name)&&e.name!==cur).map(e=>({name:e.name,t:fs.statSync(p.join(root,e.name)).mtimeMs})).sort((a,b)=>b.t-a.t);for(const old of dirs.slice(2)){try{fs.rmSync(p.join(root,old.name),{recursive:true,force:true});}catch{}}" >nul 2>nul
+set "SIG_ASSIST_HTML_PATH=%SIG_TARGET_DIR%\index.html"
+set "SIG_BRIDGE=%SIG_TARGET_DIR%\iguana-bridge.mjs"
+set "SIG_UPDATED=1"
+echo Using Sig-Assist v%SIG_REMOTE_VER% (%SIG_REMOTE_BUILD:~0,8%).
+exit /b 0
+
+:sync_offline
+del "%SIG_REMOTE_MANIFEST%" "%SIG_REMOTE_BUILD_FILE%" "%SIG_REMOTE_VER_FILE%" >nul 2>nul
+if not exist "%SIG_APP_CACHE%\current.txt" exit /b 0
+set "SIG_CACHED_BUILD="
+set /p SIG_CACHED_BUILD=<"%SIG_APP_CACHE%\current.txt"
+if not defined SIG_CACHED_BUILD exit /b 0
+set "SIG_CACHED_DIR=%SIG_APP_CACHE%\%SIG_CACHED_BUILD%"
+if not exist "%SIG_CACHED_DIR%\iguana-bridge.mjs" exit /b 0
+if not exist "%SIG_CACHED_DIR%\index.html" exit /b 0
+set "SIG_LOCAL_MANIFEST=%~dp0BUILD.json"
+"%SIG_NODE%" -e "const fs=require('fs'),p=require('path');if(!/^[a-f0-9]{64}$/.test(process.env.SIG_CACHED_BUILD||''))process.exit(1);const c=JSON.parse(fs.readFileSync(p.join(process.env.SIG_CACHED_DIR,'BUILD.json'),'utf8'));const sv=v=>String(v||'0.0.0').split('.').map(Number);const cmp=(a,b)=>{for(let i=0;i<3;i++)if((a[i]||0)!==(b[i]||0))return(a[i]||0)-(b[i]||0);return 0;};try{const l=JSON.parse(fs.readFileSync(process.env.SIG_LOCAL_MANIFEST,'utf8'));if(cmp(sv(c.version),sv(l.version))<0)process.exit(1);}catch{}" >nul 2>nul
+if errorlevel 1 exit /b 0
+set "SIG_ASSIST_HTML_PATH=%SIG_CACHED_DIR%\index.html"
+set "SIG_BRIDGE=%SIG_CACHED_DIR%\iguana-bridge.mjs"
+set "SIG_UPDATED=1"
+echo Using cached Sig-Assist build (%SIG_CACHED_BUILD:~0,8%).
+exit /b 0
+
+:restore_local_index
+echo Restoring prebuilt index.html from Sig-Assist-Windows-Demo.zip...
+"%SystemRoot%\System32\tar.exe" -xf "%~dp0Sig-Assist-Windows-Demo.zip" index.html >nul 2>nul
+exit /b 0
 
 :ensure_source_build
 "%SIG_NODE%" "%~dp0..\scripts\build-identity.mjs" >nul 2>nul
