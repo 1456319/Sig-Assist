@@ -1,7 +1,6 @@
 import { execFileSync } from 'node:child_process';
-import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { verifyPortableBuild } from './build-identity.mjs';
+import { sameEntrypoint, verifyPortableBuild } from './build-identity.mjs';
 
 export const generatedFiles = ['windows-demo/index.html', 'windows-demo/BUILD.json', 'windows-demo/Sig-Assist-Windows-Demo.zip'];
 const supportedBranches = new Set(['prototype', 'Prototype-FullAuto']);
@@ -30,7 +29,7 @@ export function publishPrototype({ cwd = process.cwd(), sourceSha, branch = 'pro
   return 'published';
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (sameEntrypoint(process.argv[1], fileURLToPath(import.meta.url))) {
   verifyPortableBuild();
   console.log(`Prototype download: ${publishPrototype({ sourceSha: process.env.GITHUB_SHA, branch: process.env.GITHUB_REF_NAME || 'prototype' })}`);
 }
