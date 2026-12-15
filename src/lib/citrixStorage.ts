@@ -5,6 +5,7 @@ import { traceLogger, type TraceEvent } from './diagnostics/traceLogger';
 import type { TechnicianFeedback } from './feedbackTypes';
 import { recordPilotEvent } from './pilotDiagnostics';
 import { mergeDiscrepancyReports, readDatabaseDiscrepancies, writeDatabaseDiscrepancies } from './discrepancyDatabase';
+import { cloneDefaultExclusions, DEFAULT_EXCLUSIONS_VERSION } from './defaultExclusions';
 
 export interface StoredQueueOrder {
   id: string;
@@ -65,6 +66,8 @@ export const DEFAULT_PREFERENCES: TechnicianPreferences = {
   defaultAdminTimes: {
     COU: '1800',
   },
+  exclusions: cloneDefaultExclusions(),
+  defaultExclusionsVersion: DEFAULT_EXCLUSIONS_VERSION,
 };
 
 class MemoryCitrixStorageAdapter implements CitrixStorageAdapter {

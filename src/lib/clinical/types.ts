@@ -80,4 +80,5 @@ export interface TechnicianPreferences {
   readonly defaultAdminTimes: Record<string, string>;
   readonly exclusions?: SigExclusionPreference[];
   readonly policyRevision?: number;
+  readonly defaultExclusionsVersion?: number;
 }

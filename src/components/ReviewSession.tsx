@@ -4,11 +4,15 @@ import type { SigExclusion } from '../lib/reviewPolicy';
 import { ReviewContext } from '../hooks/use-review-session';
 import { getCitrixStorageAdapter, StoredQueueOrder } from '../lib/citrixStorage';
 import { getCachedClinicalSig } from '../lib/clinical/clinicalEngine';
+import { DEFAULT_EXCLUSIONS_VERSION, mergeDefaultExclusions } from '../lib/defaultExclusions';
 import { toast } from 'sonner';
 
 export function ReviewSession({ children }: { children: ReactNode }) {
   const [orders, setOrders] = useState<QueueOrder[]>([]);
-  const [policy, setPolicy] = useState({ exclusions: [] as SigExclusion[], revision: 0 });
+  const [policy, setPolicy] = useState<{ exclusions: SigExclusion[]; revision: number; defaultExclusionsVersion?: number }>({
+    exclusions: [],
+    revision: 0,
+  });
   const [isHydrated, setIsHydrated] = useState(false);
 
   useEffect(() => {
@@ -36,9 +40,11 @@ export function ReviewSession({ children }: { children: ReactNode }) {
         } as QueueOrder)));
       }
       if (prefs) {
+        const merged = mergeDefaultExclusions(prefs);
         setPolicy({
-          exclusions: prefs.exclusions || [],
+          exclusions: merged.exclusions,
           revision: prefs.policyRevision || 0,
+          defaultExclusionsVersion: DEFAULT_EXCLUSIONS_VERSION,
         });
       }
       setIsHydrated(true);
@@ -115,10 +121,12 @@ export function ReviewSession({ children }: { children: ReactNode }) {
             return Array.from(orderMap.values());
           });
         }
-        if (prefs && (prefs.exclusions || prefs.policyRevision !== undefined)) {
+        if (prefs && (prefs.exclusions || prefs.policyRevision !== undefined || prefs.defaultExclusionsVersion !== undefined)) {
+          const merged = mergeDefaultExclusions(prefs);
           setPolicy(prev => ({
-            exclusions: prefs.exclusions || prev.exclusions,
-            revision: Math.max(prefs.policyRevision || 0, prev.revision)
+            exclusions: merged.exclusions,
+            revision: Math.max(prefs.policyRevision || 0, prev.revision),
+            defaultExclusionsVersion: DEFAULT_EXCLUSIONS_VERSION,
           }));
         }
       } catch (err) {
@@ -140,6 +148,7 @@ export function ReviewSession({ children }: { children: ReactNode }) {
         ...prefs,
         exclusions: policy.exclusions,
         policyRevision: policy.revision,
+        defaultExclusionsVersion: policy.defaultExclusionsVersion ?? DEFAULT_EXCLUSIONS_VERSION,
       }).catch(err => {
         const msg = err instanceof Error ? err.message : String(err);
         toast.error(`Failed to save preferences to storage: ${msg}`);
@@ -239,7 +248,10 @@ export function ReviewSession({ children }: { children: ReactNode }) {
   }, [orders.length]);
 
   const setExclusions: Dispatch<SetStateAction<SigExclusion[]>> = action => setPolicy(previous => ({
-    exclusions: typeof action === 'function' ? action(previous.exclusions) : action, revision: previous.revision + 1,
+    ...previous,
+    exclusions: typeof action === 'function' ? action(previous.exclusions) : action,
+    revision: previous.revision + 1,
+    defaultExclusionsVersion: DEFAULT_EXCLUSIONS_VERSION,
   }));
   return <ReviewContext.Provider value={{ ready: isHydrated, orders, setOrders, exclusions: policy.exclusions, policyRevision: policy.revision, setExclusions }}>{children}</ReviewContext.Provider>;
 }

@@ -5,6 +5,7 @@ import { ReviewSession } from '../src/components/ReviewSession';
 import { WorkbenchView } from '../src/components/WorkbenchView';
 import { OrderQueueView } from '../src/components/OrderQueueView';
 import { getCitrixStorageAdapter, _resetCitrixStorageAdapterForTesting } from '../src/lib/citrixStorage';
+import { DEFAULT_EXCLUSIONS } from '../src/lib/defaultExclusions';
 
 beforeEach(() => { localStorage.clear(); _resetCitrixStorageAdapterForTesting(); });
 afterEach(() => { cleanup(); _resetCitrixStorageAdapterForTesting(); vi.restoreAllMocks(); });
@@ -29,7 +30,14 @@ it('updates an unedited Workbench draft immediately, preserves technician edits 
   expect((screen.getByRole('button', { name: 'Copy reviewed SIG' }) as HTMLButtonElement).disabled).toBe(true);
   fireEvent.click(screen.getByRole('button', { name: 'Use calculated suggestion' }));
   expect(value(draft)).toBe('1T BY MOUTH ONE TIME A DAY');
-  await waitFor(async () => expect((await getCitrixStorageAdapter().readPreferences()).exclusions).toHaveLength(2));
+  await waitFor(async () => {
+    const saved = (await getCitrixStorageAdapter().readPreferences()).exclusions ?? [];
+    expect(saved).toHaveLength(DEFAULT_EXCLUSIONS.length + 2);
+    expect(saved).toEqual(expect.arrayContaining([
+      { kind: 'code', value: 'QD', replacement: undefined },
+      { kind: 'code', value: 'PO', replacement: undefined },
+    ]));
+  });
   await getCitrixStorageAdapter().flushPendingWrites();
   host.unmount();
   _resetCitrixStorageAdapterForTesting();
