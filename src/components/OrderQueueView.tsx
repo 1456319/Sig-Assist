@@ -245,7 +245,7 @@ export function OrderQueueView() {
         setOrders([]); setCandidates(undefined); setSelectedId(undefined); setReviseId(undefined); setForm(emptySource);
       }}>Clear orders</button>
     </div>
-    <IguanaConnectorPanel searchQuery={query} onCandidatesChange={setCandidates} renderQueueTools={(find, verify) => <>
+    <IguanaConnectorPanel searchQuery={query} edcs={edcs} onCandidatesChange={setCandidates} renderQueueTools={(find, verify) => <>
       <DocuTrackQueue snapshot={edcs} onCapture={setEdcs} onFind={pon => { setDesktop(undefined); find(pon); }} onVerify={verify} evidence={edcEvidence} onEvidenceChange={setEdcEvidence} />
       {lookupEdc && edcs && <EdcWarning match={lookupEdc} snapshot={edcs} evidence={edcEvidence} />}
     </>}
