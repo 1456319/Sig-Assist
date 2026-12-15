@@ -8,7 +8,7 @@ const supportedBranches = new Set(['prototype', 'Prototype-FullAuto']);
 
 // Publish only a successfully checked build of the current branch head. A newer
 // source push has its own CI run; an older job must never overwrite its package.
-export function publishPrototype({ cwd = process.cwd(), sourceSha, branch = process.env.GITHUB_REF_NAME || 'prototype' }) {
+export function publishPrototype({ cwd = process.cwd(), sourceSha, branch = 'prototype' }) {
   if (!/^[a-f0-9]{40}$/.test(sourceSha || '')) throw new Error('A full source commit SHA is required.');
   if (!supportedBranches.has(branch)) throw new Error(`Unsupported prototype branch: ${branch}`);
   const git = (...args) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
