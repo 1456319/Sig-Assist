@@ -6,7 +6,7 @@ import { inflateRawSync } from 'node:zlib';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawn } from 'node:child_process';
-import { createDesktopSession, desktopBuildId, advancementHelperId, captureSyntheticIncidentImage, normalizeWorkflowSnapshot, workQueueFolders, workQueueMessageTypes } from './framework-desktop.mjs';
+import { createDesktopSession, desktopBuildId, advancementHelperId, helperExecutable, captureSyntheticIncidentImage, normalizeWorkflowSnapshot, workQueueFolders, workQueueMessageTypes } from './framework-desktop.mjs';
 import { createPilotJournal, deidentifiedBundleRows } from './pilot-journal.mjs';
 import { createWorkflowObserver } from './framework-observer.mjs';
 
@@ -1071,7 +1071,10 @@ export async function startBridge({ port = 4190, htmlPath = defaultHtmlPath(), o
       const actualPort = await listen(server, candidate);
       Object.assign(startup, { actualPort, ...(port && actualPort !== port ? { fallbackFrom: port } : {}) });
       if (startup.fallbackFrom) onNotice(`Port ${port} is unavailable. Using port ${actualPort}. Saved browser cases stay at their original address; close your earlier Sig-Assist connector and relaunch to return there.`);
-      if (checkConnectionOnStart) void server.confirmConnection();
+      if (checkConnectionOnStart) {
+        void server.confirmConnection();
+        if (process.platform === 'win32') void helperExecutable().catch(() => {});
+      }
       return { server, reused: false, port: actualPort, url: `http://127.0.0.1:${actualPort}/` };
     } catch (error) {
       if (error.code !== 'EADDRINUSE' && !(error.code === 'EACCES' && candidate !== 0)) throw error;
