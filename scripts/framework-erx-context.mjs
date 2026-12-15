@@ -84,7 +84,17 @@ export function extractErxContext({ erxContext, diagnostics, entryWindow } = {})
     const preferred = observed.find(item => item.editor)?.value ?? directlyReported ?? observed[0]?.value;
     if (preferred) context[field] = preferred;
   }
-  const facilityCode = cleanValue(erxContext?.facilityCode) ?? (window ? facilityFromTitle(window.title ?? entryWindow?.title) : undefined);
+  // A partial detail grid can expose a Facility ID even when the PON
+  // stays hidden. Never use a route label or guess between conflicting IDs.
+  const grids = Array.isArray(window?.grids) ? window.grids : [];
+  const grid = grids.length === 1 ? grids[0] : undefined;
+  const rows = grid?.expanded === true && grid.columnCount === 2 && Array.isArray(grid.rows) ? grid.rows : [];
+  const ids = rows.filter(row => cleanValue(row?.title)?.toLowerCase() === 'facility id')
+    .map(row => cleanValue(row.value)).filter(value => value && /^[A-Za-z0-9_-]+$/.test(value));
+  const reported = cleanValue(erxContext?.facilityCode);
+  if (reported) ids.push(reported);
+  const facilityCode = new Set(ids.map(textKey)).size > 1 ? undefined
+    : ids[0] ?? (window ? facilityFromTitle(window.title ?? entryWindow?.title) : undefined);
   if (facilityCode) context.facilityCode = facilityCode;
   return Object.keys(context).length ? context : undefined;
 }

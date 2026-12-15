@@ -43,7 +43,7 @@ export async function startNativeEvents(binding, emit, { executable = helperExec
 export function createWorkflowObserver({ desktop, onRecord, subscribeNative = startNativeEvents, now = Date.now,
   retainFrames = () => true, fallbackMs = 5000, settleMs = 500, minReadMs = 1000, maxWaitMs = 2000, ringLimit = 300 } = {}) {
   let sessionId, running = false, accepting = false, generation = 0, sequence = 0, ring = [], ringDropped = 0, queueDropped = 0, reportedDrops = 0;
-  let timer, fallback, unsubscribe, bindingKey, subscribing = false, subscriptionRetryAt = 0, subscriptionGeneration = 0;
+  let timer, fallback, unsubscribe, bindingKey, bindingGeneration = 0, subscribing = false, subscriptionRetryAt = 0, subscriptionGeneration = 0;
   let reading = false, requested = false, expeditedBurst = false, firstRequestAt = 0, lastReadAt = -Infinity, resumeAt = 0, failures = 0;
   let previous, lastCode, lastReadPhase, lastPreviewState, lastReadablePreview;
   let lastStatusAt = -Infinity, status = 'STOPPED', eventSource = 'waiting', writeChain = Promise.resolve();
@@ -100,10 +100,20 @@ export function createWorkflowObserver({ desktop, onRecord, subscribeNative = st
     request(event.kind === 'invoked' || !requested);
   }
   function binding() { return desktop.observationBinding?.(); }
+  function keyOf(current) {
+    return current ? JSON.stringify([current.pid, current.started, current.id, current.handle]) : '';
+  }
+  function refreshSelection() {
+    if (!running || !accepting || keyOf(binding()) === bindingKey) return false;
+    refreshBinding();
+    request(true);
+    return true;
+  }
   function refreshBinding() {
-    const current = binding(), key = current ? JSON.stringify([current.pid, current.started, current.id, current.handle]) : '';
+    const current = binding(), key = keyOf(current);
     if (key !== bindingKey) {
-      unsubscribe?.(); unsubscribe = undefined; subscriptionGeneration++; subscribing = false;
+      bindingGeneration++; subscriptionGeneration++;
+      unsubscribe?.(); unsubscribe = undefined; subscribing = false;
       bindingKey = key; previous = undefined; lastCode = undefined; lastReadPhase = undefined;
       lastPreviewState = undefined; lastReadablePreview = undefined; resumeAt = 0; failures = 0;
       eventSource = current ? 'connecting' : 'selection_required';
@@ -112,14 +122,17 @@ export function createWorkflowObserver({ desktop, onRecord, subscribeNative = st
     if (current && !unsubscribe && !subscribing && now() >= subscriptionRetryAt) {
       subscribing = true; const version = generation, subscription = ++subscriptionGeneration;
       Promise.resolve().then(() => subscribeNative(current, event => {
+        // Selection can change between polls. Retire the old listener before
+        // accepting even an immediate Invoke or SHOW/HIDE from that sidecar.
+        if (subscription !== subscriptionGeneration || refreshSelection()) return;
         const normalized = nativeObservationEvent(event);
-        if (normalized && subscription === subscriptionGeneration) native(normalized, version);
+        if (normalized) native(normalized, version);
       })).then(close => {
         if (!running || generation !== version || subscription !== subscriptionGeneration) { close?.(); return; }
         unsubscribe = close; subscribing = false;
       }).catch(() => { if (version === generation && subscription === subscriptionGeneration) { subscribing = false; eventSource = 'polling_fallback'; subscriptionRetryAt = now() + 30000; } });
     }
-    return key;
+    return bindingGeneration;
   }
   function request(expedited = false) {
     if (!running || !accepting) return;
@@ -135,11 +148,16 @@ export function createWorkflowObserver({ desktop, onRecord, subscribeNative = st
   }
   async function read() {
     if (!running || reading) return;
-    const version = generation, key = refreshBinding();
+    const version = generation, owner = refreshBinding();
+    function stillCurrent() {
+      if (!running || !accepting || generation !== version) return false;
+      refreshSelection();
+      return owner === bindingGeneration;
+    }
     reading = true; requested = false; expeditedBurst = false; lastReadAt = now();
     try {
       const raw = await desktop('workflow-snapshot');
-      if (!running || !accepting || generation !== version || key !== (binding() ? JSON.stringify([binding().pid, binding().started, binding().id, binding().handle]) : '')) return;
+      if (!stillCurrent()) return;
       const snapshot = normalizeWorkflowSnapshot(raw);
       const previewState = snapshot.preview && JSON.stringify(snapshot.preview);
       const previewStateChanged = !!previewState && previewState !== lastPreviewState;
@@ -169,7 +187,9 @@ export function createWorkflowObserver({ desktop, onRecord, subscribeNative = st
       }
       previous = snapshot;
     } catch {
-      if (running && generation === version) { status = 'WORKFLOW_SNAPSHOT_FAILED'; failures++; resumeAt = now() + Math.min(60000, 10000 * 2 ** (failures - 1)); }
+      if (stillCurrent()) {
+        status = 'WORKFLOW_SNAPSHOT_FAILED'; failures++; resumeAt = now() + Math.min(60000, 10000 * 2 ** (failures - 1));
+      }
     } finally { reading = false; if (requested && running) request(); }
   }
   function stop() {
@@ -185,7 +205,7 @@ export function createWorkflowObserver({ desktop, onRecord, subscribeNative = st
       lastReadAt = -Infinity; firstRequestAt = 0; resumeAt = 0; failures = 0; lastCode = undefined; refreshBinding();
       request(); fallback = setInterval(() => { refreshBinding(); request(); }, fallbackMs); fallback.unref?.();
     },
-    stop, request, active, drain: () => writeChain,
+    stop, request, refreshSelection, active, drain: () => writeChain,
     async finish() { accepting = false; clearTimeout(timer); clearInterval(fallback); unsubscribe?.(); unsubscribe = undefined; subscriptionGeneration++; await writeChain; stop(); },
     updates(after = 0, expectedSession) {
       const cursor = expectedSession === sessionId && Number.isSafeInteger(after) && after >= 0 ? after : 0;

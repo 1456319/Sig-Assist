@@ -25,8 +25,10 @@ public class ViewPeer : FrameworkElementAutomationPeer {
 public class DetailGrid : FrameworkElement {
     public string Folder, Pon;
     public bool ScrollOnly, FailScroll, RawOnly, Empty, NoAnchor, IndexedVisible, PointOnly, PointConnected, Ready = true;
-    public bool AutoScrollNull, DelayedIndex;
+    public bool AutoScrollNull, DelayedIndex, ZeroCount, InteriorOnly, StalePage;
     public bool AccessibilityTest, ScreenReaderRequired, AccessibilityFault;
+    public bool PhaseOne;
+    public Action OnIdentityRead;
     public int RequestedRow = -1, PonRow = -1;
     public int IndexedRow = -1;
     public int RowCount = 80;
@@ -73,6 +75,12 @@ public class DetailGridPeer : FrameworkElementAutomationPeer, IGridProvider, ISc
         var result = new List<AutomationPeer>();
         if (grid.CellsUnavailable) return result;
         if (grid.PointOnly && !grid.PointConnected) return result;
+        if (grid.StalePage) {
+            // Keep the old tree while indexed access follows the real viewport.
+            for (int row = 0; row < 30; row++) { result.Add(cells[row, 0]); result.Add(cells[row, 1]); }
+            if (grid.IndexedRow >= 30) { result.Add(cells[grid.IndexedRow, 0]); result.Add(cells[grid.IndexedRow, 1]); }
+            return result;
+        }
         if (grid.IndexedVisible) {
             if (grid.IndexedRow >= 0) { result.Add(cells[grid.IndexedRow, 0]); result.Add(cells[grid.IndexedRow, 1]); }
             return result;
@@ -87,10 +95,11 @@ public class DetailGridPeer : FrameworkElementAutomationPeer, IGridProvider, ISc
         if (pattern == PatternInterface.Grid || pattern == PatternInterface.Scroll) return this;
         return base.GetPattern(pattern);
     }
-    public int RowCount { get { return grid.RowCount; } }
+    public int RowCount { get { return grid.ZeroCount ? 0 : grid.RowCount; } }
     public int ColumnCount { get { return 2; } }
     public IRawElementProviderSimple GetItem(int row, int column) {
         grid.GetCalls++; grid.Save();
+        if (row == 10 && column == 1 && grid.OnIdentityRead != null) grid.OnIdentityRead();
         if (grid.AutoScrollNull || grid.DelayedIndex) {
             if (grid.RequestedRow != row) {
                 grid.RequestedRow = row; grid.Start = Math.Max(0, Math.Min(grid.RowCount - 30, row));
@@ -103,6 +112,7 @@ public class DetailGridPeer : FrameworkElementAutomationPeer, IGridProvider, ISc
         if (row < 0 || row >= grid.RowCount || column < 0 || column > 1) throw new ArgumentOutOfRangeException();
         if (grid.IndexedVisible) {
             if (row < grid.Start || row >= grid.Start + 30) return null;
+            if (grid.InteriorOnly && row < grid.Start + 3) return null;
             grid.IndexedRow = row; Refresh(); GetChildren();
         }
         if (grid.ScrollOnly && (row < grid.Start || row >= grid.Start + 30)) throw new InvalidOperationException("Row is not realized.");
@@ -138,6 +148,8 @@ public class CellPeer : FrameworkElementAutomationPeer, IValueProvider {
     int row, col;
     public CellPeer(DetailGrid owner, int rowIndex, int columnIndex) : base(new TextBlock()) { grid = owner; row = rowIndex; col = columnIndex; }
     string TextValue { get {
+        if (grid.PhaseOne && row == 8) return col == 0 ? "Message ID" : "SYN-MESSAGE";
+        if (grid.PhaseOne && row == 9) return col == 0 ? "Sender ID" : "SYN-SENDER";
         if (row == (grid.PonRow >= 0 ? grid.PonRow : grid.RowCount - 13)) return col == 0 ? "Prescriber Order Number" : grid.Pon;
         if (row == grid.RowCount - 42 && !grid.NoAnchor) return col == 0 ? "RxFill Indicator" : "All Fill Statuses";
         if (row == grid.RowCount - 41) return col == 0 ? "Directions" : "Synthetic SIG";
@@ -148,7 +160,7 @@ public class CellPeer : FrameworkElementAutomationPeer, IValueProvider {
     protected override string GetAutomationIdCore() { return col == 0 ? "Title" : "Value"; }
     protected override string GetClassNameCore() { return "SyntheticCell"; }
     protected override AutomationControlType GetAutomationControlTypeCore() { return AutomationControlType.Custom; }
-    protected override bool IsOffscreenCore() { return row < grid.Start || row >= grid.Start + 30; }
+    protected override bool IsOffscreenCore() { return !(grid.StalePage && row < 30) && (row < grid.Start || row >= grid.Start + 30); }
     protected override Rect GetBoundingRectangleCore() {
         if (!grid.PointOnly) return base.GetBoundingRectangleCore();
         var point = grid.PointToScreen(new Point(col == 0 ? 0 : grid.ActualWidth * 0.35, (row - grid.Start) * grid.ActualHeight / 30));
@@ -190,7 +202,18 @@ public static class Fixture {
             var page = new View { ProviderClass = "ERxWorkQueueView" }; wizard.Children.Add(page);
             grid = new DetailGrid(folder, role == "open-second" ? "SYNTHETIC-SECOND" : "SYNTHETIC-OPEN", mode != "grid");
             grid.FailScroll = mode == "fail"; grid.RawOnly = mode == "raw-delay"; grid.Empty = mode == "empty" || mode == "point-overlay"; grid.NoAnchor = mode == "noanchor";
+            if (mode == "zero-count") { grid.ZeroCount = true; grid.Empty = true; }
             grid.IndexedVisible = mode == "indexed-visible"; grid.PointOnly = mode == "point-only" || mode == "point-narrow";
+            if (mode == "stale-page") {
+                grid.StalePage = true; grid.IndexedVisible = true;
+                grid.RowCount = 122; grid.Start = 0; grid.PonRow = 40;
+            }
+            if (mode == "interior-only") {
+                // The grid has no cell children until a realized row is requested.
+                // At every scroll position the first three rows return null.
+                grid.IndexedVisible = true; grid.InteriorOnly = true;
+                grid.RowCount = 127; grid.Start = 97; grid.PonRow = 64;
+            }
             if (mode.StartsWith("accessibility")) {
                 grid.AccessibilityTest = true;
                 grid.ScreenReaderRequired = mode != "accessibility-lost";
@@ -205,6 +228,44 @@ public static class Fixture {
                 grid.RowCount = 139; grid.Start = 109;
                 grid.AutoScrollNull = mode == "auto-scroll-empty"; grid.Empty = grid.AutoScrollNull;
                 grid.DelayedIndex = mode == "auto-scroll-delayed"; grid.Ready = !grid.DelayedIndex;
+            }
+            if (mode.StartsWith("phase-")) {
+                grid.PhaseOne = true; grid.ScrollOnly = false; grid.Start = 0; grid.PonRow = mode == "phase-indexed" ? 67 : 10;
+                AutomationProperties.SetAutomationId(page, "WorkQueueView");
+                page.Children.Add(TextField("MessageReceivedTextbox", "12/14/2026 14:51:16"));
+                page.Children.Add(TextField("MessageTypeTextbox", "New Prescription Request"));
+                page.Children.Add(TextField("CurrentFolder", "Process - 69B"));
+                if (mode == "phase-control") page.Children.Add(TextField("EPCSMessageTextbox", "Warning"));
+                Action overlay = delegate {
+                    var sibling = new View { ProviderClass = "ERxSelectFolderModalView" };
+                    sibling.Children.Add(TextField("Synthetic", "Blocked")); root.Children.Add(sibling);
+                };
+                if (mode == "phase-overlay") overlay();
+                if (mode == "phase-late") grid.OnIdentityRead = delegate {
+                    if (File.Exists(Path.Combine(folder, "mutate"))) {
+                        grid.OnIdentityRead = null;
+                        grid.Dispatcher.BeginInvoke(overlay);
+                    }
+                };
+                foreach (var key in new[] { "BackButton", "NextButton", "CancelButton" }) {
+                    string name = key;
+                    var label = name == "BackButton" ? (mode == "phase-denial" ? "Process Denial" : "Process Request") :
+                        name == "NextButton" ? "Refuse Request" : "Quit";
+                    var button = new Button { Content = new TextBlock { Text = label }, Width = 150, Height = 24 };
+                    AutomationProperties.SetName(button, name); wizard.Children.Add(button);
+                    if (mode == "phase-disabled" && name == "BackButton") button.IsEnabled = false;
+                    button.Click += delegate {
+                        File.AppendAllText(Path.Combine(folder, "invocations"), name + "\n");
+                        if (name != "BackButton" || mode == "phase-stuck") return;
+                        button.Content = new TextBlock { Text = "Back" };
+                        if (mode != "phase-shell") wizard.Children.Remove(page);
+                        var destination = new View { ProviderClass = "PatientSelectionView" };
+                        destination.Children.Add(TextField("Synthetic", "Select"));
+                        if (mode == "phase-wrong") destination.Children.Add(new DetailGrid(folder, "OTHER", false) { PonRow = 8 });
+                        if (mode == "phase-shell") page.Children.Add(destination);
+                        else wizard.Children.Add(destination);
+                    };
+                }
             }
             if (!grid.DelayedIndex) grid.Rendering(); page.Children.Add(grid);
             page.Children.Add(TextField("SIG", "OLD OPEN SIG"));
@@ -229,7 +290,7 @@ public static class Fixture {
             for (int i = 0; i < 5; i++) { var field = TextField("Row " + i + ", Column 10: QUEUE-" + i, "QUEUE-" + i); AutomationProperties.SetAutomationId(field, "PrescriberOrderNumber"); triage.Children.Add(field); }
             triage.Children.Add(new DetailGrid(folder, "QUEUE-GRID-PON", false));
         } else root.Children.Add(TextField("SIG", "IDLE SIG"));
-        window.ContentRendered += delegate { if (grid != null) grid.Save(); File.WriteAllText(Path.Combine(folder, "ready"), "ready"); };
+        window.ContentRendered += delegate { if (mode.StartsWith("phase-")) window.Activate(); if (grid != null) grid.Save(); File.WriteAllText(Path.Combine(folder, "ready"), "ready"); };
         app.Run(window);
     }
 }

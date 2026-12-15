@@ -10,6 +10,26 @@
 6. The helper fills that exact field and reads back its text. Verify Framework Preview Sig, administration schedule, quantity and days' supply. **You save the prescription in Framework.** Sig-Assist does not invoke save, submit, dispensing or queue-processing actions.
 7. **Transfer administration times** provides an editable times draft with separate technician approval. Choose a times text field in the same way if necessary. Grid/multi-row schedule editors need a screen-specific mapping or manual entry.
 
+## When the details grid hides the PON
+
+Detect tries the middle of each measured page before its edges. If the scrollbar advances but the grid keeps returning previously read rows, Detect probes the new page directly. The three consecutive misses limit and overall time budget still apply.
+
+When the PON stays hidden and the selected E-Rx has an eligible Received time, Detect searches Iguana automatically.
+
+1. Start with 15 minutes on either side of Received. A full response triggers a two-minute search on either side.
+2. If that fills too, check ten seconds on each side, then one second if needed. Check the nearby time bands as well. Detect makes at most six requests including the first. It stops starting retries after 12 seconds of additional work or roughly 50 million characters of log payload. **Stop intake** discards the pending search.
+3. Combine the results before checking for conflicts and cancellations. Overlapping copies of the same log count once. The list remains marked incomplete if the first request reached the limit. The original time range can contain unseen messages.
+
+The server limit remains configurable under **Live connection settings** and defaults to 1,000 per request. Automatic retries apply to searches around Received, including **Widen time search**. Polling still pauses on a full page without advancing its cursor.
+
+The closest Iguana log times appear first. An exact Facility ID from the detail grid can narrow the list. A code found in a PON or patient reference does not count. If no facility matches, results are marked **by time only**. Check the patient, facility, medication and order before choosing. Use the wider search when offered or enter the PON manually. **Show all saved** leaves the time search. A time match cannot authorize Send.
+
+### Intake warnings
+
+The count covers the entire last batch. It includes unmatched cancellation notices, messages the connector could not decode and other holds such as source conflicts. Multiple notices may concern one order. Verify the current order and cancellation status in Framework.
+
+The general diagnostics bundle includes the build ID and limited numeric or boolean search and review fields. For the detailed report, use **Capture import and diagnostics → Export connector diagnostics**. Both exports can contain sensitive information. Keep them in approved private storage. Payload capture is unnecessary for the counts.
+
 ## Technician authority
 
 As requested, the technician decides which order receives the approved text. A missing, different or ambiguous detected PON blocks direct Send. If the destination cannot be verified after a write attempt, inspect Framework before retrying. Reviewed Copy remains available for manual entry. Missing accessible patient/facility/drug metadata does not prevent transfer. A changed destination's current contents may be replaced by the approved text; a warning reports that change. The application still requires review of the exact current SIG, respect for saved exclusions/cancellation/source revisions, and explicit destination confirmation.
@@ -34,7 +54,20 @@ When the selected grid advertises rows but exposes no cells, detection automatic
 
 ## Diagnostics and setup
 
-If detection or selection fails, keep the relevant Framework screen open and use **Framework detection help → Export desktop diagnostics**. The JSON captures process/window identity and accessible control IDs, parent IDs, depth, labels, types, inherited visibility, values and editability, with scan-limit/error flags. Schema version 7 records the selected top-level window, discovery/remembered/explicit selection mode, and the number of windows actually scanned. It also identifies open-wizard windows and includes detail-grid patterns, advertised row/column counts, initial and collected rows, PON-found/stop reason, null-cell and failure counts, read method, page count, completeness, and optional final review position. Per-viewport diagnostics record the read stage, control/raw/indexed/point method, retry number, elapsed time, scroll position, grid bounds, probe/rejection/null-cell counts, visible row indices, scan-limit flags and bounded control samples, including empty reads. The report also records whether a foreground request was accepted, indexed retry counts, scroll positions before/after a probe and after recovery, and each labelled PON candidate with its acceptance or rejection reason. Rejected point hits include their control shape when they belong to the selected process. A failed detection now shows Download PON detection report directly below its status; this downloads the same desktop evidence without another scan. The `accessibility` object records whether empty-cell recovery ran, the previous/active/restored screen-reader parameter, cleanup status, refreshed grid ID, focus result, errors and whether rows became readable. This distinguishes an intentionally incomplete PON-first scan from an accessibility provider that exposes no row text. Password controls are omitted. **The export can contain patient and order text.** It is not uploaded automatically. Share it with which screen was open and which field should receive the SIG; this supplies the runtime evidence for a screen-specific mapping.
+For a failed Detect, keep the raw report local. When coordinating a retest,
+share only the build prefix, row counts, `ponFound` flag, `stopReason`,
+`gridSweepRowsAttempted`, `staleGridPages` and whether the method includes `+ GridPattern`.
+Omit all identifiers, row values, window text and screenshots.
+
+The direct sweep counts each row once when its first `GetItem` starts,
+including calls that throw. An attempt can still return null cells.
+Viewport probes have separate counters. A provider advertising zero rows
+cannot establish a complete read. Older builds including `8d593988` lack
+the sweep counter and can include the method marker even if the deadline
+or a zero row count prevented the first probe. Treat the marker alone as
+evidence that the code reached the sweep block.
+
+If detection or selection fails, keep the relevant Framework screen open and use **Framework detection help → Export desktop diagnostics**. The JSON captures process/window identity and accessible control IDs, parent IDs, depth, labels, types, inherited visibility, values and editability, with scan-limit/error flags. Schema version 7 records the selected top-level window, discovery/remembered/explicit selection mode, and the number of windows actually scanned. It also identifies open-wizard windows and includes detail-grid patterns, advertised row/column counts, initial and collected rows, PON-found/stop reason, null-cell and failure counts, read method, page count, completeness, and optional final review position. Per-viewport diagnostics record the read stage, control/raw/indexed/point method, retry number, elapsed time, scroll position, grid bounds, probe/rejection/null-cell counts, visible row indices, scan-limit flags and bounded control samples, including empty reads. The report also records whether a foreground request was accepted, indexed retry counts, scroll positions before/after a probe and after recovery, and each labelled PON candidate with its acceptance or rejection reason. Rejected point hits include their control shape when they belong to the selected process. A failed detection now shows Download PON detection report directly below its status; this downloads the same desktop evidence without another scan. The `accessibility` object records whether empty-cell recovery ran, the previous/active/restored screen-reader parameter, cleanup status, refreshed grid ID, focus result, errors and whether rows became readable. This distinguishes an intentionally incomplete PON-first scan from an accessibility provider that exposes no row text. Password controls are omitted. **The export can contain patient and order text.** It is not uploaded automatically. Keep the original on the workstation and describe the screen and intended field using generic labels.
 
 The helper is compiled with Windows .NET Framework 4's `csc.exe` into the user's local application-data folder when first needed and cached by source hash. Node invokes it directly. No PowerShell, administrator installation or extra download is used. A missing compiler or an application-control block is reported explicitly. It does not disable or bypass application control; ordinary lookup/copy remains available.
 

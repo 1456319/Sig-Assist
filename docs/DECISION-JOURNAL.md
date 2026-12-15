@@ -68,13 +68,28 @@ Standing behind the technician means the observer's job at a popup is to
    a synthetic fixture (`CaptureOwnedFixtureSurface` modal mode), not a
    runtime guess.
 
-Recording remains click-to-start/stop and scoped to the selected Framework
-window; losing window ownership pauses capture and is itself a gap entry.
+### Window changes and short-lived popups
 
-Recorder tuning (`56e4041`) expedites the first edge of a burst — an
-invocation, or a change after a quiet period, reads at the next permitted
-slot instead of after the settle delay, and later burst events cannot
-postpone that expedited read. The native 100ms change dedupe and the 1s
-minimum read interval still bound read volume; a modal shorter than the
-remaining minimum-read window can still be missed, and the journal reports
-that as an observation gap rather than a guessed transition.
+Recording starts and stops at the technician's request. When Detect selects
+a different Framework window, the connector retires the old listener and
+requests a fresh read. It checks the selection again on native callbacks
+and when a read settles. A late event, read result or failure from the old
+window cannot establish the new window's state. The first successful read
+starts with `order_visible`, even when both windows show the same PON.
+
+An unavailable read records `observation_unavailable`. A successful read
+that loses the PON records `identity_unavailable`, followed by
+`identity_restored` when the PON returns. Neither transition establishes
+that the technician changed orders.
+
+The first event in a burst expedites a read within the existing one-second
+minimum interval. The native hook also records a selected window's owned
+top-level SHOW/HIDE events independently of snapshots. The existing
+`modal_transition` name covers modeless windows too. Each edge remains
+`unknown`, `unpaired` and `unverified`. An ordinary child control can
+trigger a read without creating an edge. Only a separate snapshot can
+classify the dialog.
+
+An out-of-process hook can miss a window destroyed before ownership can
+be checked. Missing edges do not establish that a popup was absent or
+dismissed. `observation_gap` specifically counts dropped queued records.

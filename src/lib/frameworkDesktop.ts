@@ -9,8 +9,12 @@ export type RxEntryField = typeof rxEntryFields[number][0];
 export interface FrameworkDetection {
   ok: boolean;
   error?: string;
+  code?: string;
   token?: string;
   expiresAt?: number;
+  queueReady?: boolean;
+  attempted?: boolean;
+  page?: string;
   pon?: string;
   pons?: string[];
   instances?: number;
@@ -67,12 +71,23 @@ export async function probeAdvancementIdentity(): Promise<AdvancementPreflight> 
   } catch { return held('IDENTITY_UNAVAILABLE'); }
 }
 
-export async function frameworkDesktop(action: 'detect' | 'inspect' | 'target' | 'send' | 'entry-fields' | 'fill', body: Record<string, unknown> = {}): Promise<FrameworkDetection> {
+export async function frameworkDesktop(
+  action: 'detect' | 'inspect' | 'target' | 'send' | 'entry-fields' | 'fill' | 'process-request',
+  body: Record<string, unknown> = {},
+  signal?: AbortSignal,
+): Promise<FrameworkDetection> {
   if (!['http:', 'https:'].includes(location.protocol)) throw new Error('Launch Start-Iguana-Connector.bat in the same Windows/Citrix session as Framework.');
   const started = performance.now();
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 65000);
+  const onAbort = () => controller.abort();
+  if (signal) {
+    if (signal.aborted) controller.abort();
+    else signal.addEventListener('abort', onAbort, { once: true });
+  }
   try {
     const response = await fetch(`/connector/desktop/${action}`, {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(65000),
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: controller.signal,
     });
     if (!response.ok) throw new Error(response.status === 404 ? 'This connector is older than the page. Close it and start the connector from the new ZIP.' : `Desktop connector returned HTTP ${response.status}.`);
     const result: FrameworkDetection = await response.json();
@@ -82,6 +97,9 @@ export async function frameworkDesktop(action: 'detect' | 'inspect' | 'target' |
   } catch (error) {
     recordPilotEvent('desktop.response', { operation: action, outcome: 'failed', durationMs: performance.now() - started });
     throw error;
+  } finally {
+    clearTimeout(timer);
+    signal?.removeEventListener('abort', onAbort);
   }
 }
 

@@ -38,8 +38,12 @@ export function ingestScriptEvents(
     orders = orders.map(order => order.iguana?.sender === event.sender && (order.iguana.messageIds.includes(event.messageId) || event.facility === order.facility && event.patientRef === order.patientRef && event.pon === order.pon)
       ? { ...order, intakeHold: reason, approved: undefined, copied: undefined, subOrderApprovals: undefined, subOrderCopied: undefined } : order);
   }
-  // Message chronology, not time of viewing a log in the HAR.
+  // Resolve cancellation references after all sources in this batch exist.
+  // Pages may arrive out of order and a notice may not carry a SentTime.
+  // Keep chronological ordering within each group.
   const sorted = events.map((event, index) => ({ event, index })).sort((a, b) => {
+    const cancelOrder = Number(a.event.kind.toLowerCase() === 'cancelrx') - Number(b.event.kind.toLowerCase() === 'cancelrx');
+    if (cancelOrder) return cancelOrder;
     const ta = Date.parse(a.event.sentTime ?? ''); const tb = Date.parse(b.event.sentTime ?? '');
     return Number.isFinite(ta) && Number.isFinite(tb) ? ta - tb || a.index - b.index : a.index - b.index;
   });

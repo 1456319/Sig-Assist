@@ -409,3 +409,48 @@ it('records modal lifecycle edges with unknown category and no outcome inflation
   expect(journal.status()).toMatchObject({ observationEvents: 2 });
   await journal.stop();
 });
+
+it('rebinds on Detect before the next poll and exports only the current listener’s actions', async () => {
+  const journal = createPilotJournal({ baseDir: await root(), sync: false });
+  const listeners: Array<(event: unknown) => void> = [];
+  const close = vi.fn();
+  let handle = 456;
+  const desktop = Object.assign(async (action: string) => {
+    if (action === 'detect') { handle = 789; return { ok: true }; }
+    return { ok: true, code: 'OK', view: 'rx_entry', pon: 'PRIVATE-HTTP-PON', fields: { draft_sig: 'PRIVATE-HTTP-SIG' } };
+  }, { observationBinding: () => ({ pid: 123, started: '1', id: 'root', handle }) });
+  const server: Server = createBridge({ journal, desktop, observationIntervalMs: 60000,
+    fetchImpl: () => { throw new Error('NO UPSTREAM'); },
+    observerOptions: { settleMs: 0, minReadMs: 0,
+      subscribeNative: async (_: unknown, listener: (event: unknown) => void) => { listeners.push(listener); return close; } } });
+  servers.push(server);
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+  const base = 'http://127.0.0.1:' + (server.address() as { port: number }).port;
+  const post = (route: string, body = {}) => fetch(base + '/connector/' + route, {
+    method: 'POST', headers: { 'Content-Type': 'application/json', Origin: base }, body: JSON.stringify(body),
+  });
+  expect((await post('pilot/start', { recordingMode: 'deidentified' })).ok).toBe(true);
+  await vi.waitFor(() => expect(journal.status().observationEvents).toBe(1));
+  expect((await post('desktop/detect', { chooseWindow: true })).ok).toBe(true);
+  expect(close).toHaveBeenCalledTimes(1);
+  expect(listeners).toHaveLength(2);
+  await vi.waitFor(() => expect(journal.status().observationEvents).toBe(2));
+  listeners[0]({ kind: 'invoked', control: 'save' });
+  listeners[0]({ kind: 'modal_transition', phase: 'open' });
+  listeners[1]({ kind: 'invoked', control: 'NextButton' });
+  listeners[1]({ kind: 'modal_transition', phase: 'open' });
+  listeners[1]({ kind: 'modal_transition', phase: 'close' });
+  expect((await post('pilot/stop')).ok).toBe(true);
+  const output = await (await post('pilot/export')).text();
+  const frames = output.trim().split('\n').map(line => JSON.parse(line).observation).filter(Boolean);
+  expect(frames.map(frame => frame.kind)).toEqual([
+    'order_visible', 'order_visible', 'button_invoked', 'modal_transition', 'modal_transition',
+  ]);
+  expect(frames[2]).toMatchObject({ control: 'NextButton', outcome: 'unverified' });
+  expect(frames.slice(3).map(frame => frame.phase)).toEqual(['open', 'close']);
+  for (const frame of frames.slice(3)) {
+    expect(frame).toMatchObject({ category: 'unknown', association: 'unpaired', outcome: 'unverified' });
+    expect(frame).not.toHaveProperty('ponGroup');
+  }
+  expect(output).not.toContain('PRIVATE-HTTP');
+});

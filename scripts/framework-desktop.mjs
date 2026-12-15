@@ -143,6 +143,11 @@ export async function runDesktopHelper(input, { getExecutable = helperExecutable
   let exe;
   try { exe = await getExecutable(); }
   catch (error) { throw helperFailure(error?.message || 'Desktop helper could not start.', failureReasons.has(error?.failureReason) ? error.failureReason : 'HELPER_STARTUP_FAILED', error?.helperDurationMs ?? performance.now() - started); }
+  // The bridge checks the page, session and helper before dispatch. Repeat
+  // the executable check here, after helper discovery, immediately before launch.
+  if (input.action === 'process-request' && (!input.helperId || await advancementHelperId() !== input.helperId)) {
+    return { ok: false, attempted: false, code: 'HELPER_CHANGED' };
+  }
   let output;
   try { output = await execute(exe, [], JSON.stringify(input), ['observe', 'dataset-snapshot', 'workflow-snapshot'].includes(input.action) ? 8000 : input.action === 'window' ? 55000 : ['detect', 'inspect', 'docutrack', 'entry-fields', 'fill'].includes(input.action) ? 45000 : 20000); }
   catch (error) { throw helperFailure(error?.message || 'Desktop helper could not run.', error?.failureReason, error?.helperDurationMs ?? performance.now() - started); }
@@ -240,7 +245,7 @@ export function createDesktopSession({ run = runDesktopHelper, now = Date.now } 
   // The helper is short lived. Keep passive traversal progress here, never in a
   // page-supplied selector or in the native helper's static state.
   let observationScanOffset = 0;
-  function remember(result, selectEntry = false) {
+  function remember(result, selectEntry = false, armed = false) {
     if (!result.ok) return result;
     if (selectEntry && result.entryWindow) {
       if (!entryWindow || ['pid', 'started', 'id', 'handle'].some(k => entryWindow[k] !== result.entryWindow[k])) {
@@ -250,17 +255,29 @@ export function createDesktopSession({ run = runDesktopHelper, now = Date.now } 
       entryWindow = { ...result.entryWindow };
     }
     const token = randomUUID(); const expiresAt = now() + 5 * 60 * 1000;
-    bindings.set(token, { detected: result, expiresAt });
+    // Only a dedicated foreground selection can arm the queue action. Neither
+    // the UI nor a previous Detect supplies a handle, button or row index.
+    const queue = armed && result.queueBinding && exactSendPon(result, result.queueBinding.pon)
+      ? result.queueBinding : undefined;
+    bindings.set(token, { detected: result, expiresAt, queue, queueExpires: now() + 60000 });
     for (const [key, item] of bindings) if (item.expiresAt < now() || bindings.size > 20) bindings.delete(key);
     const erxContext = extractErxContext(result);
-    return { ok: true, token, expiresAt, pon: result.pon, pons: result.pons ?? [], warnings: result.warnings ?? [],
+    return { ok: true, token, expiresAt, ...(armed ? { queueReady: !!queue } : {}), pon: result.pon, pons: result.pons ?? [], warnings: result.warnings ?? [],
       instances: result.instances, openErxWindows: result.openErxWindows, viewportStatus: result.viewportStatus,
       ...(erxContext ? { erxContext } : {}),
       entryWindow: entryWindow ? { title: entryWindow.title, pid: entryWindow.pid } : undefined, scanMode: result.scanMode,
       fields: Object.fromEntries(Object.entries(result.fields ?? {}).map(([key, value]) => [key, { label: value.label, currentValue: value.value }])),
       diagnostics: result.diagnostics, ...(result.draft ? { draftReady: result.draftReady === true } : {}) };
   }
-  const desktop = async function desktop(action, body = {}) {
+  // A receipt can only be minted by the bridge on successful, exact-PON
+  // Iguana response. Do not use the general lookup or saved queue as proof.
+  function noteQuery(token, filter, requestId) {
+    const binding = bindings.get(token);
+    if (!binding?.queue || now() >= binding.queueExpires || binding.queue.pon !== filter || binding.receipt) return;
+    binding.receipt = requestId;
+    return requestId;
+  }
+  const desktop = async function desktop(action, body = {}, checkDispatch) {
     // A clinical request waits for the bounded passive read already in flight;
     // it must not fail merely because the recorder briefly owns the helper.
     const passive = ['observe', 'dataset-snapshot', 'workflow-snapshot'].includes(action);
@@ -327,9 +344,11 @@ export function createDesktopSession({ run = runDesktopHelper, now = Date.now } 
       if (action === 'docutrack') return await run({ action: 'docutrack' });
       if (action === 'detect') {
         bindings.clear();
-        const input = { action: body.chooseWindow === true ? 'window' : 'detect', positionReview: body.positionReview === true };
+        const armed = body.processOnce === true && body.chooseWindow === true;
+        const input = { action: body.chooseWindow === true ? 'window' : 'detect', positionReview: !armed && body.positionReview === true,
+          ...(armed ? { armQueue: true } : {}) };
         if (input.action === 'detect' && entryWindow) input.entryWindow = entryWindow;
-        return remember(await run(input), true);
+        return remember(await run(input), true, armed);
       }
       if (action === 'target') {
         if (!['sig', 'times'].includes(body.field)) throw new Error('Unknown destination field.');
@@ -339,6 +358,33 @@ export function createDesktopSession({ run = runDesktopHelper, now = Date.now } 
       if (action === 'entry-fields') {
         if (!entryWindow) return { ok: false, error: 'Choose the Framework entry window first.' };
         return remember(await run({ action, entryWindow }));
+      }
+      if (action === 'process-request') {
+        const bound = bindings.get(body.token);
+        // Always consume before checking or calling a helper, including holds.
+        // A timeout after Invoke might mean Framework already processed it.
+        bindings.delete(body.token);
+        const q = bound?.queue;
+        const held = { ok: false, attempted: false, code: 'QUEUE_CHANGED' };
+        if (!q || !bound.receipt || bound.receipt !== body.receipt || !entryWindow ||
+            !exactSendPon(bound.detected, body.pon) || body.pon !== q.pon ||
+            !q.messageId || !q.sender || body.messageId !== q.messageId || body.sender !== q.sender ||
+            !body.facility || (q.facility && q.facility.toLowerCase() !== body.facility.toLowerCase()) ||
+            body.eligibleNewRx !== true || now() >= bound.queueExpires ||
+            ['pid','started','id','handle'].some(k => !entryWindow[k] || bound.detected.entryWindow?.[k] !== entryWindow[k])) return held;
+        if (!checkDispatch || !(await checkDispatch()) || now() >= bound.queueExpires)
+          return { ...held, code: 'HELPER_CHANGED' };
+        bindings.clear();
+        const uncertain = { ok: false, attempted: true, uncertain: true, code: 'CHECK_FRAMEWORK' };
+        try {
+          const result = await run({ action, entryWindow, queueBinding: q, helperId: body.identity.advancementHelperId });
+          if (result?.ok === false && result.attempted === false && !result.uncertain)
+            return { ...held, code: result.code === 'HELPER_CHANGED' ? result.code : held.code };
+          if (result?.ok === true && result.attempted === true && result.verified === true && !result.uncertain &&
+              ['patient_selection','patient_orders','product_selection','generic_substitution','biosimilar_substitution','house_stock','directions'].includes(result.page))
+            return { ok: true, attempted: true, verified: true, code: 'ADVANCED', page: result.page };
+          return uncertain;
+        } catch { return uncertain; }
       }
       if (action !== 'send' && action !== 'fill') return { ok: false, error: 'Unknown desktop action.' };
       const bound = bindings.get(body.token);
@@ -373,6 +419,7 @@ export function createDesktopSession({ run = runDesktopHelper, now = Date.now } 
     finally { busy = false; if (passive) { const finish = finishObservation; observationDone = undefined; finishObservation = undefined; passiveAction = undefined; finish?.(); } }
   };
   // Internal observer binding only. HTTP callers cannot supply process/window selectors.
+  desktop.noteQuery = noteQuery;
   desktop.observationBinding = () => entryWindow ? { ...entryWindow } : undefined;
   return desktop;
 }

@@ -220,7 +220,7 @@ export function TraceLogDrawer({ isOpen, onClose }: TraceLogDrawerProps) {
   const handleExportBundle = () => {
     try {
       const bundle = {
-        appVersion: __SIG_ASSIST_VERSION__, exportedAt: new Date().toISOString(),
+        appVersion: __SIG_ASSIST_VERSION__, buildId: __SIG_ASSIST_BUILD__, exportedAt: new Date().toISOString(),
         userAgent: typeof navigator !== 'undefined' ? navigator.userAgent : 'Node/Test',
         storageMode,
         storageConnected: isStorageConnected,

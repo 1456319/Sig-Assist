@@ -751,6 +751,12 @@ export function createBridge({ htmlPath = defaultHtmlPath(), fetchImpl = fetch, 
     const { profile } = await portablePage(htmlPath);
     return { protocolVersion: 1, connectorInstanceId, bridgeBuildId, desktopBuildId: await readDesktopBuildId(), advancementHelperId: await readAdvancementHelperId(), appVersion: profile.ok ? profile.appVersion ?? null : null, buildId: profile.ok ? profile.buildId ?? null : null };
   }
+  function compareIdentity(expected, current) {
+    const keys = ['connectorInstanceId', 'bridgeBuildId', 'desktopBuildId', 'advancementHelperId', 'appVersion', 'buildId'];
+    const valid = value => typeof value === 'string' && value.trim().length > 0 && value.length <= 256 && value !== 'unavailable';
+    const complete = expected && expected.protocolVersion === current.protocolVersion && keys.every(key => valid(expected[key]) && valid(current[key]));
+    return !complete ? 'IDENTITY_UNAVAILABLE' : keys.every(key => expected[key] === current[key]) ? 'OK' : 'IDENTITY_MISMATCH';
+  }
   let connection = { state: 'not-checked' };
   let probe, probeController;
   const transport = { fetchImpl, siteProfile, discoveryTimeoutMs };
@@ -923,22 +929,39 @@ export function createBridge({ htmlPath = defaultHtmlPath(), fetchImpl = fetch, 
     }
     if (request.method === 'POST' && request.url === '/connector/desktop/advancement-check') {
       // Read-only preflight; no advancement or helper dispatch is enabled here.
-      // A future mutating endpoint must repeat this comparison at dispatch.
+      // Process Request repeats this comparison after acquiring the desktop lock.
       if (request.headers['content-type'] !== 'application/json' || (request.headers.origin && request.headers.origin !== `http://${request.headers.host}`) || request.headers['sec-fetch-site'] === 'cross-site') {
         send(403, { ok: false, reason: 'INVALID_ORIGIN' }); return;
       }
       try {
         const expected = JSON.parse(await limitedText(request, 4096));
         const current = await advancementIdentity();
-        const keys = ['connectorInstanceId', 'bridgeBuildId', 'desktopBuildId', 'advancementHelperId', 'appVersion', 'buildId'];
-        const valid = value => typeof value === 'string' && value.trim().length > 0 && value.length <= 256 && value !== 'unavailable';
-        const complete = expected && expected.protocolVersion === current.protocolVersion && keys.every(key => valid(expected[key]) && valid(current[key]));
-        send(200, complete && keys.every(key => expected[key] === current[key])
-          ? { ok: true, identity: current, advancementEnabled: false }
-          : { ok: false, reason: complete ? 'IDENTITY_MISMATCH' : 'IDENTITY_UNAVAILABLE', advancementEnabled: false });
+        const reason = compareIdentity(expected, current);
+        send(200, reason === 'OK' ? { ok: true, identity: current, advancementEnabled: false }
+          : { ok: false, reason, advancementEnabled: false });
       } catch {
         send(200, { ok: false, reason: 'IDENTITY_UNAVAILABLE', advancementEnabled: false });
       }
+      return;
+    }
+    // Mutating queue dispatch is separate from the passive observer and the
+    // fixture routes. Reject non-browser POSTs and cross-origin form submissions.
+    const localPage = () => request.headers['content-type'] === 'application/json' &&
+      ['127.0.0.1', 'localhost'].some(host => request.headers.host === host + ':' + request.socket.localPort) &&
+      request.headers.origin === 'http://' + request.headers.host && request.headers['sec-fetch-site'] === 'same-origin';
+    if (request.method === 'POST' && request.url === '/connector/desktop/process-request') {
+      if (!localPage()) { send(403, { ok: false, attempted: false, code: 'INVALID_ORIGIN' }); return; }
+      try {
+        const body = JSON.parse(await limitedText(request, 4096));
+        const valid = async () => {
+          const current = await advancementIdentity();
+          return !response.destroyed && compareIdentity(body.identity, current) === 'OK';
+        };
+        const result = await desktop('process-request', body, valid);
+        journalRecord('desktop.end', { operation: 'process-request', outcome: result.ok ? 'ok' : 'failed',
+          verified: result.verified === true, uncertain: result.uncertain === true });
+        send(200, result);
+      } catch { send(400, { ok: false, uncertain: true, code: 'CHECK_FRAMEWORK' }); }
       return;
     }
     if (request.method === 'POST' && /^\/connector\/desktop\/(detect|inspect|target|send|entry-fields|fill|docutrack|dataset-snapshot)$/.test(request.url ?? '')) {
@@ -949,8 +972,10 @@ export function createBridge({ htmlPath = defaultHtmlPath(), fetchImpl = fetch, 
       }
       try {
         const action = request.url.split('/').pop(); const body = JSON.parse(await limitedText(request, 64 * 1024)); const started = Date.now();
+        if (body.processOnce === true && !localPage()) { send(403, { ok: false, code: 'INVALID_ORIGIN' }); return; }
         journalRecord('desktop.begin', { operation: action, orderRef: journal.pseudonym(body.pon) });
         const result = await desktop(action, body);
+        if (action === 'detect' && result.ok) observer.refreshSelection();
         journalRecord('desktop.end', { operation: action, outcome: result.ok ? 'ok' : 'failed', durationMs: Date.now() - started, uncertain: result.uncertain, verified: result.verified, count: result.pons?.length, orderRef: journal.pseudonym(result.pon || body.pon) });
         send(200, result);
       }
@@ -978,7 +1003,9 @@ export function createBridge({ htmlPath = defaultHtmlPath(), fetchImpl = fetch, 
       record(version, upstream);
       log('query.end', result);
       journalRecord('connector.end', { outcome: upstream.ok ? 'ok' : 'failed', durationMs: Date.now() - started, httpStatus: upstream.status });
-      send(200, { ...result, ...(upstream.ok ? { body } : {}) });
+      const receipt = upstream.ok && config.phaseToken && localPage() && !config.before &&
+        desktop.noteQuery?.(config.phaseToken, config.filter, requestId);
+      send(200, { ...result, ...(upstream.ok ? { body } : {}), ...(receipt ? { receipt } : {}) });
     } catch (error) {
       const code = controller.signal.aborted ? 'TIMEOUT_OR_STOPPED' : error.cause?.code ?? error.code ?? 'CONNECTOR_ERROR';
       // Fetch exceptions may contain credential-bearing URLs. Export only a safe category.
