@@ -837,7 +837,162 @@ public static class FrameworkDesktop {
         return new { id = control.id, value = control.value, label = Label(control), pid = window.pid,
             started = window.started, window = window.id, handle = window.handle, manual = manual };
     }
-    static object Detect(DesktopSnapshot snapshot, string chosenId = null, string chosenField = null) {
+    // One explicit, foreground-only NewRx transition. Never use focus, keyboard
+    // shortcuts, mouse coordinates or the wizard's NextButton to advance.
+    public sealed class QueueBinding {
+        public string wizard, page, grid, button, folder, received, pon, messageId, sender, facility;
+        public int ponRow, messageRow, senderRow;
+    }
+    static bool QueueChild(ControlInfo node, string ancestor, Dictionary<string, ControlInfo> nodes) {
+        for (int i = 0; i < 32 && node != null && !node.hidden && !node.inTriage && !node.offscreen; i++) {
+            if (node.id == ancestor) return true;
+            if (!nodes.TryGetValue(node.parentId, out node)) break;
+        }
+        return false;
+    }
+    static ControlInfo[] ActiveControls(WindowInfo window) {
+        return window.controls.Where(c => !c.hidden && !c.offscreen && !c.inTriage && c.inOpenErx).ToArray();
+    }
+    static bool QueueWizard(ControlInfo c) {
+        return c.className == "ERxWorkQueueWizardView" || c.automationId == "ERxWorkQueueWizardView";
+    }
+    static string QueueField(IEnumerable<ControlInfo> controls, string name) {
+        var values = controls.Where(c => MatchesName(c, name)).Select(c => Trim(c.value)).Where(v => v.Length > 0);
+        if (name == "MessageReceivedTextbox") {
+            values = values.Select(v => DateTime.ParseExact(v, new[] { "M/d/yyyy H:mm:ss", "M/d/yyyy h:mm:ss tt" },
+                CultureInfo.InvariantCulture, DateTimeStyles.AllowWhiteSpaces).ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture));
+        }
+        return values.Distinct().Single();
+    }
+    static bool QueueCaption(ControlInfo button, string name, string caption, EntryWindow entry, string wizard) {
+        var element = button.element;
+        var current = element.Current;
+        if (current.ControlType != ControlType.Button || current.Name != name || current.IsOffscreen ||
+            !WorkflowWithin(element, wizard, entry) || WizardButtonText(element, entry) != "_" + caption) return false;
+        // An unexpected second visible caption must not be ignored by the
+        // observer's fixed-label allowlist.
+        var text = element.FindAll(TreeScope.Descendants, new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Text));
+        foreach (AutomationElement child in text) {
+            if (!child.Current.IsOffscreen && Trim(child.Current.Name).TrimStart('_') != caption) return false;
+        }
+        return true;
+    }
+    static bool QueueUnobstructed(EntryWindow entry, string testProcess) {
+        if (entry == null || GetForegroundWindow() != new IntPtr(entry.handle) || NotResponding(entry, testProcess)) return false;
+        var root = RememberedRoot(entry, testProcess);
+        return root.Current.IsEnabled && Text(Map(Json.DeserializeObject(Serialize(OrdinaryPreview(entry))))["code"]) == "NONE";
+    }
+    static QueueBinding BindQueue(DesktopSnapshot snapshot, string pon, string testProcess, out ControlInfo process) {
+        process = null;
+        try {
+            var entry = snapshot.entryWindow;
+            if (!ValidPon(pon) || snapshot.entryUnavailable || !QueueUnobstructed(entry, testProcess)) return null;
+            var window = snapshot.windows.Single();
+            if (!window.openErx || window.incomplete || window.id != entry.id || window.handle != entry.handle || window.pid != entry.pid) return null;
+            var active = ActiveControls(window);
+            var nodes = active.ToDictionary(c => c.id);
+            var wizard = active.Single(QueueWizard);
+            var page = active.Single(c => WorkflowPage(c.automationId, c.name, c.className) != "");
+            if (!wizard.enabled || !page.enabled || page.parentId != wizard.id || page.className != "ERxWorkQueueView" ||
+                page.automationId != "WorkQueueView" || !WorkflowWithin(wizard.element, entry.id, entry)) return null;
+            if (active.Any(c => MatchesName(c, "EPCSMessageTextbox", "HL7WarningTextbox", "ShowCertificateCommand") ||
+                c.type == "ControlType.Window" || c.className == "ERxRefuseRequestView" || c.className == "ERxSelectFolderModalView")) return null;
+            var fields = active.Where(c => QueueChild(c, page.id, nodes)).ToArray();
+            string folder = QueueField(fields, "CurrentFolder");
+            if (!Regex.IsMatch(folder, @"^Process\s*-\s*[A-Za-z0-9]{1,12}$") ||
+                QueueField(fields, "MessageTypeTextbox") != "New Prescription Request") return null;
+            var buttons = active.Where(c => c.type == "ControlType.Button" && c.parentId == wizard.id).ToArray();
+            if (buttons.Length != 3) return null;
+            var back = buttons.Single(c => c.name == "BackButton");
+            if (!back.enabled || !QueueCaption(back, "BackButton", "Process Request", entry, wizard.id) ||
+                !QueueCaption(buttons.Single(c => c.name == "NextButton"), "NextButton", "Refuse Request", entry, wizard.id) ||
+                !QueueCaption(buttons.Single(c => c.name == "CancelButton"), "CancelButton", "Quit", entry, wizard.id)) return null;
+            object pattern;
+            if (!back.element.TryGetCurrentPattern(InvokePattern.Pattern, out pattern) || !(pattern is InvokePattern)) return null;
+            var grid = window.grids.Single();
+            if (grid.columnCount != 2 || grid.rowCount <= 0 || grid.rowCount > 512 ||
+                grid.accessibility.cleanup == "restore-failed" || grid.accessibility.cleanup == "guardian-pending") return null;
+            var table = fields.Single(c => c.enabled && c.id == grid.id && c.automationId == "ERxGrid" && c.type == "ControlType.DataGrid");
+            if (!WorkflowWithin(table.element, page.id, entry)) return null;
+            var number = grid.rows.Single(r => PonTitle(r.title));
+            var message = grid.rows.Single(r => Trim(r.title) == "Message ID");
+            var sender = grid.rows.Single(r => Trim(r.title) == "Sender ID");
+            if (Trim(number.value) != pon || Trim(message.value) == "" || Trim(sender.value) == "" ||
+                active.Any(c => Pon(c) != "" && Pon(c) != pon)) return null;
+            process = back;
+            return new QueueBinding { wizard = wizard.id, page = page.id, grid = table.id, button = back.id, folder = folder,
+                received = QueueField(fields, "MessageReceivedTextbox"), pon = pon, ponRow = number.index, messageRow = message.index,
+                senderRow = sender.index, messageId = Trim(message.value), sender = Trim(sender.value),
+                facility = grid.rows.Where(r => Trim(r.title) == "Facility ID").Select(r => Trim(r.value)).Distinct().SingleOrDefault() };
+        } catch { return null; }
+    }
+    static bool FreshQueueRows(WindowInfo window, QueueBinding bound, EntryWindow entry) {
+        var table = window.controls.Single(c => c.id == bound.grid).element;
+        if (!WorkflowWithin(table, bound.page, entry)) return false;
+        // Read only the bound indices. Never rescan another window or advance
+        // on the strength of stale rows collected before the network request.
+        var grid = (GridPattern)table.GetCurrentPattern(GridPattern.Pattern);
+        if (grid.Current.ColumnCount != 2) return false;
+        foreach (int index in new[] { bound.messageRow, bound.senderRow, bound.ponRow }) {
+            if (index < 0 || index >= grid.Current.RowCount) return false;
+            var title = grid.GetItem(index, 0);
+            var value = grid.GetItem(index, 1);
+            if (title == null || value == null || !DatasetWithin(title, bound.grid, entry) || !DatasetWithin(value, bound.grid, entry)) return false;
+            string label = CellText(title), content = CellText(value);
+            if (index == bound.messageRow && (label != "Message ID" || content != bound.messageId) ||
+                index == bound.senderRow && (label != "Sender ID" || content != bound.sender) ||
+                index == bound.ponRow && (!PonTitle(label) || content != bound.pon)) return false;
+        }
+        return true;
+    }
+    static string AdvancedPage(EntryWindow entry, string testProcess, QueueBinding expected) {
+        if (!QueueUnobstructed(entry, testProcess)) return null;
+        var window = Scan(testProcess, false, false, entry).windows.Single();
+        if (window.incomplete || !window.openErx) return null;
+        var active = ActiveControls(window);
+        if (active.Single(QueueWizard).id != expected.wizard || active.Any(c => c.type == "ControlType.Window" ||
+            (Pon(c) != "" && Pon(c) != expected.pon))) return null;
+        var pages = active.Where(c => WorkflowPage(c.automationId, c.name, c.className) != "").ToArray();
+        if (pages.Length != 1 || !pages[0].enabled || pages[0].id == expected.page ||
+            !WorkflowWithin(pages[0].element, expected.wizard, entry)) return "";
+        var next = WorkflowPage(pages[0].automationId, "", pages[0].className);
+        if (new[] { "patient_selection", "patient_orders", "product_selection", "generic_substitution",
+            "biosimilar_substitution", "house_stock", "directions" }.Contains(next) && QueueUnobstructed(entry, testProcess)) return next;
+        return "";
+    }
+    static object ProcessQueueOnce(Dictionary<string, object> input, EntryWindow entry, string testProcess) {
+        var held = new { ok = false, attempted = false, uncertain = false, code = "QUEUE_CHANGED" };
+        var uncertain = new { ok = false, attempted = true, uncertain = true, code = "CHECK_FRAMEWORK" };
+        try {
+            var expected = Json.Deserialize<QueueBinding>(Serialize(input["queueBinding"]));
+            if (expected == null || !QueueUnobstructed(entry, testProcess)) return held;
+            var clock = Stopwatch.StartNew();
+            var snapshot = Scan(testProcess, true, false, entry);
+            ControlInfo process;
+            var fresh = BindQueue(snapshot, expected.pon, testProcess, out process);
+            if (fresh == null || Serialize(fresh) != Serialize(expected)) return held;
+            var button = process.element;
+            var invoke = (InvokePattern)button.GetCurrentPattern(InvokePattern.Pattern);
+            if (!FreshQueueRows(snapshot.windows.Single(), expected, entry) ||
+                !QueueCaption(process, "BackButton", "Process Request", entry, expected.wizard) ||
+                !QueueUnobstructed(entry, testProcess) || !WorkflowWithin(button, entry.id, entry) ||
+                !button.Current.IsEnabled || button.Current.IsOffscreen || clock.ElapsedMilliseconds > 30000 ||
+                GetForegroundWindow() != new IntPtr(entry.handle)) return held;
+            writeAttempted = true;
+            invoke.Invoke();
+            var wait = Stopwatch.StartNew();
+            while (wait.ElapsedMilliseconds < 5000) {
+                Thread.Sleep(200);
+                var next = AdvancedPage(entry, testProcess, expected);
+                if (next == null) return uncertain;
+                if (next != "" && next == AdvancedPage(entry, testProcess, expected))
+                    return new { ok = true, attempted = true, verified = true, code = "ADVANCED", page = next };
+            }
+            return uncertain;
+        } catch { if (writeAttempted) return uncertain; return held; }
+    }
+
+    static object Detect(DesktopSnapshot snapshot, string chosenId = null, string chosenField = null, bool armQueue = false, string testProcess = null) {
         if (snapshot.entryUnavailable) return new { ok = false, error = snapshot.issues.FirstOrDefault(), windowSelectionRequired = true, diagnostics = snapshot };
         var open = snapshot.windows.Where(w => w.openErx).ToArray();
         var scope = open.Length > 0 ? open : snapshot.windows.ToArray();
@@ -860,7 +1015,9 @@ public static class FrameworkDesktop {
                 .Where(x => chosenField == field ? x.control.id == chosenId : Field(x.control, field) && !x.control.inTriage && (open.Length == 0 || x.control.inOpenErx)).ToArray();
             if (controls.Length == 1) fields[field] = FieldInfo(controls[0].window, controls[0].control, chosenField == field);
         }
-        return new { ok = true, pon = pons.Length == 1 ? pons[0] : null, pons = pons, fields = fields, warnings = warnings,
+        ControlInfo process;
+        var queueBinding = armQueue && pons.Length == 1 ? BindQueue(snapshot, pons[0], testProcess, out process) : null;
+        return new { ok = true, queueBinding, pon = pons.Length == 1 ? pons[0] : null, pons = pons, fields = fields, warnings = warnings,
             instances = snapshot.windows.Select(w => w.pid).Distinct().Count(), openErxWindows = open.Length, viewportStatus = viewportStatus,
             entryWindow = snapshot.entryWindow, scanMode = snapshot.scanMode, diagnostics = snapshot };
     }
@@ -883,11 +1040,11 @@ public static class FrameworkDesktop {
         }
         throw new Exception("The focused Framework window could not be identified. Choose it again.");
     }
-    static object ChooseEntryWindow(string testProcess, bool positionReview) {
+    static object ChooseEntryWindow(string testProcess, bool positionReview, bool armQueue) {
         System.Threading.Thread.Sleep(8000);
         var entry = FocusedWindow(AutomationElement.FocusedElement, testProcess);
         var snapshot = Scan(testProcess, true, positionReview, entry); snapshot.scanMode = "chosen-entry";
-        return Detect(snapshot);
+        return Detect(snapshot, null, null, armQueue, testProcess);
     }
     static object ChooseTarget(string field, string testProcess) {
         if (field != "sig" && field != "times") throw new Exception("Unknown destination field.");
@@ -2317,8 +2474,9 @@ public static class FrameworkDesktop {
             if (action == "docutrack") { Console.WriteLine(Serialize(DocuTrackQueue(testProcess))); return 0; }
             if (action == "target") { Console.WriteLine(Serialize(ChooseTarget(Text(input["field"]), testProcess))); return 0; }
             bool positionReview = input.ContainsKey("positionReview") && Object.Equals(input["positionReview"], true);
-            if (action == "window") { Console.WriteLine(Serialize(ChooseEntryWindow(testProcess, positionReview))); return 0; }
+            if (action == "window") { Console.WriteLine(Serialize(ChooseEntryWindow(testProcess, positionReview, input.ContainsKey("armQueue") && Object.Equals(input["armQueue"], true)))); return 0; }
             var entry = input.ContainsKey("entryWindow") ? InputWindow(input["entryWindow"]) : null;
+            if (action == "process-request") { Console.WriteLine(Serialize(ProcessQueueOnce(input, entry, testProcess))); return 0; }
             if (action == "watch") return WatchEvents(entry, testProcess, input.ContainsKey("parentPid") ? Convert.ToInt32(input["parentPid"]) : 0,
                 testProcess != null && input.ContainsKey("testUiaUnavailable") && Object.Equals(input["testUiaUnavailable"], true));
             if (action == "workflow-snapshot") { Console.WriteLine(Serialize(WorkflowSnapshot(entry, testProcess))); return 0; }
@@ -2341,7 +2499,7 @@ public static class FrameworkDesktop {
                     id = Text(destination["window"]), handle = Convert.ToInt32(destination["handle"]) };
             }
             var snapshot = Scan(testProcess, action == "detect" || action == "inspect", positionReview, entry, action == "inspect");
-            object result = action == "detect" ? Detect(snapshot) : action == "inspect" ? (object)new { ok = true, diagnostics = snapshot } : action == "send" ? Send(input, snapshot, testProcess) : throwUnknown();
+            object result = action == "detect" ? Detect(snapshot, null, null, testProcess != null && input.ContainsKey("armQueue") && Object.Equals(input["armQueue"], true), testProcess) : action == "inspect" ? (object)new { ok = true, diagnostics = snapshot } : action == "send" ? Send(input, snapshot, testProcess) : throwUnknown();
             Console.WriteLine(Serialize(result)); return 0;
         } catch (Exception error) { Console.WriteLine(Serialize(new { ok = false, uncertain = writeAttempted, error = error.Message })); return 0; }
     }

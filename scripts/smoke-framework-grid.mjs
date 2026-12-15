@@ -46,6 +46,35 @@ try {
   const triage = await launch('triage', 'triage');
   const queueOnly = await run({ action: 'detect' });
   assert.equal(queueOnly.openErxWindows, 0); assert.deepEqual(queueOnly.pons, [], summary(queueOnly));
+  // The fixture uses nested WPF captions and no automation ID on the three
+  // wizard buttons, as in the installed provider. No production app is used.
+  for (const mode of ['phase-denial', 'phase-disabled', 'phase-control', 'phase-advance', 'phase-stuck']) {
+    const fixture = await launch(mode, 'open', mode);
+    const detected = await run({ action: 'detect', armQueue: true });
+    assert.equal(detected.entryWindow.pid, fixture.app.pid);
+    assert.equal(detected.pon, 'SYNTHETIC-OPEN');
+    const clicks = () => readFile(path.join(fixture.dir, 'invocations'), 'utf8');
+    await assert.rejects(clicks());
+    if (mode === 'phase-advance' || mode === 'phase-stuck') {
+      assert.ok(detected.queueBinding, mode + ' binding ' + summary(detected));
+      const input = { action: 'process-request', queueBinding: detected.queueBinding, entryWindow: detected.entryWindow };
+      const changed = await run({ ...input, queueBinding: { ...input.queueBinding, messageId: 'OTHER' } });
+      assert.equal(changed.attempted, false);
+      await assert.rejects(clicks());
+      const result = await run(input);
+      assert.equal(result.attempted, true, JSON.stringify(result));
+      if (mode === 'phase-advance') {
+        assert.equal(result.verified, true);
+        assert.equal(result.page, 'patient_selection');
+        assert.equal((await run(input)).attempted, false);
+      } else {
+        assert.equal(result.uncertain, true); assert.equal(result.ok, false);
+      }
+      assert.equal(await clicks(), 'BackButton\n');
+    } else assert.equal(detected.queueBinding, null);
+    await stop(fixture.app);
+  }
+  console.log('Phase 1 passed: denial, disabled, EPCS, changed message, single Invoke, readback and unconfirmed response.');
   let opened = await launch('opened', 'open');
   const direct = await run({ action: 'detect' });
   assert.equal(direct.ok, true, summary(direct)); assert.equal(direct.instances, 1, summary(direct));

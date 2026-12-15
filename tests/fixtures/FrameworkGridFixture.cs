@@ -27,6 +27,7 @@ public class DetailGrid : FrameworkElement {
     public bool ScrollOnly, FailScroll, RawOnly, Empty, NoAnchor, IndexedVisible, PointOnly, PointConnected, Ready = true;
     public bool AutoScrollNull, DelayedIndex, ZeroCount, InteriorOnly, StalePage;
     public bool AccessibilityTest, ScreenReaderRequired, AccessibilityFault;
+    public bool PhaseOne;
     public int RequestedRow = -1, PonRow = -1;
     public int IndexedRow = -1;
     public int RowCount = 80;
@@ -145,6 +146,8 @@ public class CellPeer : FrameworkElementAutomationPeer, IValueProvider {
     int row, col;
     public CellPeer(DetailGrid owner, int rowIndex, int columnIndex) : base(new TextBlock()) { grid = owner; row = rowIndex; col = columnIndex; }
     string TextValue { get {
+        if (grid.PhaseOne && row == 8) return col == 0 ? "Message ID" : "SYN-MESSAGE";
+        if (grid.PhaseOne && row == 9) return col == 0 ? "Sender ID" : "SYN-SENDER";
         if (row == (grid.PonRow >= 0 ? grid.PonRow : grid.RowCount - 13)) return col == 0 ? "Prescriber Order Number" : grid.Pon;
         if (row == grid.RowCount - 42 && !grid.NoAnchor) return col == 0 ? "RxFill Indicator" : "All Fill Statuses";
         if (row == grid.RowCount - 41) return col == 0 ? "Directions" : "Synthetic SIG";
@@ -224,6 +227,29 @@ public static class Fixture {
                 grid.AutoScrollNull = mode == "auto-scroll-empty"; grid.Empty = grid.AutoScrollNull;
                 grid.DelayedIndex = mode == "auto-scroll-delayed"; grid.Ready = !grid.DelayedIndex;
             }
+            if (mode.StartsWith("phase-")) {
+                grid.PhaseOne = true; grid.ScrollOnly = false; grid.Start = 0; grid.PonRow = 10;
+                AutomationProperties.SetAutomationId(page, "WorkQueueView");
+                page.Children.Add(TextField("MessageReceivedTextbox", "12/14/2026 14:51:16"));
+                page.Children.Add(TextField("MessageTypeTextbox", "New Prescription Request"));
+                page.Children.Add(TextField("CurrentFolder", "Process - 69B"));
+                if (mode == "phase-control") page.Children.Add(TextField("EPCSMessageTextbox", "Warning"));
+                foreach (var key in new[] { "BackButton", "NextButton", "CancelButton" }) {
+                    string name = key;
+                    var label = name == "BackButton" ? (mode == "phase-denial" ? "Process Denial" : "Process Request") :
+                        name == "NextButton" ? "Refuse Request" : "Quit";
+                    var button = new Button { Content = new TextBlock { Text = label }, Width = 150, Height = 24 };
+                    AutomationProperties.SetName(button, name); wizard.Children.Add(button);
+                    if (mode == "phase-disabled" && name == "BackButton") button.IsEnabled = false;
+                    button.Click += delegate {
+                        File.AppendAllText(Path.Combine(folder, "invocations"), name + "\n");
+                        if (name != "BackButton" || mode == "phase-stuck") return;
+                        wizard.Children.Remove(page);
+                        var destination = new View { ProviderClass = "PatientSelectionView" };
+                        destination.Children.Add(TextField("Synthetic", "Select")); wizard.Children.Add(destination);
+                    };
+                }
+            }
             if (!grid.DelayedIndex) grid.Rendering(); page.Children.Add(grid);
             page.Children.Add(TextField("SIG", "OLD OPEN SIG"));
             var stale = new View { ProviderClass = "ERxWorkQueueDirectionsView", HiddenPage = true };
@@ -247,7 +273,7 @@ public static class Fixture {
             for (int i = 0; i < 5; i++) { var field = TextField("Row " + i + ", Column 10: QUEUE-" + i, "QUEUE-" + i); AutomationProperties.SetAutomationId(field, "PrescriberOrderNumber"); triage.Children.Add(field); }
             triage.Children.Add(new DetailGrid(folder, "QUEUE-GRID-PON", false));
         } else root.Children.Add(TextField("SIG", "IDLE SIG"));
-        window.ContentRendered += delegate { if (grid != null) grid.Save(); File.WriteAllText(Path.Combine(folder, "ready"), "ready"); };
+        window.ContentRendered += delegate { if (mode.StartsWith("phase-")) window.Activate(); if (grid != null) grid.Save(); File.WriteAllText(Path.Combine(folder, "ready"), "ready"); };
         app.Run(window);
     }
 }
