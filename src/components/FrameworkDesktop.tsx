@@ -1,42 +1,118 @@
-import { useState } from 'react';
+import { receivedTimeFallbackHold } from '../../scripts/framework-erx-context.mjs';
+import { useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { downloadDesktopDiagnostics, frameworkDesktop, rxEntryFields, type FrameworkDetection, type RxEntryField } from '../lib/frameworkDesktop';
 import { reviewButtonClass, reviewInputClass } from './SigReviewPanel';
 
-export function FrameworkDetect({ disabled, onStart, onDetected }: { disabled: boolean; onStart: () => void; onDetected: (result: FrameworkDetection) => void }) {
+export function FrameworkDetect({
+  disabled,
+  onStart,
+  onDetected,
+  autoProcess = false,
+  onAutoProcessChange,
+  onDesktopBusyChange,
+  desktopAbortRef,
+  phaseOneStatus,
+}: {
+  disabled: boolean;
+  onStart: () => void;
+  onDetected: (result: FrameworkDetection, options?: { autoProcess: boolean }) => void;
+  autoProcess?: boolean;
+  onAutoProcessChange?: (enabled: boolean) => void;
+  onDesktopBusyChange?: (busy: boolean) => void;
+  desktopAbortRef?: { current?: AbortController };
+  phaseOneStatus?: string;
+}) {
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState('Open the E-Rx in Framework, then detect it here.');
   const [evidence, setEvidence] = useState<unknown>();
   const [found, setFound] = useState<FrameworkDetection>();
   const [positionReview, setPositionReview] = useState(false);
+  const localAbort = useRef<AbortController>();
+  const detectGeneration = useRef(0);
+
+  useEffect(() => () => { localAbort.current?.abort(); }, []);
+
   async function detect(inspect = false, chooseWindow = false) {
-    setBusy(true); setEvidence(undefined); setFound(undefined);
+    const controller = new AbortController();
+    localAbort.current = controller;
+    if (desktopAbortRef) desktopAbortRef.current = controller;
+    const generation = ++detectGeneration.current;
+    const isPhaseOne = !inspect && autoProcess;
+    const effectiveChooseWindow = chooseWindow || isPhaseOne;
+    setBusy(true); onDesktopBusyChange?.(true);
+    setEvidence(undefined); setFound(undefined);
     if (!inspect) onStart();
-    setStatus(chooseWindow ? 'Click inside the Framework window you use for E-Rx entry within 8 seconds, then keep it in front until reading finishes. Sig-Assist will remember that window.' : 'Reading the E-Rx entry window… Framework may come forward if its grid needs a direct accessibility read.');
+    setStatus(isPhaseOne
+      ? 'Auto Process E-Rx (Phase 1): click inside the Framework Work Queue window within 8 seconds and keep it in front. Use Stop intake to cancel.'
+      : effectiveChooseWindow
+        ? 'Click inside the Framework window you use for E-Rx entry within 8 seconds, then keep it in front until reading finishes. Sig-Assist will remember that window.'
+        : 'Reading the E-Rx entry window… Framework may come forward if its grid needs a direct accessibility read.');
     try {
-      const result = await frameworkDesktop(inspect ? 'inspect' : 'detect', inspect ? {} : { positionReview, ...(chooseWindow ? { chooseWindow: true } : {}) });
+      const payload = inspect
+        ? {}
+        : isPhaseOne
+          ? { positionReview: false, chooseWindow: true, processOnce: true }
+          : { positionReview, ...(effectiveChooseWindow ? { chooseWindow: true } : {}) };
+      const result = await frameworkDesktop(inspect ? 'inspect' : 'detect', payload, controller.signal);
+      if (controller.signal.aborted || generation !== detectGeneration.current) {
+        setStatus('Stopped');
+        return;
+      }
       setEvidence(result.diagnostics);
       if (!result.ok) { setStatus(result.error || 'Framework could not be detected.'); return; }
       if (inspect) { downloadDesktopDiagnostics(result.diagnostics); setStatus('Desktop diagnostics saved. They contain order information.'); }
       else {
-        setFound(result); onDetected(result);
+        setFound(result);
+        if (isPhaseOne) onDetected(result, { autoProcess: true });
+        else onDetected(result);
         const instances = result.entryWindow ? 'Using the remembered Framework entry window. ' : result.instances === undefined ? '' : `${result.instances} Framework instance${result.instances === 1 ? '' : 's'}; ${result.openErxWindows ?? 0} open E-Rx window${result.openErxWindows === 1 ? '' : 's'}. `;
-        setStatus(instances + (result.pon ? `Detected PON ${result.pon}. Select the matching E-Rx below.` : result.pons?.length ? `${result.pons.length} PONs detected. Choose which one to find; sending remains available after review.` : result.openErxWindows && result.erxContext?.messageReceived ? `The open E-Rx was found, but Framework hid its grid cells. Searching Iguana around Received ${result.erxContext.messageReceived}${result.erxContext.facilityCode ? ` (${result.erxContext.facilityCode})` : ''} instead — choose the matching E-Rx below.` : result.openErxWindows ? 'The open E-Rx was found, but its PON could not be read. Export desktop diagnostics or use the search below; sending remains available after review.' : 'No open E-Rx with a readable PON was found. Open the E-Rx wizard and detect again, or use the search below.'));
+        const fallbackHold = receivedTimeFallbackHold(result.erxContext);
+        let message = 'No open E-Rx with a readable PON was found. Open the E-Rx wizard and detect again, or use the search below.';
+        if (result.pon) {
+          message = `Detected PON ${result.pon}. Select the matching E-Rx below.`;
+        } else if (result.pons?.length) {
+          message = `${result.pons.length} PONs detected. Choose which one to find; sending remains available after review.`;
+        } else if (fallbackHold) {
+          message = fallbackHold;
+        } else if (result.openErxWindows && result.erxContext?.messageReceived) {
+          const { messageReceived, facilityCode } = result.erxContext;
+          message = `The open E-Rx was found, but Framework hid its grid cells. Searching Iguana around Received ${messageReceived}${facilityCode ? ` (${facilityCode})` : ''} instead — choose the matching E-Rx below.`;
+        } else if (result.openErxWindows) {
+          message = 'The open E-Rx was found, but its PON could not be read. Export desktop diagnostics or use the search below; sending remains available after review.';
+        }
+        setStatus(instances + message);
       }
-    } catch (error) { setStatus(error instanceof Error ? error.message : String(error)); }
-    finally { setBusy(false); }
+    } catch (error) {
+      if (controller.signal.aborted || generation !== detectGeneration.current) {
+        setStatus('Stopped');
+        return;
+      }
+      setStatus(error instanceof Error ? error.message : String(error));
+    } finally {
+      if (localAbort.current === controller) localAbort.current = undefined;
+      if (desktopAbortRef?.current === controller) desktopAbortRef.current = undefined;
+      if (generation === detectGeneration.current) {
+        setBusy(false); onDesktopBusyChange?.(false);
+      }
+    }
   }
   return <div className="rounded-md border border-primary/40 p-3 space-y-2">
     <div className="flex flex-wrap items-center gap-2">
-      <button type="button" className={`${reviewButtonClass} bg-primary text-primary-foreground`} disabled={disabled || busy} onClick={() => void detect()}>Detect open E-Rx</button>
+      <button type="button" className={`${reviewButtonClass} bg-primary text-primary-foreground`} disabled={disabled || busy} onClick={() => void detect()}>{autoProcess ? 'Auto Process E-Rx' : 'Detect open E-Rx'}</button>
       <button type="button" className={reviewButtonClass} disabled={disabled || busy} onClick={() => void detect(false, true)}>Choose entry window</button>
       <span className="text-xs text-muted-foreground">Windows desktop integration · pilot</span>
     </div>
+    {onAutoProcessChange && <label className="flex items-start gap-2 text-xs">
+      <input type="checkbox" role="switch" checked={autoProcess} disabled={disabled || busy} onChange={event => onAutoProcessChange(event.target.checked)} />
+      <span>Auto Process E-Rx (Phase 1): detect the foreground NewRx Work Queue screen, verify exact Iguana lookup and translation, invoke Process Request once, and stop at the next screen.</span>
+    </label>}
     <p className="text-sm" role="status">{status}</p>
+    {!!phaseOneStatus && <p className="text-sm font-medium rounded-md border border-primary/40 bg-primary/5 p-2" role="status">{phaseOneStatus}</p>}
     {!!evidence && !found?.pon && <button type="button" className={reviewButtonClass} disabled={busy} onClick={() => downloadDesktopDiagnostics(evidence)}>Download PON detection report</button>}
     {found?.entryWindow && <p className="text-xs text-muted-foreground">Entry window: {found.entryWindow.title}. Other Framework windows are ignored.</p>}
     {found?.viewportStatus && <p className="text-sm" role="status">{found.viewportStatus}</p>}
-    {found?.warnings?.filter(warning => !warning.startsWith('Multiple PONs') && !(found?.erxContext?.messageReceived && !found?.pon && !found?.pons?.length && (warning.startsWith('The PON could not be read from an open E-Rx detail grid') || warning.startsWith('The entry window was found, but Framework is not exposing its E-Rx cells')))).map(warning => <p key={warning} role="status" className="text-sm text-amber-600 dark:text-amber-400">{warning}</p>)}
+    {found?.warnings?.filter(warning => !warning.startsWith('Multiple PONs') && !(found?.erxContext?.messageReceived && !receivedTimeFallbackHold(found.erxContext) && !found?.pon && !found?.pons?.length && (warning.startsWith('The PON could not be read from an open E-Rx detail grid') || warning.startsWith('The entry window was found, but Framework is not exposing its E-Rx cells')))).map(warning => <p key={warning} role="status" className="text-sm text-amber-600 dark:text-amber-400">{warning}</p>)}
     {(found?.pons?.length ?? 0) > 1 && <div role="alert" className="text-sm text-amber-600 dark:text-amber-400 space-y-2"><p>Multiple PONs detected. Check the intended order.</p><div className="flex flex-wrap gap-2">{found!.pons!.map(pon => <button type="button" className={reviewButtonClass} key={pon} disabled={disabled || busy} onClick={() => onDetected({ ...found!, pon })}>Find PON {pon}</button>)}</div></div>}
     <details><summary className="text-xs cursor-pointer">Framework detection help</summary>
       <p className="text-xs text-muted-foreground my-2">Run the connector inside the same Windows/Citrix session as Framework. On the first detection, bring your E-Rx entry window forward before returning here. Sig-Assist remembers the first entry window it finds while the connector stays open. Subsequent detections and diagnostics read only that window, even when other Framework instances have E-Rxs open. Choose entry window lets you select or switch it explicitly. Detection stops at the PON; Iguana supplies the directions and administration times. If the PON cannot be read, export desktop diagnostics. The export includes order text.</p>

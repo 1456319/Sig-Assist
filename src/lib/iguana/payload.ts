@@ -1,3 +1,4 @@
+import { readStructuredSig } from './structuredSig';
 import type { DiagnosticSink, IguanaLog, ScriptEvent } from './types';
 
 const local = (element: Element) => element.localName.toLowerCase();
@@ -6,6 +7,26 @@ export function at(element: Element, path: string): Element | undefined {
   return path.split('/').reduce<Element | undefined>((parent, name) => parent && children(parent, name)[0], element);
 }
 const value = (element: Element, path: string) => at(element, path)?.textContent?.trim() || undefined;
+
+function hasControlChars(text: string): boolean {
+  for (let i = 0; i < text.length; i++) {
+    const code = text.charCodeAt(i);
+    if ((code >= 0 && code <= 8) || code === 11 || code === 12 || (code >= 14 && code <= 31) || code === 127) return true;
+  }
+  return false;
+}
+
+function uniqueAt(element: Element, path: string): Element | undefined {
+  const segments = path.split('/');
+  let current: Element | undefined = element;
+  for (const name of segments) {
+    if (!current) return undefined;
+    const matches = children(current, name);
+    if (matches.length > 1) throw new Error(`SCRIPT message contains duplicate <${name}> elements.`);
+    current = matches[0];
+  }
+  return current;
+}
 
 function unescape(text: string): string {
   return text.replace(/&(#x[\da-f]+|#\d+|amp|lt|gt|quot|apos|nbsp);/gi, (whole, entity: string) => {
@@ -33,10 +54,11 @@ export function parseScriptLog(log: IguanaLog, emit: DiagnosticSink): ScriptEven
     text = text.replace(/<br\s*\/?>/gi, '\n').replace(/<[^>]*>/g, '').replace(/\u00a0/g, ' ');
     emit('debug', 'decode.formatting', 'Removed log display markup without running scripts');
   }
+  const envelopePattern = /<(?:[\w.-]+:)?Message(?=\s|>)[\s\S]*?<\/(?:[\w.-]+:)?Message\s*>/g;
   let envelopes: RegExpMatchArray[] = [];
   let depth = 0;
   for (; depth <= 8; depth++) {
-    envelopes = [...text.matchAll(/<(?:[\w.-]+:)?Message(?=\s|>)[\s\S]*?<\/(?:[\w.-]+:)?Message\s*>/g)];
+    envelopes = [...text.matchAll(envelopePattern)];
     if (envelopes.length) break;
     const decoded = unescape(text);
     if (decoded === text) break;
@@ -51,6 +73,12 @@ export function parseScriptLog(log: IguanaLog, emit: DiagnosticSink): ScriptEven
     const hl7 = /(?:^|\n)MSH\|/.test(text);
     emit('info', hl7 ? 'classify.hl7' : 'classify.other', hl7 ? 'Downstream HL7 recorded; not used as a new SCRIPT order' : 'No SCRIPT Message envelope in this log', { ...origin, characters: text.length });
     return [];
+  }
+  // Detect truncated or unenclosed SCRIPT fragments outside matched envelopes so
+  // a malformed sibling cannot slip past normal intake checks.
+  const remainder = text.replace(envelopePattern, '');
+  if (/<\/?(?:[\w.-]+:)?(?:NewRx|CancelRx|Message)(?=\s|>|\/)/i.test(remainder)) {
+    emit('error', 'decode.failed', 'Log contains incomplete or unenclosed SCRIPT content outside a complete Message envelope', { ...origin, characters: remainder.length });
   }
   const results: ScriptEvent[] = [];
   for (const match of envelopes) {
@@ -69,11 +97,33 @@ export function parseScriptLog(log: IguanaLog, emit: DiagnosticSink): ScriptEven
         doc = parseXml(xml);
       }
       const root = doc.documentElement;
-      const header = at(root, 'Header');
-      const body = at(root, 'Body');
-      const transaction = body?.children[0];
-      if (!header || !transaction) throw new Error('SCRIPT Header or Body transaction is missing.');
+      if (local(root) !== 'message') throw new Error('Unexpected SCRIPT root element.');
+      if (Array.from(doc.getElementsByTagName('*')).some(node => node !== root && local(node) === 'message')) {
+        throw new Error('Nested SCRIPT Message envelope is not supported.');
+      }
+      const headers = children(root, 'Header');
+      const bodies = children(root, 'Body');
+      if (headers.length !== 1 || bodies.length !== 1) throw new Error('SCRIPT Message must contain exactly one Header and one Body.');
+      const header = headers[0];
+      const body = bodies[0];
+      if (body.children.length !== 1) throw new Error('SCRIPT Body must contain exactly one transaction.');
+      const transaction = body.children[0];
       const kind = transaction.localName;
+      const isNewRx = kind.toLowerCase() === 'newrx';
+      // Enforce single-valued critical elements so duplicate tags cannot hide conflicting content.
+      uniqueAt(header, 'MessageID');
+      uniqueAt(header, 'From');
+      uniqueAt(header, 'PrescriberOrderNumber');
+      uniqueAt(header, 'SentTime');
+      if (isNewRx) {
+        uniqueAt(transaction, 'Facility');
+        uniqueAt(transaction, 'Facility/Identification/FacilityID');
+        uniqueAt(transaction, 'Patient');
+        uniqueAt(transaction, 'MedicationPrescribed');
+        uniqueAt(transaction, 'MedicationPrescribed/DrugDescription');
+        uniqueAt(transaction, 'MedicationPrescribed/Sig');
+        uniqueAt(transaction, 'MedicationPrescribed/Sig/SigText');
+      }
       const medication = at(transaction, 'MedicationPrescribed');
       const patient = at(transaction, 'Patient/HumanPatient/Identification');
       const patientRefType = ['MedicalRecordIdentificationNumberEHR', 'PatientAccountNumber'].find(name => patient && value(patient, name)) ?? '';
@@ -131,15 +181,23 @@ export function parseScriptLog(log: IguanaLog, emit: DiagnosticSink): ScriptEven
         facilityRoom: patientLocation && value(patientLocation, 'FacilityRoom'),
         facilityBed: patientLocation && value(patientLocation, 'FacilityBed'),
         structuredIndication: medication && value(medication, 'Sig/Instruction/IndicationForUse/Indication/Text'),
-        primaryDiagnosisDescription: kind.toLowerCase() === 'newrx'
+        primaryDiagnosisDescription: isNewRx
           ? (medication && value(medication, 'Diagnosis/Primary/Description')) ?? null
           : undefined,
+        structuredSig: isNewRx && medication ? readStructuredSig(medication) : undefined,
         instructionFacts: facts, channel: log.channel, logId: log.logId, position: log.position,
       };
+      const pon = value(header, 'PrescriberOrderNumber');
+      const facility = value(transaction, 'Facility/Identification/FacilityID');
+      const drug = medication && value(medication, 'DrugDescription');
+      const directions = medication && value(medication, 'Sig/SigText');
+      if (isNewRx && [messageId, sender, pon, facility, patientRef, drug, directions].some(field => field && hasControlChars(field))) {
+        throw new Error('SCRIPT message contains invalid control characters.');
+      }
       const event: ScriptEvent = {
         kind, messageId, sender, sentTime, relatesToMessageId: value(header, 'RelatesToMessageID'),
-        pon: value(header, 'PrescriberOrderNumber'), facility: value(transaction, 'Facility/Identification/FacilityID'), patientRef,
-        drug: medication && value(medication, 'DrugDescription'), directions: medication && value(medication, 'Sig/SigText'),
+        pon, facility, patientRef,
+        drug, directions,
         metadata, warnings, log: origin,
       };
       emit('debug', 'schema.inventory', 'SCRIPT field paths and structured instructions', { kind, messageId, paths, instructionFacts: facts, displayRepairs: repairs });

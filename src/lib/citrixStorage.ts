@@ -5,6 +5,7 @@ import { traceLogger, type TraceEvent } from './diagnostics/traceLogger';
 import type { TechnicianFeedback } from './feedbackTypes';
 import { recordPilotEvent } from './pilotDiagnostics';
 import { mergeDiscrepancyReports, readDatabaseDiscrepancies, writeDatabaseDiscrepancies } from './discrepancyDatabase';
+import { cloneDefaultExclusions, DEFAULT_EXCLUSIONS_VERSION } from './defaultExclusions';
 
 export interface StoredQueueOrder {
   id: string;
@@ -48,7 +49,7 @@ export interface CitrixStorageAdapter {
   appendFeedback(report: TechnicianFeedback): Promise<'file_system' | 'browser_cache'>;
   readPreferences(options?: { bypassPending?: boolean }): Promise<TechnicianPreferences>;
   writePreferences(prefs: TechnicianPreferences, options?: { immediate?: boolean; debounceMs?: number }): Promise<void>;
-  appendTraceLogs(events: TraceEvent[]): Promise<{ destination: 'file_system' | 'browser_cache'; destinationId: string; recordsSaved: number }>;
+  appendTraceLogs(events: TraceEvent[]): Promise<{ destination: 'file_system' | 'browser_cache'; destinationId: string; recordsSaved: number; droppedCount?: number; acknowledgedIds?: string[]; droppedIds?: string[] }>;
   readTraceLogs(): Promise<TraceEvent[]>;
   flushPendingWrites(): Promise<void>;
   flush(): Promise<void>;
@@ -65,6 +66,8 @@ export const DEFAULT_PREFERENCES: TechnicianPreferences = {
   defaultAdminTimes: {
     COU: '1800',
   },
+  exclusions: cloneDefaultExclusions(),
+  defaultExclusionsVersion: DEFAULT_EXCLUSIONS_VERSION,
 };
 
 class MemoryCitrixStorageAdapter implements CitrixStorageAdapter {
@@ -596,12 +599,12 @@ class MemoryCitrixStorageAdapter implements CitrixStorageAdapter {
     await Promise.all(promises);
   }
 
-  async appendTraceLogs(events: TraceEvent[]): Promise<{ destination: 'file_system' | 'browser_cache'; destinationId: string; recordsSaved: number }> {
+  async appendTraceLogs(events: TraceEvent[]): Promise<{ destination: 'file_system' | 'browser_cache'; destinationId: string; recordsSaved: number; droppedCount?: number; acknowledgedIds?: string[]; droppedIds?: string[] }> {
     if (!events || events.length === 0) {
       return { destination: this.getStorageMode(), destinationId: this.getDestinationId(), recordsSaved: 0 };
     }
 
-    return new Promise<{ destination: 'file_system' | 'browser_cache'; destinationId: string; recordsSaved: number }>((resolve, reject) => {
+    return new Promise<{ destination: 'file_system' | 'browser_cache'; destinationId: string; recordsSaved: number; droppedCount?: number; acknowledgedIds?: string[]; droppedIds?: string[] }>((resolve, reject) => {
       this.writeQueueItems.push(async () => {
         let fileSystemError: unknown = null;
         if (this.dirHandle) {
@@ -618,7 +621,7 @@ class MemoryCitrixStorageAdapter implements CitrixStorageAdapter {
               await writable.write(existing + newLines);
             }
             await writable.close();
-            resolve({ destination: 'file_system', destinationId: this.getDestinationId(), recordsSaved: events.length });
+            resolve({ destination: 'file_system', destinationId: this.getDestinationId(), recordsSaved: events.length, droppedCount: 0, acknowledgedIds: events.map(e => e.id), droppedIds: [] });
             return;
           } catch (err) {
             fileSystemError = err;
@@ -630,7 +633,29 @@ class MemoryCitrixStorageAdapter implements CitrixStorageAdapter {
           const existing = this.readLocalStorage<TraceEvent[]>('citrix_storage_trace_logs', []);
           const existingIds = new Set(existing.map((e) => e.id));
           const fresh = events.filter((e) => !existingIds.has(e.id));
-          const combined = [...existing, ...fresh].slice(-500);
+          // Retention is by sequence, not arrival: re-submitting evicted
+          // older events on retry must not displace newer retained records
+          // (append+tail-slice would oscillate evictions forward). Keep the
+          // newest 500 by seq; seq-less legacy records sort first stably.
+          const combined = [...existing, ...fresh]
+            .map((e, i) => [e, i] as const)
+            .sort((a, b) => ((a[0].seq ?? 0) - (b[0].seq ?? 0)) || a[1] - b[1])
+            .map(([e]) => e)
+            .slice(-500);
+          // Honest retention accounting: the 500-record tail slice can evict
+          // the oldest submitted events. Report only fresh events actually
+          // retained in the cache, never the submitted count.
+          // Exact-ID accounting: acknowledged = already-present submitted
+          // IDs (confirmed present, nothing new saved) + fresh IDs retained
+          // after the slice; dropped = fresh submitted IDs evicted.
+          const retainedIds = new Set(combined.map((e) => e.id));
+          const retainedFreshIds = fresh.filter((e) => retainedIds.has(e.id)).map((e) => e.id);
+          const acknowledgedIds = [
+            ...events.filter((e) => existingIds.has(e.id)).map((e) => e.id),
+            ...retainedFreshIds,
+          ];
+          const droppedIds = fresh.filter((e) => !retainedIds.has(e.id)).map((e) => e.id);
+          const retainedFresh = retainedFreshIds.length;
           const saved = this.writeLocalStorage('citrix_storage_trace_logs', combined);
           if (!saved) {
             const errorMsg = fileSystemError
@@ -639,7 +664,7 @@ class MemoryCitrixStorageAdapter implements CitrixStorageAdapter {
             reject(new Error(errorMsg));
             return;
           }
-          resolve({ destination: 'browser_cache', destinationId: 'browser_cache', recordsSaved: fresh.length });
+          resolve({ destination: 'browser_cache', destinationId: 'browser_cache', recordsSaved: retainedFresh, droppedCount: droppedIds.length, acknowledgedIds, droppedIds });
         } catch (err) {
           reject(err);
         }

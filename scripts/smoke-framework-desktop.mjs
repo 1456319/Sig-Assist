@@ -5,7 +5,8 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
-import { helperExecutable } from './framework-desktop.mjs';
+import { helperExecutable, normalizeWorkflowSnapshot } from './framework-desktop.mjs';
+import { inspectSyntheticWorkflow } from './iguana-bridge.mjs';
 const exec = promisify(execFile);
 if (process.platform !== 'win32') throw new Error('This smoke test needs Windows UI Automation.');
 const folder = await mkdtemp(path.join(tmpdir(), 'sig-desktop-'));
@@ -72,12 +73,58 @@ try {
   assert.equal(workflowObserved.fields.linked_sig, 'PREVIEW SIG PRIVATE VALUE');
   assert.equal(workflowObserved.fields.quantity, 'QUANTITY PRIVATE VALUE');
   assert.equal(workflowObserved.fields.admin_times, '0900, 2100');
+  assert.equal(workflowObserved.fields.profileOnly, 'On');
   assert.doesNotMatch(JSON.stringify(workflowObserved), /PAT-1|FAC-1|PASSWORD PRIVATE VALUE|HIDDEN PRIVATE VALUE/);
   assert.equal(workflowObserved.preview.code, 'NONE');
+  await command({ wizardFixture: 'queue' });
+  const queue = normalizeWorkflowSnapshot(await workflow());
+  assert.equal(queue.ok, true, JSON.stringify(queue));
+  assert.equal(queue.view, 'work_queue');
+  assert.equal(queue.pon, 'SYNTHETIC-1');
+  assert.equal(queue.fields.backButtonText, '_Process Request');
+  assert.equal(queue.fields.nextButtonText, '_Refuse Request');
+  assert.equal(queue.fields.cancelButtonText, '_Quit');
+  assert.equal(queue.fields.backButtonEnabled, 'true');
+  assert.equal(queue.fields.nextButtonEnabled, 'false');
+  assert.equal(queue.fields.cancelButtonEnabled, 'true');
+  assert.equal(queue.wizardButtonInversion, 'PROCESS_BACK_REFUSE_NEXT');
+  assert.equal(queue.wizardNavigationBlocked, true);
+  await command({ wizardFixture: 'denial' });
+  const denial = normalizeWorkflowSnapshot(await workflow());
+  assert.equal(denial.fields.backButtonText, '_Process Denial');
+  assert.equal(denial.wizardButtonInversion, 'PROCESS_DENIAL');
+  assert.equal(denial.wizardNavigationBlocked, true);
+  for (const [mode, view] of [['product', 'product_selection'], ['substitution', 'generic_substitution']]) {
+    await command({ wizardFixture: mode });
+    const observed = normalizeWorkflowSnapshot(await workflow());
+    assert.equal(observed.ok, true, JSON.stringify(observed));
+    assert.equal(observed.view, view);
+    assert.equal(observed.fields.writtenDrug, 'SYNTHETIC WRITTEN');
+    assert.equal(observed.fields.selectedDrug, 'SYNTHETIC SELECTED');
+    assert.equal(observed.fields.ndc, 'SYNTHETIC NDC');
+    assert.equal(observed.fields.backButtonText, '_Back');
+    assert.equal(observed.fields.nextButtonText, '_Next');
+    assert.equal(observed.fields.cancelButtonText, '_Cancel');
+  }
+  await command({ wizardFixture: 'closed', wizardState: 'true' });
+  assert.equal(JSON.parse(await readFile(path.join(folder, 'wizard-state.json'), 'utf8')).invocations, 0);
+  assert.equal((await workflow()).view, 'rx_entry');
+  // Run the actual controlled Windows fixture's passive snapshot through the
+  // same metadata gate as the dry-run. No simulated step dispatches UIA writes.
+  const passiveGate = inspectSyntheticWorkflow(workflowObserved, 'SYNTHETIC-1', 'directions');
+  assert.equal(passiveGate.identity, 'verified');
+  assert.equal(passiveGate.preview, 'none');
+  assert.doesNotMatch(JSON.stringify(passiveGate), /SYNTHETIC-1|PRIVATE VALUE|OLD SIG/);
+  assert.equal(inspectSyntheticWorkflow(workflowObserved, 'SYNTHETIC-WRONG', 'directions').reason, 'IDENTITY_CHANGED');
   await command({ preview: 'unowned' });
   assert.equal((await workflow()).preview.code, 'NONE', 'Same-process title alone does not establish window ownership.');
-  await command({ preview: 'wrongTitle' });
-  assert.equal((await workflow()).preview.code, 'NONE');
+  for (const [mode, code] of [['wrongTitle','UNEXPECTED_OWNED_MODAL'], ['error','BLOCKING_ERROR_MODAL'], ['dc','DC_ORDER_CONFIRMATION_MODAL'],
+      ['abort','ABORT_PROCESSING_MODAL'], ['timeout','SESSION_TIMEOUT_MODAL'], ['confirmation','CONFIRMATION_MODAL']]) {
+    await command({ preview: mode });
+    const observed = await workflow();
+    assert.equal(observed.preview.code, code);
+    assert.equal(observed.preview.text, undefined);
+  }
   await command({ preview: 'owned' });
   const ownedPreview = await workflow();
   assert.equal(ownedPreview.preview.code, 'OK', JSON.stringify(ownedPreview.preview));
@@ -90,6 +137,13 @@ try {
   await until(() => readFile(path.join(foreignFolder, 'ready')));
   await command({ preview: 'owned', previewText: 'FOREIGN PROCESS PREVIEW' }, foreignFolder);
   assert.deepEqual((await workflow()).preview, ownedPreview.preview, 'Another process with the exact same dialog title must be ignored.');
+  // The other synthetic process owns focus. Observe the remembered original
+  // root without re-focusing or retrying; external focus must never seed it.
+  await command({ preview: 'closed', focus: 'quantity', snapshot: 'true' }, foreignFolder);
+  assert.equal(JSON.parse(await readFile(path.join(foreignFolder, 'state.json'), 'utf8')).focus, 'quantity');
+  const externalFocus = await run({ action: 'observe', key: '34'.repeat(32), entryWindow: entry.entryWindow, scanOffset: 0 });
+  assert.equal(externalFocus.ok, true);
+  assert.equal(externalFocus.prioritySeeds, 0, JSON.stringify({ focusSeedStatus: ['seeded','outside_window','budget_expired','unavailable'].includes(externalFocus.focusSeedStatus) ? externalFocus.focusSeedStatus : 'unavailable', prioritySeeds: externalFocus.prioritySeeds }));
   foreignApp.kill(); foreignApp = undefined;
   await command({ pon: 'SYNTHETIC-NEXT' });
   const stalePreview = await workflow();
@@ -112,6 +166,7 @@ try {
   assert.equal(modalPreview.ok, true, JSON.stringify(modalPreview));
   assert.equal(modalPreview.preview.text, 'SYNTHETIC EXPANDED PREVIEW');
   assert.equal(modalPreview.preview.association, 'unpaired');
+  assert.equal(inspectSyntheticWorkflow(modalPreview, modalPreview.pon, 'directions').reason, 'FOCUS_OR_MODAL');
   await command({ preview: 'closed', pon: 'SYNTHETIC-1' });
   assert.equal((await workflow()).preview.code, 'NONE');
   await command({ preview: 'owned' });
@@ -141,6 +196,28 @@ try {
   assert.equal(besideGrid.fields.draft_sig, 'OLD SIG', 'A dense adjacent detail table must not starve field capture.');
   await command({ observationGrid: 'false' });
   const events = []; let eventBuffer = '';
+  async function checkWindowEdges() {
+    const from = events.length;
+    const edges = () => events.slice(from).filter(event => event.kind === 'modal_transition');
+    // An ordinary child HWND should wake the reader, never claim a popup.
+    await command({ deliveryDate: 'true' });
+    await command({ deliveryDate: 'false' });
+    await until(() => events.slice(from).some(event => event.kind === 'changed'));
+    await command({ preview: 'unowned' });
+    await command({ preview: 'closed' });
+    assert.deepEqual(edges(), [], 'Child and unowned windows must not create lifecycle events.');
+
+    // No workflow snapshot runs during this entire open/hide interval.
+    // Show(owner) is deliberately modeless. The hook cannot classify it.
+    await command({ preview: 'owned' });
+    await until(() => edges().some(event => event.phase === 'open'));
+    await command({ hidePreview: 'true' });
+    await until(() => edges().some(event => event.phase === 'close'));
+    await command({ preview: 'closed' });
+    assert.equal((await workflow()).preview.code, 'NONE');
+    assert.deepEqual(edges().map(event => event.phase), ['open', 'close']);
+    assert.doesNotMatch(JSON.stringify(edges()), /SYNTHETIC|PRIVATE|Expanded Sig Text|patient|pon|category/i);
+  }
   eventWatcher = spawn(helper, ['--test-process', 'SigAssistFrameworkFixture'], { stdio: ['pipe', 'pipe', 'pipe'] });
   eventWatcher.stdout.setEncoding('utf8');
   eventWatcher.stdout.on('data', chunk => {
@@ -152,6 +229,7 @@ try {
   });
   eventWatcher.stdin.end(JSON.stringify({ action: 'watch', entryWindow: entry.entryWindow, parentPid: process.pid }));
   await until(() => events.some(event => event.kind === 'ready'));
+  await checkWindowEdges();
   const eventCount = events.length;
   await command({ preview: 'owned' });
   await until(() => events.slice(eventCount).some(event => event.kind === 'changed'));
@@ -176,6 +254,7 @@ try {
   });
   eventWatcher.stdin.end(JSON.stringify({ action: 'watch', entryWindow: entry.entryWindow, parentPid: process.pid, testUiaUnavailable: true }));
   await until(() => events.some(event => event.kind === 'uia_unavailable'));
+  await checkWindowEdges();
   const degradedCount = events.length;
   await command({ sig: 'WINDOWS EVENT FALLBACK SYNTHETIC SIG' });
   await until(() => events.slice(degradedCount).some(event => event.kind === 'changed'));
@@ -327,9 +406,23 @@ try {
   assert.equal((await run({ action: 'observe', key })).code, 'SELECTION_REQUIRED');
   await command({ wide: 'true', focus: 'quantity', snapshot: 'true' });
   assert.deepEqual(JSON.parse(await readFile(path.join(folder, 'state.json'), 'utf8')), { focus: 'quantity', decorativeControls: 1000 });
-  const observed = await run({ action: 'observe', key, entryWindow: entry.entryWindow, scanOffset: 0 });
-  assert.equal(observed.ok, true, JSON.stringify(observed)); assert.ok(observed.controls.length > 0);
-  assert.ok(observed.cacheReads > 0); assert.ok(observed.prioritySeeds > 0);
+  const focusDiagnostics = snapshot => ({
+    ...Object.fromEntries(['elapsedMs','cacheReads','prioritySeeds','errors','visitedCount'].filter(key => Number.isSafeInteger(snapshot[key]) && snapshot[key] >= 0).map(key => [key, snapshot[key]])),
+    focusSeedStatus: ['seeded','outside_window','budget_expired','unavailable'].includes(snapshot.focusSeedStatus) ? snapshot.focusSeedStatus : 'unavailable',
+  });
+  let observed = await run({ action: 'observe', key, entryWindow: entry.entryWindow, scanOffset: 0 });
+  const seedAttempts = [focusDiagnostics(observed)];
+  // One retry only for the positive owned synthetic fixture when focus is lost.
+  // Budget expiration, failed reads and the cross-window negative never retry.
+  if (observed.ok && observed.prioritySeeds === 0 && ['outside_window','unavailable'].includes(observed.focusSeedStatus)) {
+    await command({ focus: 'quantity', snapshot: 'true' });
+    assert.deepEqual(JSON.parse(await readFile(path.join(folder, 'state.json'), 'utf8')), { focus: 'quantity', decorativeControls: 1000 });
+    observed = await run({ action: 'observe', key, entryWindow: entry.entryWindow, scanOffset: 0 });
+    seedAttempts.push(focusDiagnostics(observed));
+  }
+  assert.equal(observed.ok, true, JSON.stringify(focusDiagnostics(observed))); assert.ok(observed.controls.length > 0);
+  assert.ok(observed.cacheReads > 0); assert.ok(observed.prioritySeeds > 0, JSON.stringify(seedAttempts));
+  assert.equal(observed.focusSeedStatus, 'seeded');
   assert.equal(observed.scanOffset, 0);
   const stable = await run({ action: 'observe', key, entryWindow: entry.entryWindow, scanOffset: 173 });
   const reached = new Set([...observed.controls, ...stable.controls].map(c => c.label));
@@ -338,7 +431,7 @@ try {
   const reachDiagnostics = [observed, stable].map(snapshot => ({
     scanOffset: snapshot.scanOffset, elapsedMs: snapshot.elapsedMs, nodeCount: snapshot.nodeCount,
     visitedCount: snapshot.visitedCount, cacheReads: snapshot.cacheReads, prioritySeeds: snapshot.prioritySeeds,
-    errors: snapshot.errors, partial: snapshot.partial,
+    errors: snapshot.errors, partial: snapshot.partial, focusSeedStatus: focusDiagnostics(snapshot).focusSeedStatus,
     labels: snapshot.controls.filter(c => c.label).map(c => c.label),
   }));
   for (const label of ['quantity', 'days supply', 'package type', 'start date']) assert.ok(reached.has(label), `Wide fixture did not reach ${label}: ${JSON.stringify(reachDiagnostics)}`);

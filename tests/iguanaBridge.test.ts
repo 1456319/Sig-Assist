@@ -6,9 +6,11 @@ import { mkdtemp, writeFile, readFile, rm, copyFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { sanitizeGapReport } from '../src/lib/fullAutoGap';
+import { sanitizeDryRunTrace, dryRunOrderClasses, dryRunPageSummary } from '../src/lib/fullAutoDryRun';
 // Runtime script deliberately uses no package dependencies.
 // @ts-expect-error JavaScript bridge is tested in its native Node runtime.
-import { createBridge, makeQuery, startBridge, defaultHtmlPath, credentialsFromLoginPage } from '../scripts/iguana-bridge.mjs';
+import { createBridge, makeQuery, startBridge, defaultHtmlPath, credentialsFromLoginPage, runFullAutoFixtureDryRun, evaluateFixtureRoute, classifyFixtureOrder, compareFixtureBatch } from '../scripts/iguana-bridge.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
@@ -31,6 +33,244 @@ async function start(options: Record<string, unknown> = {}) {
 }
 
 describe('local read-only bridge', () => {
+  it('replays consecutive dummy orders with independent batch expectation, scope and canonical archived holds', async () => {
+    const desktop = vi.fn(async () => { throw Error('must not dispatch'); });
+    const bridge = await listen(createBridge({ desktop }));
+    const post = async (endpoint: string, body: object) => fetch(bridge + endpoint, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    const input = { route: 'morning', clock: 'before', policy: 'inclusive', fault: 'none', sequence: 'newrx',
+      patientBranch: 'direct', substitution: 'none', expectedBatch: null, batchCase: 'matching', wizardButtons: 'inverted',
+      workQueueFolder: 'Inbound', workQueueMessageType: 'NewRx' };
+    for (const priorFacilityScope of ['same_facility', 'cross_facility_shared_label'])
+      for (const priorSessionBatch of ['fixture_a','fixture_b'])
+        for (const expectedBatch of [null,'fixture_a','fixture_b']) {
+          const fixture = { ...input, priorSessionBatch, priorFacilityScope, expectedBatch };
+          const trace = runFullAutoFixtureDryRun(fixture);
+          const reason = expectedBatch === null ? 'STICKY_BATCH_CARRYOVER' : expectedBatch !== priorSessionBatch ? 'BATCH_MISMATCH' : 'OK';
+          expect(trace).toMatchObject({ priorSessionBatch, priorFacilityScope, reason, writeAttempted: false, writeUncertain: false });
+          expect(trace.state).toBe(reason === 'OK' ? 'ready_for_review' : 'held');
+          expect(sanitizeDryRunTrace(trace)).toEqual(trace);
+          expect(JSON.stringify(trace.frames)).not.toMatch(/fixture_a|fixture_b/);
+          if (reason === 'OK') {
+            for (const batchCase of ['blank_rx_entry','unavailable_rx_entry','other_rx_entry']) {
+              const later = runFullAutoFixtureDryRun({ ...fixture, batchCase });
+              expect(later).toMatchObject({ reason: 'BATCH_MISMATCH', state: 'held' });
+              expect(dryRunPageSummary(later)).toEqual({ observedPage: 'rx_entry', lastVerifiedPage: 'directions' });
+              expect(sanitizeDryRunTrace(later)).toEqual(later);
+            }
+          } else {
+            const report = { schemaVersion: 1, synthetic: true, incidentId: '77777777-7777-4777-8777-777777777777',
+              appVersion: '0.1.42', buildId: 'a'.repeat(64), phase: 'observe', reason, observedPage: 'unknown',
+              lastVerifiedPage: 'unknown', identityStatus: 'verified', captureStatus: 'not_requested', technicianOutcome: 'dismissed',
+              explanation: 'sticky_batch_review', rereadStatus: 'not_requested', writeAttempted: false, writeUncertain: false,
+              elapsedMs: 2, budgetMs: 3000, verifiedRoles: [], pendingRoles: [], dryRunTrace: trace };
+            const canonical = sanitizeGapReport(report);
+            expect(canonical).toMatchObject({ observedPage: 'directions', lastVerifiedPage: 'product_selection', dryRunTrace: trace });
+            expect(await (await post('/connector/fullauto/gaps', { report })).json()).toMatchObject({ ok: true, report: canonical });
+            const tampered = { ...trace, priorSessionBatch: 'PRIVATE-CANARY' };
+            expect(sanitizeGapReport({ ...report, dryRunTrace: tampered })).toBeUndefined();
+            expect((await post('/connector/fullauto/gap', { ...report, dryRunTrace: tampered })).status).toBe(400);
+            expect(sanitizeGapReport({ ...report, writeUncertain: true })).toBeUndefined();
+            const falsePage = { ...trace, frames: trace.frames.map((frame: { expectedView: string }) => ({ ...frame, ...(frame.expectedView === 'directions' ? { observedView: 'rx_entry' } : {}) })) };
+            expect(sanitizeDryRunTrace(falsePage)).toBeUndefined();
+            expect(sanitizeGapReport({ ...report, dryRunTrace: falsePage })).toBeUndefined();
+            expect((await post('/connector/fullauto/gap', { ...report, dryRunTrace: falsePage })).status).toBe(400);
+          }
+        }
+    const matching = { ...input, expectedBatch: 'fixture_a', priorSessionBatch: 'fixture_a', priorFacilityScope: 'same_facility' };
+    for (const [patch, reason] of [
+      [{ policy: 'unknown' }, 'CUTOFF_POLICY_UNKNOWN'],
+      [{ fault: 'modal' }, 'FOCUS_OR_MODAL'],
+      [{ fault: 'unknown_screen' }, 'UNSUPPORTED_PAGE'],
+      [{ fault: 'read_limit' }, 'READ_FAILED'],
+      [{ fault: 'order_changed' }, 'IDENTITY_CHANGED'],
+      [{ fault: 'missing_field' }, 'BATCH_MISMATCH'],
+      [{ orderClass: 'paxit_future' }, 'ORDER_CLASS_REVIEW_REQUIRED'],
+      [{ workQueueFolder: 'Pending' }, 'WORK_QUEUE_SCOPE_BLOCKED'],
+    ] as const) {
+      const trace = runFullAutoFixtureDryRun({ ...matching, ...patch });
+      expect(trace).toMatchObject({ state: 'held', reason, writeAttempted: false, writeUncertain: false });
+      expect(sanitizeDryRunTrace(trace)).toEqual(trace);
+    }
+    const ready = runFullAutoFixtureDryRun(matching);
+    expect(sanitizeDryRunTrace({ ...ready, frames: ready.frames.map((frame: object) => ({ ...frame, rawBatch: 'PRIVATE-CANARY' })) })).toBeUndefined();
+    expect(runFullAutoFixtureDryRun({ ...input, priorFacilityScope: 'same_facility' })).toBeNull();
+    expect(runFullAutoFixtureDryRun({ ...input, priorSessionBatch: 'PRIVATE-CANARY' })).toBeNull();
+    expect(desktop).not.toHaveBeenCalled();
+  });
+  it('uses denial > unverified button > queue scope precedence for fixed folder and message combinations', () => {
+    const base = { route: 'morning', clock: 'before', policy: 'inclusive', fault: 'none', sequence: 'newrx',
+      patientBranch: 'direct', substitution: 'none', expectedBatch: null, batchCase: 'matching' };
+    for (const workQueueFolder of [...["All","Inbound","Refills","Change","Cancel","Processed","Problem","Pending","WaitingForClarification","unknown"], undefined])
+      for (const workQueueMessageType of [...["NewRx","RenewalRequest","ChangeRx","CancelRx","Denial","unknown"], undefined])
+        for (const wizardButtons of ['inverted','unverified','denial']) {
+          const trace = runFullAutoFixtureDryRun({ ...base, workQueueFolder, workQueueMessageType, wizardButtons });
+          const evaluated = workQueueFolder !== undefined || workQueueMessageType !== undefined;
+          const reason = wizardButtons === 'denial' || workQueueMessageType === 'Denial' ? 'WIZARD_DENIAL_BLOCKED' :
+            wizardButtons === 'unverified' ? 'WIZARD_BUTTON_UNVERIFIED' :
+            evaluated && (workQueueFolder !== 'Inbound' || workQueueMessageType !== 'NewRx') ? 'WORK_QUEUE_SCOPE_BLOCKED' : 'OK';
+          expect(trace).toMatchObject({ reason, writeAttempted: false, writeUncertain: false });
+          expect(sanitizeDryRunTrace(trace)).toEqual(trace);
+          if (reason !== 'OK') expect(dryRunPageSummary(trace)).toEqual({ observedPage: 'work_queue', lastVerifiedPage: 'unknown' });
+          if (evaluated) expect(trace.frames[0]).toMatchObject({ workQueueFolder: workQueueFolder ?? 'unknown', workQueueMessageType: workQueueMessageType ?? 'unknown' });
+        }
+    expect(runFullAutoFixtureDryRun({ ...base, wizardButtons: 'inverted', workQueueFolder: 'PRIVATE-CANARY' })).toBeNull();
+  });
+  it('models the documented NewRx order with optional branches, no actual dispatch, and fail-closed cutoffs', () => {
+    for (const patientBranch of ['direct','patient_selection','patient_orders','patient_both'])
+      for (const substitution of ['none','generic_substitution','biosimilar_substitution','house_stock']) {
+        const input = { route: 'morning', clock: 'before', policy: 'inclusive', fault: 'none', sequence: 'newrx',
+          patientBranch, substitution, expectedBatch: 'fixture_a', batchCase: 'matching', wizardButtons: 'inverted' };
+        const trace = runFullAutoFixtureDryRun(input);
+        const expected = ['work_queue', ...(patientBranch === 'patient_selection' || patientBranch === 'patient_both' ? ['patient_selection'] : []),
+          ...(patientBranch === 'patient_orders' || patientBranch === 'patient_both' ? ['patient_orders'] : []), 'product_selection',
+          ...(substitution === 'none' ? [] : [substitution]), 'directions','rx_entry'];
+        expect(trace.frames.map((frame: { expectedView: string }) => frame.expectedView)).toEqual(expected);
+        expect(trace.frames[0].wizardGuard).toBe('process_back_refuse_next_blocked');
+        expect(trace).toMatchObject({ state: 'ready_for_review', writeAttempted: false, writeUncertain: false });
+        expect(sanitizeDryRunTrace(trace)).toEqual(trace);
+        const held = runFullAutoFixtureDryRun({ ...input, policy: 'unknown' });
+        expect(held).toMatchObject({ state: 'held', reason: 'CUTOFF_POLICY_UNKNOWN' });
+        expect(held.frames).toHaveLength(1);
+      }
+  });
+  it('holds prepopulated and unreadable batches on both relevant pages, including explicit blank expectations', () => {
+    const input = { route: 'evening', clock: 'before', policy: 'inclusive', fault: 'none', sequence: 'newrx',
+      patientBranch: 'direct', substitution: 'none', expectedBatch: null, batchCase: 'matching', wizardButtons: 'inverted' };
+    expect(compareFixtureBatch({ batch: ' A ' }, [], 'a')).toBe('matching');
+    expect(compareFixtureBatch({ batch: 'A' }, [], null)).toBe('sticky_carryover');
+    expect(compareFixtureBatch({}, [], null)).toBe('unavailable');
+    for (const expectedBatch of [null,'fixture_a','fixture_b'])
+      for (const page of ['directions','rx_entry']) {
+        for (const batchCase of ['other_' + page, 'unavailable_' + page, ...(expectedBatch ? ['blank_' + page] : [])]) {
+          const trace = runFullAutoFixtureDryRun({ ...input, expectedBatch, batchCase });
+          expect(trace).toMatchObject({ state: 'held', reason: expectedBatch === null && batchCase.startsWith('other') ? 'STICKY_BATCH_CARRYOVER' : 'BATCH_MISMATCH', writeAttempted: false });
+          expect(trace.frames.at(-1).expectedView).toBe(page);
+          expect(sanitizeDryRunTrace(trace)).toEqual(trace);
+          expect(JSON.stringify(trace.frames)).not.toMatch(/fixture_a|fixture_b/);
+        }
+      }
+    const blocked = runFullAutoFixtureDryRun({ ...input, wizardButtons: 'unverified' });
+    expect(blocked).toMatchObject({ state: 'held', reason: 'WIZARD_BUTTON_UNVERIFIED', writeAttempted: false });
+    expect(blocked.frames).toHaveLength(1);
+    expect(sanitizeDryRunTrace(blocked)).toEqual(blocked);
+    expect(runFullAutoFixtureDryRun({ ...input, expectedBatch: 'PRIVATE-CANARY' })).toBeNull();
+  });
+  it('recognizes denial and preserves exact held and last-verified pages across old archives and bridge responses', async () => {
+    const desktop = vi.fn(async () => { throw Error('must not dispatch'); });
+    const bridge = await listen(createBridge({ desktop }));
+    const post = async (endpoint: string, body: object) => fetch(bridge + endpoint, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    const input = { route: 'morning', clock: 'before', policy: 'inclusive', fault: 'none', sequence: 'newrx',
+      patientBranch: 'direct', substitution: 'none', expectedBatch: null, batchCase: 'matching', wizardButtons: 'inverted' };
+    const cases = [
+      [{ ...input, wizardButtons: 'denial' }, 'WIZARD_DENIAL_BLOCKED', 'work_queue', 'unknown'],
+      [{ ...input, wizardButtons: 'unverified' }, 'WIZARD_BUTTON_UNVERIFIED', 'work_queue', 'unknown'],
+      [{ ...input, batchCase: 'other_directions' }, 'STICKY_BATCH_CARRYOVER', 'directions', 'product_selection'],
+      [{ ...input, expectedBatch: 'fixture_a', batchCase: 'other_rx_entry' }, 'BATCH_MISMATCH', 'rx_entry', 'directions'],
+    ] as const;
+    for (const [fixture, reason, observedPage, lastVerifiedPage] of cases) {
+      const trace = runFullAutoFixtureDryRun(fixture);
+      expect(trace).toMatchObject({ state: 'held', reason, writeAttempted: false });
+      expect(sanitizeDryRunTrace(trace)).toEqual(trace);
+      expect(dryRunPageSummary(trace)).toEqual({ observedPage, lastVerifiedPage });
+      if (reason === 'WIZARD_DENIAL_BLOCKED') expect(trace.frames[0].wizardGuard).toBe('denial_blocked');
+      const report = { schemaVersion: 1, synthetic: true, incidentId: '77777777-7777-4777-8777-777777777777',
+        appVersion: '0.1.42', buildId: 'a'.repeat(64), phase: 'observe', reason, observedPage: 'unknown',
+        lastVerifiedPage: 'unknown', identityStatus: 'verified', captureStatus: 'not_requested', technicianOutcome: 'dismissed',
+        explanation: 'other_or_unsure', rereadStatus: 'not_requested', writeAttempted: false, writeUncertain: false,
+        elapsedMs: 2, budgetMs: 3000, verifiedRoles: [], pendingRoles: [], dryRunTrace: trace };
+      expect(await (await post('/connector/fullauto/gaps', { report })).json()).toMatchObject({ ok: true, report: { observedPage, lastVerifiedPage, dryRunTrace: trace } });
+    }
+    expect(desktop).not.toHaveBeenCalled();
+  });
+  it('crosses documented fixture order classes with every fictional route/cutoff combination without issuing a decision', () => {
+    const classes = ["unknown","paxit_profile_snf","paxit_profile_alf_valid","paxit_profile_alf_nonvalid","paxit_today","paxit_tomorrow","paxit_next_day","paxit_future","paxit_prn","paxit_partial","alf_fax","bulk_eye_ear","bulk_inhaler","bulk_liquid","bulk_nebulizer","bulk_nasal","bulk_patch","insulin_routine","insulin_prn","insulin_sliding_scale","injection_routine","injection_prn","weekday_schedule","monthly_schedule","every_n_days","duration_stop","paxit_titration","paxit_titration_future","split_sig_routine_prn","split_sig_insulin_sliding_scale","split_sig_treatments_multi_area","treatment_routine","treatment_prn","treatment_normal_saline"];
+    expect(classes).toEqual(Array.from(dryRunOrderClasses));
+    for (const orderClass of classes) {
+      const classification = classifyFixtureOrder(orderClass);
+      expect(classification.status).toBe('review_required');
+      expect(classification.requiredEvidence.length).toBeGreaterThan(0);
+      for (const route of ['morning', 'evening', 'sweeper', 'next_day_morning', 'next_day_sweeper'])
+        for (const clock of ['before', 'at', 'after'])
+          for (const policy of ['unknown', 'inclusive', 'exclusive']) {
+            const trace = runFullAutoFixtureDryRun({ route, clock, policy, fault: 'none', orderClass });
+            expect(trace).toMatchObject({ orderClass, classification, state: 'held', writeAttempted: false, writeUncertain: false });
+            expect(trace.reason).toBe(trace.policyOutcome === 'eligible' ? 'ORDER_CLASS_REVIEW_REQUIRED' : 'CUTOFF_POLICY_UNKNOWN');
+            expect(trace.frames).toHaveLength(trace.policyOutcome === 'eligible' ? 3 : 1);
+            expect(sanitizeDryRunTrace(trace)).toEqual(trace);
+            const newRx = runFullAutoFixtureDryRun({ route, clock, policy, fault: 'none', orderClass, sequence: 'newrx', patientBranch: 'direct', substitution: 'none', expectedBatch: null, batchCase: 'matching', wizardButtons: 'inverted' });
+            expect(newRx).toMatchObject({ state: 'held', reason: newRx.policyOutcome === 'eligible' ? 'ORDER_CLASS_REVIEW_REQUIRED' : 'CUTOFF_POLICY_UNKNOWN', writeAttempted: false });
+            expect(sanitizeDryRunTrace(newRx)).toEqual(newRx);
+          }
+    }
+    expect(classifyFixtureOrder('paxit_profile_alf_valid').requiredEvidence).toEqual(expect.arrayContaining(['refills', 'total_qty_written', 'order_validity']));
+    expect(classifyFixtureOrder('paxit_future').requiredEvidence).toEqual(expect.arrayContaining(['cycle_fill', 'unit_dose', 'profile_only', 'package_type', 'paxit_window']));
+    expect(classifyFixtureOrder('paxit_titration_future').requiredEvidence).toEqual(expect.arrayContaining(['titration_steps', 'separate_prescriptions', 'dc_time_policy', 'site_policy_reconciliation']));
+    expect(classifyFixtureOrder('split_sig_insulin_sliding_scale').requiredEvidence).toEqual(expect.arrayContaining(['bulk_only', 'routine_quantity_basis', 'combined_days_supply_basis', 'split_ui_behavior']));
+    expect(classifyFixtureOrder('treatment_normal_saline').requiredEvidence).toEqual(expect.arrayContaining(['normal_saline_exception', 'application_order', 'site_policy_reconciliation']));
+    expect(classifyFixtureOrder('alf_fax').requiredEvidence).toEqual(expect.arrayContaining(['pharmacy_site', 'signature_evidence', 'agent_agreement']));
+    expect(runFullAutoFixtureDryRun({ route: 'morning', clock: 'before', policy: 'inclusive', fault: 'none', orderClass: 'PRIVATE-CANARY' })).toBeNull();
+    expect(classifyFixtureOrder('__proto__')).toBeNull();
+  });
+  it('persists canonical classification holds and rejects altered evidence lists at the bridge', async () => {
+    const desktop = vi.fn(async () => { throw Error('must not dispatch'); });
+    const bridge = await listen(createBridge({ desktop }));
+    const post = async (endpoint: string, body: object) => fetch(bridge + endpoint, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    const trace = (await (await post('/connector/fullauto/dry-run', { synthetic: true, route: 'sweeper', clock: 'before',
+      policy: 'inclusive', fault: 'none', orderClass: 'paxit_profile_alf_valid' })).json()).result;
+    expect(trace).toMatchObject({ state: 'held', reason: 'ORDER_CLASS_REVIEW_REQUIRED', writeAttempted: false });
+    const report = { schemaVersion: 1, synthetic: true, incidentId: '77777777-7777-4777-8777-777777777777',
+      appVersion: '0.1.42', buildId: 'a'.repeat(64), phase: 'observe', reason: trace.reason, observedPage: 'rx_entry',
+      lastVerifiedPage: 'unknown', identityStatus: 'verified', captureStatus: 'not_requested', technicianOutcome: 'dismissed',
+      explanation: 'order_class_review', rereadStatus: 'not_requested', writeAttempted: false, writeUncertain: false,
+      elapsedMs: 2, budgetMs: 3000, verifiedRoles: [], pendingRoles: [], dryRunTrace: trace };
+    expect(await (await post('/connector/fullauto/gaps', { report })).json()).toMatchObject({ ok: true, report: { dryRunTrace: trace } });
+    const tampered = { ...trace, classification: { status: 'review_required', requiredEvidence: ['refills'] } };
+    expect(sanitizeDryRunTrace(tampered)).toBeUndefined();
+    expect((await post('/connector/fullauto/gap', { ...report, dryRunTrace: tampered })).status).toBe(400);
+    expect(desktop).not.toHaveBeenCalled();
+  });
+  it('evaluates five explicit synthetic route policies before, at and after their test cutoff', () => {
+    for (const route of ['morning', 'evening', 'sweeper', 'next_day_morning', 'next_day_sweeper']) {
+      for (const clock of ['before', 'at', 'after']) {
+        for (const policy of ['unknown', 'inclusive', 'exclusive']) {
+          const expected = policy === 'unknown' ? 'unknown' : clock === 'before' || clock === 'at' && policy === 'inclusive' ? 'eligible' : 'cutoff_review';
+          expect(evaluateFixtureRoute(route, clock, policy)).toBe(expected);
+          const result = runFullAutoFixtureDryRun({ route, clock, policy, fault: 'none' });
+          expect(result).toMatchObject({ policyOutcome: expected, state: expected === 'eligible' ? 'ready_for_review' : 'held', writeAttempted: false });
+          expect(result.frames).toHaveLength(expected === 'eligible' ? 3 : 1);
+        }
+      }
+    }
+  });
+  it.each([['unknown_screen', 'UNSUPPORTED_PAGE'], ['modal', 'FOCUS_OR_MODAL'], ['order_changed', 'IDENTITY_CHANGED'], ['missing_field', 'FIELD_CHANGED'], ['read_limit', 'READ_FAILED']])(
+    'halts at the first unexpected passive fixture state (%s)', (fault, reason) => {
+      const result = runFullAutoFixtureDryRun({ route: 'morning', clock: 'before', policy: 'inclusive', fault });
+      expect(result).toMatchObject({ state: 'held', reason, writeAttempted: false, writeUncertain: false });
+      expect(result.frames.at(-1).reason).toBe(reason);
+      expect(result.frames.length).toBe(fault === 'missing_field' ? 3 : 2);
+      expect(JSON.stringify(result)).not.toMatch(/fixture-value|SYNTHETIC-DRYRUN|SYNTHETIC-CHANGED/);
+    });
+  it('serves only fixed synthetic dry-run inputs without ever dispatching a desktop operation', async () => {
+    const desktop = vi.fn(async () => { throw Error('must not dispatch'); });
+    const bridge = await listen(createBridge({ desktop }));
+    const run = async (body: object) => fetch(bridge + '/connector/fullauto/dry-run', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    const request = { route: 'next_day_sweeper', clock: 'at', policy: 'exclusive', fault: 'none' };
+    expect((await run(request)).status).toBe(400);
+    expect((await run({ ...request, synthetic: true, route: 'invalid' })).status).toBe(400);
+    const result = await (await run({ ...request, synthetic: true, pon: 'PRIVATE-CANARY', snapshot: { raw: 'PRIVATE-CANARY' } })).json();
+    expect(result).toMatchObject({ ok: true, result: { state: 'held', policyOutcome: 'cutoff_review', reason: 'CUTOFF_POLICY_UNKNOWN' } });
+    expect(JSON.stringify(result)).not.toContain('PRIVATE-CANARY');
+    expect(desktop).not.toHaveBeenCalled();
+    const trace = result.result;
+    const report = { schemaVersion: 1, synthetic: true, incidentId: '33333333-3333-4333-8333-333333333333',
+      appVersion: '0.1.42', buildId: 'a'.repeat(64), phase: 'observe', reason: 'CUTOFF_POLICY_UNKNOWN',
+      observedPage: 'unknown', lastVerifiedPage: 'unknown', identityStatus: 'verified', captureStatus: 'not_requested',
+      technicianOutcome: 'abandon', explanation: 'route_policy_unknown', rereadStatus: 'not_requested',
+      writeAttempted: false, writeUncertain: false, elapsedMs: 2, budgetMs: 3000, verifiedRoles: [], pendingRoles: [], dryRunTrace: trace };
+    const postGap = (body: object) => fetch(bridge + '/connector/fullauto/gap', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    expect(await (await postGap(report)).json()).toMatchObject({ ok: true, report: { dryRunTrace: trace } });
+    expect((await postGap({ ...report, dryRunTrace: { ...trace, frames: [{ ...trace.frames[0], roles: ['PRIVATE-CANARY'] }] } })).status).toBe(400);
+  });
   it('prefills the browser from its active workstation profile without sending credentials to the page', async () => {
     const siteProfile = {
       serverUrl: 'http://fixture.invalid:6543',
@@ -191,6 +431,88 @@ describe('local read-only bridge', () => {
     expect((await (await fetch(bridge + '/connector/health')).json()).connection.state).toBe('unavailable');
   });
 
+  it('keeps only allowlisted synthetic gap fields and expires local fixture images', async () => {
+    let now = 1000;
+    // Minimal PNG header for the bridge's format and bounds validation. Native
+    // Windows smoke separately verifies the complete PNG produced by the helper.
+    const png = Buffer.alloc(33);
+    Buffer.from([137,80,78,71,13,10,26,10]).copy(png);
+    png.write('IHDR', 12); png.writeUInt32BE(640, 16); png.writeUInt32BE(320, 20);
+    const capture = vi.fn(async () => png);
+    const desktop = vi.fn(async () => ({ ok: true }));
+    const bridge = await listen(createBridge({ desktop, captureFixtureImage: capture, imageNow: () => now }));
+    const incidentId = '11111111-1111-4111-8111-111111111111';
+    const post = async (endpoint: string, body: object) => fetch(bridge + endpoint, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+    });
+    const imageBody = { incidentId, synthetic: true, optIn: true, scenario: 'field_recalculated', arbitrary: 'PRIVATE-CANARY' };
+    expect((await post('/connector/fullauto/fixture-image', { ...imageBody, optIn: false })).status).toBe(400);
+    expect((await post('/connector/fullauto/fixture-image', { ...imageBody, scenario: 'write_uncertain' })).status).toBe(400);
+    expect(capture).not.toHaveBeenCalled();
+    expect(await (await post('/connector/fullauto/fixture-image', imageBody)).json()).toMatchObject({ ok: true, code: 'SYNTHETIC_FIXTURE_RENDER' });
+    expect(capture).toHaveBeenCalledWith('field_recalculated');
+    const image = await fetch(bridge + '/connector/fullauto/fixture-image/' + incidentId);
+    expect(image.status).toBe(200); expect(image.headers.get('cache-control')).toBe('no-store');
+    expect((await image.arrayBuffer()).byteLength).toBe(33);
+    const report = { schemaVersion: 1, synthetic: true, incidentId, appVersion: '0.1.37', buildId: 'a'.repeat(64),
+      phase: 'observe', reason: 'FIELD_CHANGED', observedPage: 'rx_entry', lastVerifiedPage: 'unknown', identityStatus: 'verified',
+      captureStatus: 'captured_local', technicianOutcome: 'abandon', explanation: 'field_recalculated', rereadStatus: 'not_requested',
+      writeAttempted: false, writeUncertain: false, elapsedMs: 12, budgetMs: 5000, verifiedRoles: [], pendingRoles: ['quantity'],
+      note: 'PRIVATE-CANARY', rawValues: ['PRIVATE-CANARY'] };
+    expect((await post('/connector/fullauto/gap', { ...report, explanation: 'PRIVATE-CANARY' })).status).toBe(400);
+    const initial = { ...report, technicianOutcome: 'dismissed', explanation: 'other_or_unsure' };
+    expect(await (await post('/connector/fullauto/gaps', { report: initial })).json()).toMatchObject({ ok: true, report: { technicianOutcome: 'dismissed' } });
+    expect((await (await post('/connector/fullauto/gaps', {})).json()).reports).toHaveLength(1);
+    expect(await (await post('/connector/fullauto/gap', report)).json()).toMatchObject({ ok: true, report: { captureStatus: 'captured_local' } });
+    expect(await (await post('/connector/fullauto/gaps', { report: initial })).json()).toMatchObject({ ok: true, report: { technicianOutcome: 'abandon' } });
+    const gaps = await (await post('/connector/fullauto/gaps', {})).json();
+    expect(gaps.reports).toHaveLength(1);
+    expect(gaps.imageIds).toEqual([incidentId]);
+    expect(JSON.stringify(gaps)).not.toContain('PRIVATE-CANARY');
+    now += 600001;
+    const expired = await (await post('/connector/fullauto/gaps', {})).json();
+    expect(expired.imageIds).toEqual([]);
+    expect(expired.reports[0]).toMatchObject({ captureStatus: 'unavailable', captureKind: 'none', technicianOutcome: 'abandon' });
+    expect((await fetch(bridge + '/connector/fullauto/fixture-image/' + incidentId)).status).toBe(404);
+    expect(await (await post('/connector/fullauto/gap', { ...report, buildId: 'unknown' })).json()).toMatchObject({ ok: true, report: { buildId: 'unknown', captureStatus: 'unavailable' } });
+    expect((await post('/connector/fullauto/gap', { ...report, buildId: 'short-private' })).status).toBe(400);
+    expect(desktop).not.toHaveBeenCalled();
+  });
+  it('does not expose an image when fixture capture fails or returns invalid bounds', async () => {
+    const capture = vi.fn().mockRejectedValueOnce(new Error('PRIVATE-CANARY')).mockResolvedValueOnce(Buffer.from('invalid'));
+    const bridge = await listen(createBridge({ captureFixtureImage: capture }));
+    const body = { incidentId: '22222222-2222-4222-8222-222222222222', synthetic: true, optIn: true, scenario: 'route_policy_unknown' };
+    for (let i = 0; i < 2; i++) {
+      const result = await (await fetch(bridge + '/connector/fullauto/fixture-image', { method: 'POST',
+        headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })).json();
+      expect(result).toEqual({ ok: false, code: 'CAPTURE_UNAVAILABLE' });
+    }
+    expect((await fetch(bridge + '/connector/fullauto/fixture-image/' + body.incidentId)).status).toBe(404);
+  });
+  it('holds stale page, swapped helper and different connector sessions without dispatching desktop operations', async () => {
+    const htmlPath = await pageFile(portableHtml.replace('<body>', '<head><meta name="sig-assist-version" content="fixture-v"><meta name="sig-assist-build" content="fixture-build"></head><body>'));
+    let helper = 'fixture-helper', artifact: string | null = 'fixture-artifact';
+    const desktop = vi.fn(async () => ({ ok: true }));
+    const first = await listen(createBridge({ htmlPath, desktop, readDesktopBuildId: async () => helper, readAdvancementHelperId: async () => artifact }));
+    const second = await listen(createBridge({ htmlPath, desktop, readDesktopBuildId: async () => helper, readAdvancementHelperId: async () => artifact }));
+    const health = await (await fetch(first + '/connector/health')).json();
+    const identity = { protocolVersion: health.protocolVersion, connectorInstanceId: health.connectorInstanceId, bridgeBuildId: health.bridgeBuildId,
+      desktopBuildId: health.desktopBuildId, advancementHelperId: health.advancementHelperId, appVersion: health.page.appVersion, buildId: health.page.buildId };
+    const check = async (url: string, body: object) => (await fetch(url + '/connector/desktop/advancement-check', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body)
+    })).json();
+    expect(await check(first, identity)).toMatchObject({ ok: true, advancementEnabled: false });
+    expect(await check(first, { ...identity, buildId: 'old-build' })).toMatchObject({ ok: false, reason: 'IDENTITY_MISMATCH' });
+    expect(await check(first, { ...identity, buildId: undefined })).toMatchObject({ ok: false, reason: 'IDENTITY_UNAVAILABLE' });
+    expect(await check(second, identity)).toMatchObject({ ok: false, reason: 'IDENTITY_MISMATCH' });
+    helper = 'replacement-helper';
+    expect(await check(first, identity)).toMatchObject({ ok: false, reason: 'IDENTITY_MISMATCH' });
+    helper = 'fixture-helper'; artifact = 'replacement-artifact';
+    expect(await check(first, identity)).toMatchObject({ ok: false, reason: 'IDENTITY_MISMATCH' });
+    artifact = null;
+    expect(await check(first, identity)).toMatchObject({ ok: false, reason: 'IDENTITY_UNAVAILABLE' });
+    expect(desktop).not.toHaveBeenCalled();
+  });
   it('isolates desktop operations and rejects cross-origin and non-JSON requests', async () => {
     const calls: string[] = [];
     const bridge = await listen(createBridge({ desktop: async (action: string) => { calls.push(action); return { ok: true }; } }));

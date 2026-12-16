@@ -4,6 +4,8 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { IntensifiedRecorder, summarizeTrace, type JournalStatus, type JournalEvent } from '../src/lib/diagnostics/intensifiedLogging';
 import { traceLogger } from '../src/lib/diagnostics/traceLogger';
 import { recordPilotEvent } from '../src/lib/pilotDiagnostics';
+import { recordOrderWorkflow, recordIntakeWorkflow } from '../src/lib/diagnostics/orderWorkflow';
+import { saveOrder } from '../src/lib/orderQueue';
 const recorders: IntensifiedRecorder[] = [];
 const records = browserRecords('sig-assist-pilot-v2');
 beforeEach(async () => { localStorage.clear(); for (const [key] of await records.entries()) await records.remove(key); });
@@ -97,4 +99,36 @@ it('preserves legacy buffers when the database transaction fails and keeps the c
   expect(recorder.getState().outboxError).toBe(true);
   expect(localStorage.getItem('sig_assist_intensified_outbox_v1_test-session')).toBe(legacy);
   expect(api.mock.calls.some(call => call[0] === 'events')).toBe(true);
+});
+
+it('sends order linkage only to the active local de-identified session without using the browser outbox', async () => {
+  const status: JournalStatus = { ok: true, active: true, configured: true, sessionId: 'test-session', recordingMode: 'deidentified', deidentifiedAvailable: true };
+  const api = vi.fn(async (...request: [action: string, body?: Record<string, unknown>]) => { void request; return status; });
+  const recorder = new IntensifiedRecorder(api, localStorage);
+  recorders.push(recorder);
+  const [order] = saveOrder([], { facility: 'PRIVATE-SITE', patientRef: 'PRIVATE-SOURCE', pon: 'PRIVATE-PON', drug: 'PRIVATE-DRUG',
+    directions: 'PRIVATE-DIRECTIONS' }, 'PRIVATE-SIG');
+  recordOrderWorkflow('queue_selected', order);
+  await recorder.connect();
+  recordIntakeWorkflow([], [order]);
+  recordOrderWorkflow('queue_selected', order);
+  recordOrderWorkflow('sig_reviewed', order, true);
+  recorder.record('screen.open', { screen: 'queue' });
+  expect(JSON.stringify(recorder.pendingExport())).not.toMatch(/PRIVATE|[0-9]{4}-[0-9]{2}-[0-9]{2}T/);
+  await recorder.flush();
+  expect(api.mock.calls.find(([action]) => action === 'order-events')?.[1]).toMatchObject({ sessionId: 'test-session', events: [
+    { stage: 'intake_added', pon: 'PRIVATE-PON' },
+    { stage: 'queue_selected', pon: 'PRIVATE-PON' },
+    { stage: 'sig_reviewed', pon: 'PRIVATE-PON', split: true },
+  ] });
+  expect(JSON.stringify(api.mock.calls.filter(([action]) => action !== 'order-events'))).not.toContain('PRIVATE');
+  expect(JSON.stringify(api.mock.calls)).not.toMatch(/PRIVATE-DRUG|PRIVATE-SIG|PRIVATE-DIRECTIONS/);
+  expect(JSON.stringify(await records.entries())).not.toContain('PRIVATE');
+
+  api.mockRejectedValueOnce(new Error('Unconfirmed write'));
+  recordOrderWorkflow('sig_copied', order);
+  await recorder.flush();
+  expect(recorder.getState().orderEventDrops).toBe(1);
+  await recorder.flush();
+  expect(api.mock.calls.filter(([action]) => action === 'order-events').at(-1)?.[1]).toMatchObject({ events: [], dropped: 1 });
 });

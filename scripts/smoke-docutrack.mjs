@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { promisify } from 'node:util';
 import { execFile, spawn } from 'node:child_process';
-import { access, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { access, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
@@ -12,12 +12,62 @@ const folder = await mkdtemp(path.join(tmpdir(), 'docutrack-fixture-'));
 const helper = await helperExecutable();
 const fixture = spawn('powershell.exe', ['-NoProfile', '-Sta', '-ExecutionPolicy', 'Bypass', '-File', path.resolve('tests/fixtures/DocuTrackQueueFixture.ps1'), folder], { stdio: 'inherit' });
 let outlineFixture;
-async function until(name, host = fixture) {
-  for (let i = 0; i < 100; i++) {
-    if (host.exitCode !== null) throw new Error('Synthetic fixture exited before ' + name);
-    try { await access(path.join(folder, name)); return; } catch { await wait(150); }
+const childState = new WeakMap();
+function watchFixture(host) {
+  const state = { spawned: false, spawnError: false };
+  childState.set(host, state);
+  host.once('spawn', () => { state.spawned = true; });
+  host.once('error', () => { state.spawnError = true; });
+  return host;
+}
+watchFixture(fixture);
+const phaseNames = ['script-start', 'assembly-loaded', 'xaml-loaded', 'show-dialog', 'loaded', 'content-rendered', 'ready-written', 'marker-write-failed'];
+const coldReadyBudgetMs = 30000;
+const warmTransitionBudgetMs = 15000;
+function readinessBudgetMs(name, host) {
+  return name === 'ready' && host === fixture ? coldReadyBudgetMs : warmTransitionBudgetMs;
+}
+async function readPhaseTimings() {
+  const timings = {};
+  for (const item of phaseNames) {
+    try {
+      const raw = await readFile(path.join(folder, 'phase-' + item), 'utf8');
+      // Accept only canonical, nonnegative safe integer milliseconds. Reject
+      // arbitrary content, partial markers, decimal values and unsafe numbers.
+      if (/^(0|[1-9][0-9]{0,15})$/.test(raw) && Number.isSafeInteger(Number(raw))) timings[item] = Number(raw);
+    } catch { /* not observed */ }
   }
-  throw new Error('Synthetic fixture did not reach ' + name);
+  return timings;
+}
+async function phaseSummary(name, host, elapsedMs, budgetMs, phaseElapsedMs) {
+  const state = childState.get(host);
+  return JSON.stringify({ marker: name, elapsedMs, budgetMs, spawned: state?.spawned === true,
+    spawnError: state?.spawnError === true, exitCode: host.exitCode, signalCode: host.signalCode,
+    phaseElapsedMs: phaseElapsedMs ?? await readPhaseTimings() });
+}
+async function until(name, host = fixture) {
+  const started = performance.now();
+  const budgetMs = readinessBudgetMs(name, host);
+  const deadline = started + budgetMs;
+  const elapsed = () => Math.round(performance.now() - started);
+  while (performance.now() < deadline) {
+    const state = childState.get(host);
+    if (state?.spawnError || host.exitCode !== null || host.signalCode !== null)
+      throw new Error('Synthetic fixture ended: ' + await phaseSummary(name, host, elapsed(), budgetMs));
+    let markerFound = false;
+    try { await access(path.join(folder, name)); markerFound = true; } catch { /* not ready */ }
+    if (markerFound) {
+      const timings = await readPhaseTimings();
+      // The ready marker is written immediately before ready-written; wait for
+      // complete cold telemetry within the SAME initial startup budget.
+      if (name !== 'ready' || host !== fixture || Object.hasOwn(timings, 'ready-written')) {
+        console.log('Synthetic fixture readiness: ' + await phaseSummary(name, host, elapsed(), budgetMs, timings));
+        return;
+      }
+    }
+    await wait(Math.min(150, Math.max(0, deadline - performance.now())));
+  }
+  throw new Error('Synthetic fixture readiness timeout: ' + await phaseSummary(name, host, elapsed(), budgetMs));
 }
 function scan(processName = 'powershell') {
   return new Promise((resolve, reject) => {
@@ -64,7 +114,7 @@ try {
     '/reference:System.Windows.Forms.dll', '/reference:System.Drawing.dll', '/reference:Accessibility.dll', '/reference:System.Xaml.dll',
     ...['PresentationCore','PresentationFramework','UIAutomationTypes','UIAutomationProvider','WindowsBase','WindowsFormsIntegration'].map(n=>'/reference:'+path.join(fx,'WPF',n+'.dll')),
     path.resolve('tests/fixtures/DocuTrackFolderFixture.cs')]);
-  outlineFixture = spawn(outlineExe, [folder]);
+  outlineFixture = watchFixture(spawn(outlineExe, [folder]));
   await until('outline-ready', outlineFixture);
   async function folderReport() {
     const { stdout } = await exec(probe, ['folder', 'PilotFolderFixture'], {timeout:30000});

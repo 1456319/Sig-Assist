@@ -1,13 +1,14 @@
 import { createServer } from 'node:http';
 import { readFile, writeFile, access } from 'node:fs/promises';
-import { readFileSync, createReadStream } from 'node:fs';
+import { readFileSync, createReadStream, realpathSync } from 'node:fs';
 import { createHash, randomUUID } from 'node:crypto';
+import { userInfo } from 'node:os';
 import { inflateRawSync } from 'node:zlib';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawn } from 'node:child_process';
-import { createDesktopSession, desktopBuildId } from './framework-desktop.mjs';
-import { createPilotJournal } from './pilot-journal.mjs';
+import { createDesktopSession, desktopBuildId, advancementHelperId, helperExecutable, captureSyntheticIncidentImage, normalizeWorkflowSnapshot, workQueueFolders, workQueueMessageTypes } from './framework-desktop.mjs';
+import { createPilotJournal, deidentifiedBundleRows } from './pilot-journal.mjs';
 import { createWorkflowObserver } from './framework-observer.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -26,6 +27,34 @@ const bridgeBuildId = createHash('sha256').update(readFileSync(fileURLToPath(imp
 const service = 'sig-assist-iguana-connector';
 const log = (stage, details) => console.log(JSON.stringify({ time: new Date().toISOString(), stage, ...details }));
 const unavailableMessage = 'The order service is temporarily unavailable. Try the lookup again shortly; saved orders and manual translation are still available.';
+
+function safeUsername() {
+  try { return userInfo().username || ''; } catch { return ''; }
+}
+// One-way per-user fingerprint so two technicians on a shared Citrix RDSH host
+// never reuse each other's localhost connector or cross desktop sessions.
+export function connectorOwnerHash(env = process.env, username = safeUsername()) {
+  const uid = typeof process.getuid === 'function' ? process.getuid() : '';
+  const parts = [
+    String(env.USERDOMAIN || '').toLowerCase(),
+    String(username || env.USERNAME || env.USER || '').toLowerCase(),
+    String(env.LOCALAPPDATA || '').toLowerCase(),
+    String(uid),
+  ];
+  return createHash('sha256').update(parts.join('\0')).digest('hex');
+}
+
+export function sameEntrypoint(argv1, modulePath, platform = process.platform) {
+  if (!argv1 || !modulePath) return false;
+  const normalize = target => {
+    let resolved;
+    try { resolved = (realpathSync.native ?? realpathSync)(target); }
+    catch { resolved = (platform === 'win32' ? path.win32 : path).resolve(target); }
+    if (platform !== 'win32') return resolved;
+    return resolved.toLowerCase().replace(/^\\\\\?\\unc\\/, '\\\\').replace(/^\\\\\?\\/, '');
+  };
+  return normalize(argv1) === normalize(modulePath);
+}
 
 export function loadSiteProfile() {
   try { return JSON.parse(siteProfileBytes.toString('utf8')); } catch { return undefined; }
@@ -91,7 +120,7 @@ async function portablePage(htmlPath) {
   try {
     const html = await readFile(htmlPath, 'utf8');
     const ok = /<div\b[^>]*\bid=["']root["']/i.test(html) && /<script\b[^>]*type=["']module["'][^>]*>/i.test(html) && !/<(?:script|link)\b[^>]*(?:src|href)\s*=/i.test(html);
-    return { html, profile: { ok, appVersion: /<meta name="sig-assist-version" content="([^"]+)"/.exec(html)?.[1] ?? null, path: path.resolve(htmlPath), bytes: Buffer.byteLength(html), sha256: createHash('sha256').update(html).digest('hex'), ...(ok ? {} : { error: 'This index.html is not the standalone build. It references source files or separate assets that this connector cannot serve.' }) } };
+    return { html, profile: { ok, appVersion: /<meta name="sig-assist-version" content="([^"]+)"/.exec(html)?.[1] ?? null, buildId: /<meta name="sig-assist-build" content="([^"]+)"/.exec(html)?.[1] ?? null, path: path.resolve(htmlPath), bytes: Buffer.byteLength(html), sha256: createHash('sha256').update(html).digest('hex'), ...(ok ? {} : { error: 'This index.html is not the standalone build. It references source files or separate assets that this connector cannot serve.' }) } };
   } catch (error) {
     if (error.code === 'ENOENT') {
       const isDemoPath = /windows-demo[\\/]index\.html$/i.test(htmlPath) || htmlPath === defaultHtmlPath();
@@ -104,7 +133,7 @@ async function portablePage(htmlPath) {
           const ok = /<div\b[^>]*\bid=["']root["']/i.test(extracted) && /<script\b[^>]*type=["']module["'][^>]*>/i.test(extracted) && !/<(?:script|link)\b[^>]*(?:src|href)\s*=/i.test(extracted);
           if (ok) {
             try { await writeFile(htmlPath, extracted); } catch { /* ignore if destination directory is read-only */ }
-            return { html: extracted, profile: { ok: true, path: path.resolve(htmlPath), bytes: Buffer.byteLength(extracted), sha256: createHash('sha256').update(extracted).digest('hex'), recoveredFrom: zipCandidate } };
+            return { html: extracted, profile: { ok: true, appVersion: /<meta name="sig-assist-version" content="([^"]+)"/.exec(extracted)?.[1] ?? null, buildId: /<meta name="sig-assist-build" content="([^"]+)"/.exec(extracted)?.[1] ?? null, path: path.resolve(htmlPath), bytes: Buffer.byteLength(extracted), sha256: createHash('sha256').update(extracted).digest('hex'), recoveredFrom: zipCandidate } };
           }
         }
       }
@@ -231,7 +260,532 @@ async function executeQuery(config, { fetchImpl, signal, siteProfile, discoveryT
   return { ...result, authSource, error: result.ok ? undefined : unavailableMessage };
 }
 
-export function createBridge({ htmlPath = defaultHtmlPath(), fetchImpl = fetch, timeoutMs = 20000, discoveryTimeoutMs = 3000, siteProfile = loadSiteProfile(), startup = {}, desktop = createDesktopSession(), journal = createPilotJournal({ baseDirs: pilotLogDirectories() }), observationIntervalMs = 5000, observerOptions = {} } = {}) {
+// Fixed fixture-only route rules. The clock is an ordinal test input, not a
+// workstation time, and these rules MUST NOT be used for site decisions.
+const fixtureRoutes = ['morning', 'evening', 'sweeper', 'next_day_morning', 'next_day_sweeper'];
+const fixtureClock = ['before', 'at', 'after'];
+const fixturePolicies = ['unknown', 'inclusive', 'exclusive'];
+const fixtureFaults = ['none', 'unknown_screen', 'modal', 'order_changed', 'missing_field', 'read_limit'];
+// Retain the versionless Stage 2 fixture for existing archives/tests.
+const fixtureViews = ['directions', 'product_selection', 'rx_entry'];
+const newRxBranches = ['direct', 'patient_selection', 'patient_orders', 'patient_both'];
+const newRxSubstitutions = ['none', 'generic_substitution', 'biosimilar_substitution', 'house_stock'];
+const priorBatchLabels = ['fixture_a', 'fixture_b'];
+const priorFacilityScopes = ['same_facility', 'cross_facility_shared_label'];
+const newRxBatchCases = ['matching', 'other_directions', 'other_rx_entry', 'blank_directions', 'blank_rx_entry', 'unavailable_directions', 'unavailable_rx_entry'];
+function newRxSequence(input) {
+  const { patientBranch, substitution, expectedBatch, batchCase, wizardButtons } = input;
+  if (input.sequence !== 'newrx' || !newRxBranches.includes(patientBranch) || !newRxSubstitutions.includes(substitution) ||
+      ![null, 'fixture_a', 'fixture_b'].includes(expectedBatch) || !newRxBatchCases.includes(batchCase) ||
+      !['inverted', 'unverified', 'denial'].includes(wizardButtons)) return null;
+  if (input.priorSessionBatch !== undefined && !priorBatchLabels.includes(input.priorSessionBatch) ||
+      input.priorFacilityScope !== undefined && (!priorFacilityScopes.includes(input.priorFacilityScope) || input.priorSessionBatch === undefined) ||
+      input.workQueueFolder !== undefined && !workQueueFolders.includes(input.workQueueFolder) ||
+      input.workQueueMessageType !== undefined && !workQueueMessageTypes.includes(input.workQueueMessageType)) return null;
+  const pages = ['work_queue'];
+  if (patientBranch === 'patient_selection' || patientBranch === 'patient_both') pages.push('patient_selection');
+  if (patientBranch === 'patient_orders' || patientBranch === 'patient_both') pages.push('patient_orders');
+  pages.push('product_selection');
+  if (substitution !== 'none') pages.push(substitution);
+  pages.push('directions', 'rx_entry');
+  return pages;
+}
+const observedFixturePages = [...fixtureViews, 'work_queue', 'patient_selection', 'patient_orders', 'facility_selection', 'admit_patient', 'order_selection', 'change_patient', 'generic_substitution', 'biosimilar_substitution', 'house_stock'];
+// No inferred batch: explicit null means a verified blank expectation, while
+// undefined means no comparison was requested by the legacy fixture.
+export function compareFixtureBatch(fields, unavailable, expectedBatch) {
+  if (expectedBatch === undefined) return 'not_checked';
+  if (unavailable.includes('batch') || typeof fields?.batch !== 'string') return 'unavailable';
+  const actual = fields.batch.trim().toLowerCase();
+  if (expectedBatch !== null && typeof expectedBatch !== 'string') return 'unavailable';
+  const expected = expectedBatch === null ? '' : expectedBatch.trim().toLowerCase();
+  return actual === expected ? 'matching' : actual && !expected ? 'sticky_carryover' : 'mismatch';
+}
+// Documentation-derived evidence checklist, NOT a dispensing rules engine.
+// No quantities, medication values, signature judgments or real cutoff times
+// are generated. All classified fixtures require independent review.
+const fixtureOrderEvidence = Object.freeze({
+  "unknown": [
+    "order_class",
+    "facility_class",
+    "product_identity"
+  ],
+  "paxit_profile_snf": [
+    "facility_class",
+    "cycle_fill",
+    "unit_dose",
+    "profile_only",
+    "package_type",
+    "quantity",
+    "days_supply"
+  ],
+  "paxit_profile_alf_valid": [
+    "facility_class",
+    "cycle_fill",
+    "unit_dose",
+    "profile_only",
+    "package_type",
+    "quantity",
+    "days_supply",
+    "pharmacy_site",
+    "order_validity",
+    "total_qty_written",
+    "refills"
+  ],
+  "paxit_profile_alf_nonvalid": [
+    "facility_class",
+    "cycle_fill",
+    "unit_dose",
+    "profile_only",
+    "package_type",
+    "quantity",
+    "days_supply",
+    "pharmacy_site",
+    "order_validity",
+    "total_qty_written"
+  ],
+  "paxit_today": [
+    "start_date",
+    "paxit_window",
+    "route_policy"
+  ],
+  "paxit_tomorrow": [
+    "start_date",
+    "paxit_window",
+    "route_policy"
+  ],
+  "paxit_next_day": [
+    "start_date",
+    "paxit_window",
+    "route_policy"
+  ],
+  "paxit_future": [
+    "facility_class",
+    "cycle_fill",
+    "unit_dose",
+    "profile_only",
+    "package_type",
+    "quantity",
+    "days_supply",
+    "start_date",
+    "paxit_window",
+    "facility_send_intent"
+  ],
+  "paxit_prn": [
+    "order_type",
+    "unit_dose",
+    "quantity",
+    "days_supply",
+    "paxit_window"
+  ],
+  "paxit_partial": [
+    "strength",
+    "product_identity",
+    "tablet_fraction",
+    "split_order"
+  ],
+  "alf_fax": [
+    "facility_class",
+    "pharmacy_site",
+    "order_validity",
+    "signature_evidence",
+    "agent_agreement"
+  ],
+  "bulk_eye_ear": [
+    "product_identity",
+    "package_size",
+    "quantity",
+    "days_supply"
+  ],
+  "bulk_inhaler": [
+    "product_identity",
+    "package_size",
+    "quantity",
+    "days_supply",
+    "dose_count"
+  ],
+  "bulk_liquid": [
+    "product_identity",
+    "package_size",
+    "quantity",
+    "days_supply",
+    "breakable_package",
+    "label_count"
+  ],
+  "bulk_nebulizer": [
+    "product_identity",
+    "package_size",
+    "quantity",
+    "days_supply",
+    "strength",
+    "breakable_package"
+  ],
+  "bulk_nasal": [
+    "product_identity",
+    "package_size",
+    "quantity",
+    "days_supply",
+    "dose_count"
+  ],
+  "bulk_patch": [
+    "product_identity",
+    "package_size",
+    "quantity",
+    "days_supply"
+  ],
+  "insulin_routine": [
+    "product_identity",
+    "package_size",
+    "quantity",
+    "days_supply",
+    "concentration",
+    "admin_site",
+    "days_supply_chart"
+  ],
+  "insulin_prn": [
+    "product_identity",
+    "package_size",
+    "quantity",
+    "days_supply",
+    "concentration",
+    "admin_site",
+    "days_supply_chart"
+  ],
+  "insulin_sliding_scale": [
+    "product_identity",
+    "package_size",
+    "quantity",
+    "days_supply",
+    "concentration",
+    "admin_site",
+    "sliding_scale",
+    "days_supply_chart"
+  ],
+  "injection_routine": [
+    "product_identity",
+    "package_size",
+    "quantity",
+    "days_supply",
+    "concentration",
+    "admin_site"
+  ],
+  "injection_prn": [
+    "product_identity",
+    "package_size",
+    "quantity",
+    "days_supply",
+    "concentration",
+    "admin_site"
+  ],
+  "weekday_schedule": [
+    "schedule_pattern",
+    "admin_times",
+    "start_date"
+  ],
+  "monthly_schedule": [
+    "schedule_pattern",
+    "admin_times",
+    "start_date"
+  ],
+  "every_n_days": [
+    "schedule_pattern",
+    "interval_anchor",
+    "start_date"
+  ],
+  "duration_stop": [
+    "start_date",
+    "stop_date",
+    "duration",
+    "inclusive_day_policy"
+  ],
+  "paxit_titration": [
+    "product_identity",
+    "strength",
+    "titration_steps",
+    "separate_prescriptions",
+    "start_date",
+    "duration",
+    "admin_times",
+    "stop_date",
+    "dc_time_policy",
+    "paxit_window",
+    "timezone"
+  ],
+  "paxit_titration_future": [
+    "product_identity",
+    "strength",
+    "titration_steps",
+    "separate_prescriptions",
+    "start_date",
+    "duration",
+    "admin_times",
+    "stop_date",
+    "dc_time_policy",
+    "paxit_window",
+    "timezone",
+    "quantity",
+    "days_supply",
+    "profile_only",
+    "cycle_fill",
+    "unit_dose",
+    "package_type",
+    "site_policy_reconciliation"
+  ],
+  "split_sig_routine_prn": [
+    "product_identity",
+    "bulk_only",
+    "split_sig_parts",
+    "order_type",
+    "routine_quantity_basis",
+    "combined_days_supply_basis",
+    "schedule_pattern",
+    "split_ui_behavior"
+  ],
+  "split_sig_insulin_sliding_scale": [
+    "product_identity",
+    "bulk_only",
+    "split_sig_parts",
+    "concentration",
+    "sliding_scale",
+    "routine_quantity_basis",
+    "combined_days_supply_basis",
+    "admin_times",
+    "admin_site",
+    "split_ui_behavior"
+  ],
+  "split_sig_treatments_multi_area": [
+    "product_identity",
+    "bulk_only",
+    "split_sig_parts",
+    "treatment_area",
+    "routine_quantity_basis",
+    "combined_days_supply_basis",
+    "split_ui_behavior"
+  ],
+  "treatment_routine": [
+    "product_identity",
+    "package_size",
+    "quantity",
+    "order_type",
+    "application_order",
+    "treatment_area",
+    "frequency",
+    "diagnosis",
+    "treatment_code",
+    "normal_saline_exception"
+  ],
+  "treatment_prn": [
+    "product_identity",
+    "package_size",
+    "quantity",
+    "order_type",
+    "application_order",
+    "treatment_area",
+    "frequency",
+    "diagnosis",
+    "treatment_code",
+    "normal_saline_exception"
+  ],
+  "treatment_normal_saline": [
+    "product_identity",
+    "package_size",
+    "quantity",
+    "order_type",
+    "application_order",
+    "treatment_area",
+    "frequency",
+    "diagnosis",
+    "treatment_code",
+    "normal_saline_exception",
+    "site_policy_reconciliation"
+  ]
+});
+export function classifyFixtureOrder(orderClass) {
+  if (typeof orderClass !== 'string' || !Object.hasOwn(fixtureOrderEvidence, orderClass)) return null;
+  return { status: 'review_required', requiredEvidence: [...fixtureOrderEvidence[orderClass]] };
+}
+const fixtureRoles = ['draft_sig', 'drug', 'quantity', 'days_supply', 'start_date', 'delivery_date', 'batch', 'delivery_id'];
+const fixtureRequired = { directions: ['draft_sig'], product_selection: ['drug'], rx_entry: ['quantity', 'days_supply', 'start_date', 'delivery_date', 'batch', 'delivery_id'] };
+export function inspectSyntheticWorkflow(raw, expectedPon, expectedView, options = {}) {
+  // Shared passive workflow-snapshot normalization. Only metadata is returned;
+  // the caller must supply a trusted synthetic fixture, never a live snapshot.
+  const snapshot = normalizeWorkflowSnapshot(raw);
+  const identity = snapshot.ok && snapshot.pon === expectedPon && !!expectedPon ? 'verified'
+    : snapshot.ok && snapshot.pon ? 'changed' : 'unknown';
+  const view = snapshot.ok && observedFixturePages.includes(snapshot.view) ? snapshot.view : 'unknown';
+  const preview = snapshot.preview?.code === 'NONE' ? 'none' : snapshot.preview ? 'present_or_unavailable' : 'unknown';
+  const roles = fixtureRoles.filter(role => typeof snapshot.fields?.[role] === 'string' && snapshot.fields[role].trim().length > 0);
+  const unavailable = fixtureRoles.filter(role => snapshot.unavailable?.includes(role) || snapshot.unavailableReasons?.[role]);
+  const checkingBatch = options.newRx === true && ['directions', 'rx_entry'].includes(expectedView);
+  const batchComparison = checkingBatch ? (options.expectedBatch === undefined ? 'unavailable' : compareFixtureBatch(snapshot.fields, unavailable, options.expectedBatch)) : undefined;
+  const checkingWizard = options.newRx === true && expectedView === 'work_queue';
+  const buttons = snapshot.fields || {};
+  const buttonRoles = ['backButtonText','nextButtonText','cancelButtonText','backButtonEnabled','nextButtonEnabled','cancelButtonEnabled'];
+  const buttonReadBlocked = buttonRoles.some(role => snapshot.unavailable?.includes(role) || snapshot.unavailableReasons?.[role]);
+  const scopeEvaluated = checkingWizard && (options.evaluateQueueScope === true || snapshot.workQueueFolder !== undefined || snapshot.workQueueMessageType !== undefined);
+  const scope = scopeEvaluated ? { workQueueFolder: snapshot.workQueueFolder ?? 'unknown', workQueueMessageType: snapshot.workQueueMessageType ?? 'unknown' } : undefined;
+  const wizardGuard = checkingWizard ? scope?.workQueueMessageType === 'Denial' || buttons.backButtonText === '_Process Denial' && !snapshot.unavailable?.includes('backButtonText') && !snapshot.unavailableReasons?.backButtonText ? 'denial_blocked' : !buttonReadBlocked && buttons.backButtonText === '_Process Request' && buttons.nextButtonText === '_Refuse Request' &&
+    buttons.cancelButtonText === '_Quit' && buttons.backButtonEnabled === 'true' &&
+    ['true','false'].includes(buttons.nextButtonEnabled) && ['true','false'].includes(buttons.cancelButtonEnabled)
+      ? 'process_back_refuse_next_blocked' : 'unverified_blocked' : undefined;
+  const required = (fixtureRequired[expectedView] ?? []).filter(role => !(checkingBatch && role === 'batch'));
+  const reason = !snapshot.ok ? 'READ_FAILED' : identity !== 'verified' ? 'IDENTITY_CHANGED'
+    : preview !== 'none' ? 'FOCUS_OR_MODAL' : view !== expectedView ? 'UNSUPPORTED_PAGE'
+    : wizardGuard === 'denial_blocked' ? 'WIZARD_DENIAL_BLOCKED'
+    : wizardGuard === 'unverified_blocked' ? 'WIZARD_BUTTON_UNVERIFIED'
+    : scope && (scope.workQueueFolder !== 'Inbound' || scope.workQueueMessageType !== 'NewRx') ? 'WORK_QUEUE_SCOPE_BLOCKED'
+    : batchComparison === 'sticky_carryover' ? 'STICKY_BATCH_CARRYOVER'
+    : batchComparison === 'mismatch' || batchComparison === 'unavailable' ? 'BATCH_MISMATCH'
+    : required.some(role => !roles.includes(role) || unavailable.includes(role)) ? 'FIELD_CHANGED' : 'OK';
+  return { expectedView, observedView: view, snapshotCode: snapshot.code, identity, preview, roles, unavailable, reason,
+    ...(batchComparison ? { batchComparison } : {}), ...(wizardGuard ? { wizardGuard } : {}), ...(scope ?? {}) };
+}
+export function evaluateFixtureRoute(route, clock, policy) {
+  if (!fixtureRoutes.includes(route) || !fixtureClock.includes(clock) || !fixturePolicies.includes(policy)) return 'unknown';
+  if (policy === 'unknown') return 'unknown';
+  if (clock === 'before' || clock === 'at' && policy === 'inclusive') return 'eligible';
+  return 'cutoff_review';
+}
+export function runFullAutoFixtureDryRun(input) {
+  const { route, clock, policy, fault, orderClass } = input ?? {};
+  const sequence = input?.sequence === undefined ? fixtureViews : newRxSequence(input);
+  if (!sequence) return null;
+  const newRx = input?.sequence === 'newrx';
+  const extensionKeys = ['priorSessionBatch','priorFacilityScope','workQueueFolder','workQueueMessageType'];
+  if (!newRx && extensionKeys.some(key => input?.[key] !== undefined)) return null;
+  const extension = Object.fromEntries(extensionKeys.filter(key => input?.[key] !== undefined).map(key => [key, input[key]]));
+  const evaluateQueueScope = input?.workQueueFolder !== undefined || input?.workQueueMessageType !== undefined;
+  const classification = orderClass === undefined ? undefined : classifyFixtureOrder(orderClass);
+  if (orderClass !== undefined && !classification) return null;
+  if (!fixtureRoutes.includes(route) || !fixtureClock.includes(clock) || !fixturePolicies.includes(policy) || !fixtureFaults.includes(fault)) return null;
+  const started = performance.now();
+  // Order 1 is a separate scripted, fictional eligible fixture observation.
+  // Its expected batch is independent of Order 2. No native state is read or set.
+  let sessionBatch;
+  if (input.priorSessionBatch !== undefined) {
+    const prior = runFullAutoFixtureDryRun({ route, clock: 'before', policy: 'inclusive', fault: 'none', sequence: 'newrx',
+      patientBranch: 'direct', substitution: 'none', expectedBatch: input.priorSessionBatch, batchCase: 'matching', wizardButtons: 'inverted',
+      workQueueFolder: 'Inbound', workQueueMessageType: 'NewRx' });
+    if (prior?.state !== 'ready_for_review') return null;
+    sessionBatch = input.priorSessionBatch;
+  }
+  const trace = { schemaVersion: 1, synthetic: true, route, clock, policy, fault, policyOutcome: 'not_evaluated', frames: [], ...(classification ? { orderClass, classification } : {}),
+    ...(newRx ? { sequence: 'newrx', patientBranch: input.patientBranch, substitution: input.substitution, expectedBatch: input.expectedBatch, batchCase: input.batchCase, wizardButtons: input.wizardButtons, ...extension } : {}) };
+  const finish = reason => ({ ...trace, state: reason === 'OK' ? 'ready_for_review' : 'held', reason,
+    elapsedMs: Math.round(performance.now() - started), writeAttempted: false, writeUncertain: false });
+  const expectedPon = 'SYNTHETIC-DRYRUN';
+  for (const expectedView of sequence) {
+    let raw = { ok: true, code: 'OK', view: expectedView, pon: expectedPon, partial: false,
+      fields: Object.fromEntries((fixtureRequired[expectedView] ?? []).map(role => [role, 'fixture-value'])), unavailable: [], preview: { code: 'NONE' } };
+    if (newRx && expectedView === 'work_queue') {
+      if (evaluateQueueScope) {
+        if (input.workQueueFolder !== undefined) raw.workQueueFolder = input.workQueueFolder;
+        if (input.workQueueMessageType !== undefined) raw.workQueueMessageType = input.workQueueMessageType;
+      }
+      raw.fields = input.wizardButtons !== 'unverified' ? { backButtonText: input.wizardButtons === 'denial' ? '_Process Denial' : '_Process Request', nextButtonText: '_Refuse Request',
+        cancelButtonText: '_Quit', backButtonEnabled: 'true', nextButtonEnabled: 'true', cancelButtonEnabled: 'true' } : {};
+    }
+    if (newRx && ['directions', 'rx_entry'].includes(expectedView)) {
+      raw.fields.batch = sessionBatch ?? input.expectedBatch ?? '';
+      if (input.batchCase === 'other_' + expectedView) raw.fields.batch = input.expectedBatch === 'fixture_b' ? 'fixture_a' : 'fixture_b';
+      if (input.batchCase === 'blank_' + expectedView) raw.fields.batch = '';
+      if (input.batchCase === 'unavailable_' + expectedView) { delete raw.fields.batch; raw.unavailable.push('batch'); }
+    }
+    if (expectedView === 'product_selection') {
+      if (fault === 'unknown_screen') raw.view = 'unknown';
+      if (fault === 'modal') raw.preview = { code: 'AMBIGUOUS_DIALOGS' };
+      if (fault === 'order_changed') raw.pon = 'SYNTHETIC-CHANGED';
+      if (fault === 'read_limit') raw = { ok: false, code: 'READ_LIMIT', partial: true };
+    }
+    if (expectedView === 'rx_entry' && fault === 'missing_field') { delete raw.fields.batch; raw.unavailable = ['batch']; }
+    const frame = inspectSyntheticWorkflow(raw, expectedPon, expectedView, { newRx, expectedBatch: input.expectedBatch, evaluateQueueScope });
+    // Generic scripted observation can pass, but newly documented order classes
+    // cannot claim the required fields/validity were observed. Stop before review-ready.
+    if (classification && expectedView === 'rx_entry' && frame.reason === 'OK') frame.reason = 'ORDER_CLASS_REVIEW_REQUIRED';
+    trace.frames.push(frame);
+    if (frame.reason !== 'OK') return finish(frame.reason);
+    // Unknown cutoff remains a hold before the scripted product workflow.
+    if (expectedView === (newRx ? 'work_queue' : 'directions')) {
+      trace.policyOutcome = evaluateFixtureRoute(route, clock, policy);
+      if (trace.policyOutcome !== 'eligible') return finish('CUTOFF_POLICY_UNKNOWN');
+    }
+    // The next frame is an independent scripted observation, not a UI action.
+  }
+  return finish('OK');
+}
+
+// Only fixed codes and build fingerprints may leave the synthetic incident panel.
+export function sanitizeFullAutoGap(raw) {
+  const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i;
+  const choices = {
+    phase: ['observe', 'preflight', 'write', 'readback', 'final'],
+    reason: ['INVALID_PLAN', 'IDENTITY_CHANGED', 'UNSUPPORTED_PAGE', 'FOCUS_OR_MODAL', 'FIELD_CHANGED', 'READ_FAILED', 'WRITE_UNCERTAIN', 'READBACK_FAILED', 'BUDGET_EXPIRED', 'CUTOFF_POLICY_UNKNOWN', 'ORDER_CLASS_REVIEW_REQUIRED', 'STICKY_BATCH_CARRYOVER', 'BATCH_MISMATCH', 'WIZARD_BUTTON_UNVERIFIED', 'WIZARD_DENIAL_BLOCKED', 'WORK_QUEUE_SCOPE_BLOCKED'],
+    observedPage: ["rx_entry","modal","unknown","work_queue","patient_selection","patient_orders","facility_selection","admit_patient","order_selection","change_patient","product_selection","generic_substitution","biosimilar_substitution","house_stock","directions"], lastVerifiedPage: ["rx_entry","modal","unknown","work_queue","patient_selection","patient_orders","facility_selection","admit_patient","order_selection","change_patient","product_selection","generic_substitution","biosimilar_substitution","house_stock","directions"],
+    identityStatus: ['verified', 'changed', 'unknown'],
+    captureStatus: ['not_requested', 'unavailable', 'failed', 'captured_local'],
+    technicianOutcome: ['inspect_manually', 'abandon', 'request_fresh_read', 'dismissed'],
+    explanation: ['unmapped_screen', 'unexpected_modal', 'route_policy_unknown', 'focus_changed', 'field_recalculated', 'write_uncertain', 'order_class_review', 'sticky_batch_review', 'wizard_button_review', 'work_queue_scope_review', 'other_or_unsure'],
+    rereadStatus: ['not_requested', 'observed', 'unavailable'],
+  };
+  if (!raw || raw.schemaVersion !== 1 || raw.synthetic !== true || typeof raw.incidentId !== 'string' || !uuid.test(raw.incidentId) ||
+      typeof raw.appVersion !== 'string' || !/^\d+\.\d+\.\d+$/.test(raw.appVersion) ||
+      typeof raw.buildId !== 'string' || !(raw.buildId === 'unknown' || /^[a-f0-9]{64}$/i.test(raw.buildId)) ||
+      Object.entries(choices).some(([key, values]) => !values.includes(raw[key])) ||
+      typeof raw.writeAttempted !== 'boolean' || typeof raw.writeUncertain !== 'boolean' ||
+      !Number.isFinite(raw.elapsedMs) || raw.elapsedMs < 0 || !Number.isFinite(raw.budgetMs) || raw.budgetMs < 1 || raw.budgetMs > 30000) return null;
+  const roles = ['quantity', 'daysSupply', 'startDate', 'deliveryDate'];
+  const list = value => Array.isArray(value) && value.length <= roles.length && value.every(role => roles.includes(role));
+  if (!list(raw.verifiedRoles) || !list(raw.pendingRoles) || raw.verifiedRoles.some(role => raw.pendingRoles.includes(role))) return null;
+  let dryRunTrace;
+  if (raw.dryRunTrace !== undefined) {
+    const candidate = raw.dryRunTrace;
+    const expected = runFullAutoFixtureDryRun(candidate);
+    if (!expected || candidate.synthetic !== true || candidate.schemaVersion !== 1 || candidate.state !== 'held' || candidate.reason !== raw.reason || raw.writeAttempted !== false || raw.writeUncertain !== false ||
+        candidate.writeAttempted !== false || candidate.writeUncertain !== false || expected.reason !== candidate.reason || expected.policyOutcome !== candidate.policyOutcome ||
+        JSON.stringify(candidate.frames) !== JSON.stringify(expected.frames) ||
+        JSON.stringify(candidate.classification) !== JSON.stringify(expected.classification) || !Number.isFinite(candidate.elapsedMs) || candidate.elapsedMs < 0) return null;
+    // Preserve observed trace timing; fixed fixture replay only validates the
+    // deterministic fields. Never reconstruct evidence for an actual incident.
+    dryRunTrace = { ...expected, elapsedMs: Math.min(60000, Math.round(candidate.elapsedMs)) };
+  }
+  // Canonicalize summaries from the validated trace. This also upgrades old
+  // archives that used unknown for a known screen. Modal detail remains in trace.
+  const heldFrame = dryRunTrace?.frames[dryRunTrace.frames.length - 1];
+  const lastVerified = dryRunTrace?.frames.slice().reverse().find(frame => frame.reason === 'OK');
+  const pageSummary = heldFrame ? { observedPage: heldFrame.observedView !== 'unknown' ? heldFrame.observedView : heldFrame.preview === 'present_or_unavailable' ? 'modal' : 'unknown',
+    lastVerifiedPage: lastVerified?.observedView ?? 'unknown' } : {};
+  return { schemaVersion: 1, synthetic: true, ...(dryRunTrace ? { dryRunTrace } : {}), incidentId: raw.incidentId, appVersion: raw.appVersion, buildId: raw.buildId,
+    expectedPage: 'rx_entry', captureKind: raw.captureStatus === 'captured_local' ? 'synthetic_fixture_render' : 'none', ...Object.fromEntries(Object.keys(choices).map(key => [key, raw[key]])), ...pageSummary,
+    elapsedMs: Math.min(60000, Math.round(raw.elapsedMs)), budgetMs: Math.round(raw.budgetMs),
+    verifiedRoles: [...new Set(raw.verifiedRoles)], pendingRoles: [...new Set(raw.pendingRoles)],
+    writeAttempted: raw.writeAttempted, writeUncertain: raw.writeUncertain };
+}
+
+export function createBridge({ htmlPath = defaultHtmlPath(), fetchImpl = fetch, timeoutMs = 20000, discoveryTimeoutMs = 3000, siteProfile = loadSiteProfile(), startup = {}, desktop = createDesktopSession(), journal = createPilotJournal({ baseDirs: pilotLogDirectories() }), observationIntervalMs = 5000, observerOptions = {}, readDesktopBuildId = desktopBuildId, readAdvancementHelperId = advancementHelperId, captureFixtureImage = captureSyntheticIncidentImage, imageNow = Date.now, ownerHash = connectorOwnerHash() } = {}) {
+  const connectorInstanceId = randomUUID();
+  // Session-local, bounded, allowlisted synthetic gap records. Browser archive
+  // persists sanitized records separately; no clinical journal/payload reuse.
+  const fullAutoGapReports = new Map();
+  const fullAutoImages = new Map();
+  let fullAutoCaptureBusy = false;
+  const imageTtlMs = 10 * 60 * 1000;
+  const dropImage = id => {
+    const item = fullAutoImages.get(id); if (item) clearTimeout(item.timer); fullAutoImages.delete(id);
+    const report = fullAutoGapReports.get(id);
+    if (report?.captureStatus === 'captured_local') fullAutoGapReports.set(id, { ...report, captureStatus: 'unavailable', captureKind: 'none' });
+  };
+  const pruneImages = () => { for (const [id, item] of fullAutoImages) if (item.expiresAt <= imageNow()) dropImage(id); };
+  const imageIdPattern = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i;
+  async function advancementIdentity() {
+    const { profile } = await portablePage(htmlPath);
+    return { protocolVersion: 1, connectorInstanceId, bridgeBuildId, desktopBuildId: await readDesktopBuildId(), advancementHelperId: await readAdvancementHelperId(), appVersion: profile.ok ? profile.appVersion ?? null : null, buildId: profile.ok ? profile.buildId ?? null : null };
+  }
+  function compareIdentity(expected, current) {
+    const keys = ['connectorInstanceId', 'bridgeBuildId', 'desktopBuildId', 'advancementHelperId', 'appVersion', 'buildId'];
+    const valid = value => typeof value === 'string' && value.trim().length > 0 && value.length <= 256 && value !== 'unavailable';
+    const complete = expected && expected.protocolVersion === current.protocolVersion && keys.every(key => valid(expected[key]) && valid(current[key]));
+    return !complete ? 'IDENTITY_UNAVAILABLE' : keys.every(key => expected[key] === current[key]) ? 'OK' : 'IDENTITY_MISMATCH';
+  }
   let connection = { state: 'not-checked' };
   let probe, probeController;
   const transport = { fetchImpl, siteProfile, discoveryTimeoutMs };
@@ -240,6 +794,7 @@ export function createBridge({ htmlPath = defaultHtmlPath(), fetchImpl = fetch, 
   let observationTimer;
   const journalRecord = (code, fields) => { void journal.record(code, fields).catch(() => {}); };
   const observer = createWorkflowObserver({ ...observerOptions, desktop, fallbackMs: observationIntervalMs,
+    retainFrames: () => journal.status().recordingMode !== 'deidentified',
     onRecord: (frame, sessionId) => journal.workflow(frame, sessionId) });
   const record = (version, result) => {
     if (version === generation) connection = { state: result.ok ? 'connected' : 'unavailable', checkedAt: new Date().toISOString(), code: result.code, authSource: result.authSource };
@@ -248,7 +803,10 @@ export function createBridge({ htmlPath = defaultHtmlPath(), fetchImpl = fetch, 
     const send = (status, object) => { response.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' }); response.end(JSON.stringify(object)); };
     if (request.method === 'GET' && ['/connector/health', '/connector/diagnostics'].includes(request.url)) {
       const { profile } = await portablePage(htmlPath);
-      send(200, { ok: true, service, protocolVersion: 1, bridgeBuildId, desktopBuildId: await desktopBuildId(), pilotLogging: true, readOnly: true, readOnlyScope: 'Iguana upstream', desktopTransfer: true, upstreamEndpoints: ['GET /login.html', 'GET /api_query'], runtime: process.version, pid: process.pid, page: profile, startup, connection }); return;
+      let helperId = null, artifactId = null;
+      try { helperId = await readDesktopBuildId(); } catch { /* retain read-only diagnostics */ }
+      try { artifactId = await readAdvancementHelperId(); } catch { /* unavailable for advancement */ }
+      send(200, { ok: true, service, protocolVersion: 1, connectorInstanceId, ownerHash, bridgeBuildId, desktopBuildId: helperId, advancementHelperId: artifactId, pilotLogging: true, readOnly: true, readOnlyScope: 'Iguana upstream', desktopTransfer: true, upstreamEndpoints: ['GET /login.html', 'GET /api_query'], runtime: process.version, pid: process.pid, page: profile, startup, connection }); return;
     }
     if (request.method === 'GET' && request.url === '/favicon.ico') { response.writeHead(204); response.end(); return; }
     if (request.method === 'GET' && ['/', '/index.html'].includes(request.url)) {
@@ -267,7 +825,7 @@ export function createBridge({ htmlPath = defaultHtmlPath(), fetchImpl = fetch, 
       } else response.end(localHtml);
       return;
     }
-    if (request.method === 'POST' && /^\/connector\/pilot\/(status|start|stop|events|checkpoint|export|bundle|observations)$/.test(request.url ?? '')) {
+    if (request.method === 'POST' && /^\/connector\/pilot\/(status|start|stop|events|order-events|checkpoint|export|bundle|observations)$/.test(request.url ?? '')) {
       if (request.headers['content-type'] !== 'application/json' || (request.headers.origin && request.headers.origin !== `http://${request.headers.host}`) || request.headers['sec-fetch-site'] === 'cross-site') {
         send(403, { ok: false, error: 'Open this recorder through its local Sig-Assist connector.' }); return;
       }
@@ -280,33 +838,159 @@ export function createBridge({ htmlPath = defaultHtmlPath(), fetchImpl = fetch, 
           if (!status.active) observer.stop();
           // A metadata-only session must not replay a previous clinical session's ring.
           if (!status.observeDesktop) { send(200, { ok: true, active: false, sessionId: status.sessionId, status: 'DESKTOP_OBSERVATION_OFF', eventSource: 'off', cursor: 0, gaps: 0, dropped: 0, frames: [] }); return; }
-          send(200, { ok: true, ...observer.updates(body.after, body.sessionId) }); return;
+          const updates = observer.updates(body.after, body.sessionId);
+          // The legacy browser dataset collector consumes this ring. Sanitized
+          // sessions only expose its status, keeping raw frame values in memory.
+          send(200, { ok: true, ...updates, ...(status.recordingMode === 'deidentified' ? { frames: [], gaps: 0 } : {}) }); return;
         }
         if (action === 'start') {
-          const status = await journal.start({ ...body, bridgeBuildId, desktopBuildId: await desktopBuildId() }); clearInterval(observationTimer);
+          const page = body.recordingMode === 'deidentified' ? (await portablePage(htmlPath)).profile : undefined;
+          const status = await journal.start({ ...body,
+            ...(page ? { appVersion: page.appVersion, appBuildId: page.buildId } : {}),
+            bridgeBuildId, desktopBuildId: await desktopBuildId() });
+          clearInterval(observationTimer);
           if (status.active && status.observeDesktop) observer.start(status.sessionId);
           observationTimer = setInterval(() => { if (!journal.status().active) observer.stop(); journalRecord('recorder.heartbeat', {}); }, observationIntervalMs); observationTimer.unref();
           send(200, { ...status, selectionRequired: status.observeDesktop && !desktop.observationBinding?.() }); return;
         }
         if (action === 'stop') { clearInterval(observationTimer); await observer.finish(); send(200, await journal.stop()); return; }
+        if (action === 'order-events') { send(200, await journal.orderEvents(body)); return; }
         if (action === 'events') { send(200, await journal.ingest(body)); return; }
         if (action === 'checkpoint') { await journal.record('checkpoint', body); observer.request(); send(200, journal.status()); return; }
         if (action === 'bundle') { send(200, await journal.saveBundle()); return; }
         const exported = await journal.export();
-        response.writeHead(200, { 'Content-Type': 'application/x-ndjson', 'Cache-Control': 'no-store', 'Content-Disposition': `attachment; filename="sig-assist-TEMPORARY-INTENSIFIED-${exported.metadata.sessionId}.jsonl"` });
+        response.writeHead(200, { 'Content-Type': 'application/x-ndjson', 'Cache-Control': 'no-store', 'Content-Disposition': `attachment; filename="${exported.metadata.recordingMode === 'deidentified' ? 'SIG-ASSIST-DEIDENTIFIED' : 'SIG-ASSIST-PRIVATE'}-${randomUUID()}.jsonl"` });
         response.write(JSON.stringify({ code: 'session.manifest', ...exported.metadata }) + '\n');
-        for (const file of exported.files) {
-          if (file.bytes === 0) continue;
-          for await (const chunk of createReadStream(file.filename, { end: file.bytes - 1 })) {
-            if (response.destroyed) return;
-            if (!response.write(chunk)) await new Promise(resolve => { response.once('drain', resolve); response.once('close', resolve); });
+        const privateChunks = async function* () {
+          for (const file of exported.files) if (file.bytes > 0) {
+            yield* createReadStream(file.filename, { end: file.bytes - 1 });
           }
+        };
+        const chunks = exported.metadata.recordingMode === 'deidentified' ? deidentifiedBundleRows(exported.files) : privateChunks();
+        for await (const chunk of chunks) {
+          if (response.destroyed) return;
+          if (!response.write(chunk)) await new Promise(resolve => { response.once('drain', resolve); response.once('close', resolve); });
         }
         response.end();
       } catch {
         if (response.headersSent) response.destroy();
         else send(400, { ...journal.status(), ok: false, error: 'Pilot logging operation failed. Check recording status and the configured file destination.' });
       }
+      return;
+    }
+    if (request.method === 'GET' && request.url?.startsWith('/connector/fullauto/fixture-image/')) {
+      const id = request.url.slice('/connector/fullauto/fixture-image/'.length);
+      if (!imageIdPattern.test(id) || request.headers['sec-fetch-site'] === 'cross-site' || (request.headers.origin && request.headers.origin !== `http://${request.headers.host}`)) { send(404, { ok: false }); return; }
+      pruneImages();
+      const item = fullAutoImages.get(id);
+      if (!item) { send(404, { ok: false }); return; }
+      response.writeHead(200, { 'Content-Type': 'image/png', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Cross-Origin-Resource-Policy': 'same-origin' });
+      response.end(item.image); return;
+    }
+    if (request.method === 'POST' && request.url === '/connector/fullauto/fixture-image') {
+      if (request.headers['content-type'] !== 'application/json' || (request.headers.origin && request.headers.origin !== `http://${request.headers.host}`) || request.headers['sec-fetch-site'] === 'cross-site') { send(403, { ok: false }); return; }
+      try {
+        const body = JSON.parse(await limitedText(request, 2048));
+        if (body?.synthetic !== true || body?.optIn !== true || typeof body.incidentId !== 'string' || !imageIdPattern.test(body.incidentId) ||
+            !['field_recalculated', 'route_policy_unknown'].includes(body.scenario)) { send(400, { ok: false, code: 'CAPTURE_UNAVAILABLE' }); return; }
+        pruneImages();
+        if (fullAutoImages.has(body.incidentId) || fullAutoCaptureBusy) { send(200, { ok: false, code: 'CAPTURE_UNAVAILABLE' }); return; }
+        fullAutoCaptureBusy = true;
+        let timer;
+        try {
+          const capture = Promise.resolve().then(() => captureFixtureImage(body.scenario));
+          // A timeout must not release the single-flight gate while the helper
+          // is still running. Late results are never stored.
+          void capture.then(() => { fullAutoCaptureBusy = false; }, () => { fullAutoCaptureBusy = false; });
+          const image = await Promise.race([capture, new Promise(resolve => { timer = setTimeout(() => resolve(null), 3500); })]);
+          if (response.destroyed || !Buffer.isBuffer(image) || image.length < 33 || image.length > 256 * 1024 ||
+              !image.subarray(0, 8).equals(Buffer.from([137,80,78,71,13,10,26,10])) || image.toString('ascii',12,16) !== 'IHDR' ||
+              image.readUInt32BE(16) !== 640 || image.readUInt32BE(20) !== 320) {
+            if (!response.destroyed) send(200, { ok: false, code: 'CAPTURE_UNAVAILABLE' }); return;
+          }
+          while (fullAutoImages.size >= 16) dropImage(fullAutoImages.keys().next().value);
+          const expiresAt = imageNow() + imageTtlMs;
+          const expiry = setTimeout(() => dropImage(body.incidentId), imageTtlMs); expiry.unref();
+          fullAutoImages.set(body.incidentId, { image, expiresAt, timer: expiry });
+          send(200, { ok: true, code: 'SYNTHETIC_FIXTURE_RENDER', expiresAt });
+        } catch { if (!response.destroyed) send(200, { ok: false, code: 'CAPTURE_UNAVAILABLE' }); }
+        finally { clearTimeout(timer); }
+      } catch { send(400, { ok: false, code: 'CAPTURE_UNAVAILABLE' }); }
+      return;
+    }
+    if (request.method === 'POST' && request.url === '/connector/fullauto/dry-run') {
+      if (request.headers['content-type'] !== 'application/json' || (request.headers.origin && request.headers.origin !== `http://${request.headers.host}`) || request.headers['sec-fetch-site'] === 'cross-site') { send(403, { ok: false }); return; }
+      try {
+        const body = JSON.parse(await limitedText(request, 2048));
+        // The endpoint never calls desktop(), never accepts supplied UIA
+        // selectors or snapshots, and cannot target a workstation window.
+        const result = body?.synthetic === true ? runFullAutoFixtureDryRun(body) : null;
+        if (!result) { send(400, { ok: false }); return; }
+        send(200, { ok: true, result });
+      } catch { send(400, { ok: false }); }
+      return;
+    }
+    if (request.method === 'POST' && ['/connector/fullauto/gap', '/connector/fullauto/gaps'].includes(request.url)) {
+      if (request.headers['content-type'] !== 'application/json' || (request.headers.origin && request.headers.origin !== `http://${request.headers.host}`) || request.headers['sec-fetch-site'] === 'cross-site') {
+        send(403, { ok: false }); return;
+      }
+      try {
+        const body = JSON.parse(await limitedText(request, 8192));
+        pruneImages();
+        if (request.url.endsWith('/gaps') && body?.report === undefined) {
+          send(200, { ok: true, reports: [...fullAutoGapReports.values()], imageIds: [...fullAutoImages.keys()] }); return;
+        }
+        const report = sanitizeFullAutoGap(request.url.endsWith('/gaps') ? body.report : body);
+        if (!report) { send(400, { ok: false }); return; }
+        pruneImages();
+        // Never claim capture success without the connector's local artifact.
+        if (report.captureStatus === 'captured_local' && !fullAutoImages.has(report.incidentId)) { report.captureStatus = 'unavailable'; report.captureKind = 'none'; }
+        const existing = fullAutoGapReports.get(report.incidentId);
+        if (existing && existing.technicianOutcome !== 'dismissed' && report.technicianOutcome === 'dismissed') {
+          send(200, { ok: true, report: existing }); return;
+        }
+        if (existing?.captureStatus === 'unavailable' && report.captureStatus === 'captured_local') { report.captureStatus = 'unavailable'; report.captureKind = 'none'; }
+        fullAutoGapReports.set(report.incidentId, report);
+        while (fullAutoGapReports.size > 100) fullAutoGapReports.delete(fullAutoGapReports.keys().next().value);
+        send(200, { ok: true, report });
+      } catch { send(400, { ok: false }); }
+      return;
+    }
+    if (request.method === 'POST' && request.url === '/connector/desktop/advancement-check') {
+      // Read-only preflight; no advancement or helper dispatch is enabled here.
+      // Process Request repeats this comparison after acquiring the desktop lock.
+      if (request.headers['content-type'] !== 'application/json' || (request.headers.origin && request.headers.origin !== `http://${request.headers.host}`) || request.headers['sec-fetch-site'] === 'cross-site') {
+        send(403, { ok: false, reason: 'INVALID_ORIGIN' }); return;
+      }
+      try {
+        const expected = JSON.parse(await limitedText(request, 4096));
+        const current = await advancementIdentity();
+        const reason = compareIdentity(expected, current);
+        send(200, reason === 'OK' ? { ok: true, identity: current, advancementEnabled: false }
+          : { ok: false, reason, advancementEnabled: false });
+      } catch {
+        send(200, { ok: false, reason: 'IDENTITY_UNAVAILABLE', advancementEnabled: false });
+      }
+      return;
+    }
+    // Mutating queue dispatch is separate from the passive observer and the
+    // fixture routes. Reject non-browser POSTs and cross-origin form submissions.
+    const localPage = () => request.headers['content-type'] === 'application/json' &&
+      ['127.0.0.1', 'localhost'].some(host => request.headers.host === host + ':' + request.socket.localPort) &&
+      request.headers.origin === 'http://' + request.headers.host && request.headers['sec-fetch-site'] === 'same-origin';
+    if (request.method === 'POST' && request.url === '/connector/desktop/process-request') {
+      if (!localPage()) { send(403, { ok: false, attempted: false, code: 'INVALID_ORIGIN' }); return; }
+      try {
+        const body = JSON.parse(await limitedText(request, 4096));
+        const valid = async () => {
+          const current = await advancementIdentity();
+          return !response.destroyed && compareIdentity(body.identity, current) === 'OK';
+        };
+        const result = await desktop('process-request', body, valid);
+        journalRecord('desktop.end', { operation: 'process-request', outcome: result.ok ? 'ok' : 'failed',
+          verified: result.verified === true, uncertain: result.uncertain === true });
+        send(200, result);
+      } catch { send(400, { ok: false, uncertain: true, code: 'CHECK_FRAMEWORK' }); }
       return;
     }
     if (request.method === 'POST' && /^\/connector\/desktop\/(detect|inspect|target|send|entry-fields|fill|docutrack|dataset-snapshot)$/.test(request.url ?? '')) {
@@ -317,8 +1001,10 @@ export function createBridge({ htmlPath = defaultHtmlPath(), fetchImpl = fetch, 
       }
       try {
         const action = request.url.split('/').pop(); const body = JSON.parse(await limitedText(request, 64 * 1024)); const started = Date.now();
+        if (body.processOnce === true && !localPage()) { send(403, { ok: false, code: 'INVALID_ORIGIN' }); return; }
         journalRecord('desktop.begin', { operation: action, orderRef: journal.pseudonym(body.pon) });
         const result = await desktop(action, body);
+        if (action === 'detect' && result.ok) observer.refreshSelection();
         journalRecord('desktop.end', { operation: action, outcome: result.ok ? 'ok' : 'failed', durationMs: Date.now() - started, uncertain: result.uncertain, verified: result.verified, count: result.pons?.length, orderRef: journal.pseudonym(result.pon || body.pon) });
         send(200, result);
       }
@@ -346,7 +1032,9 @@ export function createBridge({ htmlPath = defaultHtmlPath(), fetchImpl = fetch, 
       record(version, upstream);
       log('query.end', result);
       journalRecord('connector.end', { outcome: upstream.ok ? 'ok' : 'failed', durationMs: Date.now() - started, httpStatus: upstream.status });
-      send(200, { ...result, ...(upstream.ok ? { body } : {}) });
+      const receipt = upstream.ok && config.phaseToken && localPage() && !config.before &&
+        desktop.noteQuery?.(config.phaseToken, config.filter, requestId);
+      send(200, { ...result, ...(upstream.ok ? { body } : {}), ...(receipt ? { receipt } : {}) });
     } catch (error) {
       const code = controller.signal.aborted ? 'TIMEOUT_OR_STOPPED' : error.cause?.code ?? error.code ?? 'CONNECTOR_ERROR';
       // Fetch exceptions may contain credential-bearing URLs. Export only a safe category.
@@ -380,7 +1068,7 @@ export function createBridge({ htmlPath = defaultHtmlPath(), fetchImpl = fetch, 
     });
     return probe;
   };
-  server.on('close', () => { probeController?.abort(); clearInterval(observationTimer); void observer.finish().then(() => journal.stop('CONNECTOR_CLOSED')).catch(() => {}); });
+  server.on('close', () => { for (const id of fullAutoImages.keys()) dropImage(id); probeController?.abort(); clearInterval(observationTimer); void observer.finish().then(() => journal.stop('CONNECTOR_CLOSED')).catch(() => {}); });
   return server;
 }
 
@@ -391,32 +1079,35 @@ function listen(server, port) {
     server.once('error', failed); server.once('listening', ready); server.listen(port, '127.0.0.1');
   });
 }
-async function matchingBridge(port, pageSha256) {
+async function matchingBridge(port, pageSha256, ownerHash) {
   try {
     const response = await fetch(`http://127.0.0.1:${port}/connector/health`, { signal: AbortSignal.timeout(500), redirect: 'error' });
     if (!response.ok) return false;
     const health = JSON.parse(await limitedText(response.body, 32 * 1024));
-    return health.service === service && health.protocolVersion === 1 && health.readOnly === true && health.bridgeBuildId === bridgeBuildId && health.desktopBuildId === await desktopBuildId() && health.page?.ok === true && health.page.sha256 === pageSha256;
+    return health.service === service && health.protocolVersion === 1 && health.readOnly === true && health.ownerHash === ownerHash && health.bridgeBuildId === bridgeBuildId && health.desktopBuildId === await desktopBuildId() && health.page?.ok === true && health.page.sha256 === pageSha256;
   } catch { return false; }
 }
 // A second launch must neither stop an unrelated listener nor open an old build.
 // Reuse a matching bridge; otherwise search nearby ports, then let Windows pick.
-export async function startBridge({ port = 4190, htmlPath = defaultHtmlPath(), onNotice = console.log, checkConnectionOnStart = false, siteProfile = loadSiteProfile(), fetchImpl = fetch } = {}) {
+export async function startBridge({ port = 4190, htmlPath = defaultHtmlPath(), onNotice = console.log, checkConnectionOnStart = false, siteProfile = loadSiteProfile(), fetchImpl = fetch, ownerHash = connectorOwnerHash() } = {}) {
   if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error('SIG_ASSIST_CONNECTOR_PORT must be an integer from 0 to 65535.');
   const { profile } = await portablePage(htmlPath);
   const candidates = port === 0 ? [0] : [...Array.from({ length: Math.min(20, 65536 - port) }, (_, i) => port + i), 0];
   for (const candidate of candidates) {
     const startup = { requestedPort: port };
-    const server = createBridge({ htmlPath, startup, siteProfile, fetchImpl });
+    const server = createBridge({ htmlPath, startup, siteProfile, fetchImpl, ownerHash });
     try {
       const actualPort = await listen(server, candidate);
       Object.assign(startup, { actualPort, ...(port && actualPort !== port ? { fallbackFrom: port } : {}) });
       if (startup.fallbackFrom) onNotice(`Port ${port} is unavailable. Using port ${actualPort}. Saved browser cases stay at their original address; close your earlier Sig-Assist connector and relaunch to return there.`);
-      if (checkConnectionOnStart) void server.confirmConnection();
+      if (checkConnectionOnStart) {
+        void server.confirmConnection();
+        if (process.platform === 'win32') void helperExecutable().catch(() => {});
+      }
       return { server, reused: false, port: actualPort, url: `http://127.0.0.1:${actualPort}/` };
     } catch (error) {
       if (error.code !== 'EADDRINUSE' && !(error.code === 'EACCES' && candidate !== 0)) throw error;
-      if (profile.ok && await matchingBridge(candidate, profile.sha256)) {
+      if (profile.ok && await matchingBridge(candidate, profile.sha256, ownerHash)) {
         onNotice(`Reusing the matching Sig-Assist connector already running on port ${candidate}. Keep its original console window open.`);
         return { server: null, reused: true, port: candidate, url: `http://127.0.0.1:${candidate}/` };
       }
@@ -426,7 +1117,7 @@ export async function startBridge({ port = 4190, htmlPath = defaultHtmlPath(), o
   throw new Error('No local connector port could be opened.');
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (sameEntrypoint(process.argv[1], fileURLToPath(import.meta.url))) {
   const port = Number(process.env.SIG_ASSIST_CONNECTOR_PORT ?? 4190);
   const htmlFlag = process.argv.indexOf('--html') >= 0 ? process.argv[process.argv.indexOf('--html') + 1] : undefined;
   const pageFlag = process.argv.indexOf('--page') >= 0 ? process.argv[process.argv.indexOf('--page') + 1] : undefined;

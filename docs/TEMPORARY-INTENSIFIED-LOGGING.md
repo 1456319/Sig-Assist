@@ -12,7 +12,7 @@ the separate local SIG dataset when removing experimental capture.
 1. Extract the update into the existing Sig-Assist installation, preserving its
    private `iguana-site.json` and `pilot-log-location.json`. Close the old
    connector and launch the new `Start-Sig-Assist.bat` / connector launcher.
-2. Click **Start automatic recording**. The connector reuses the Framework window
+2. Click **Start de-identified recording**. The connector reuses the Framework window
    already chosen in Find E-Rx. If none is selected, the app asks you to click
    inside the intended entry window once. Check the recording folder and status.
 3. Process prescriptions normally, including opening orders, choosing products,
@@ -20,9 +20,10 @@ the separate local SIG dataset when removing experimental capture.
    or Detect E-Rx click is required for the recorder. Detect E-Rx remains the
    separate way to load an incoming order into the translation/review tool.
 4. Click **Stop and save recording**, wait for pending browser events to save,
-   then open **recording controls** and **Save review bundle in recording folder**.
-   Inspect drop/failure notices before sharing a bundle. Bundles can contain
-   clinical text: review/deidentify them before external sharing.
+   then open **recording controls** and **Save de-identified workflow bundle**.
+   Review the bundle and any capture gaps before sharing it under your site's
+   policy. Share the `SIG-ASSIST-DEIDENTIFIED-*.jsonl` file alone. Do not share
+   a copy of the full installation, a private clinical bundle, or a PSR archive.
 
 Advanced controls retain optional manual markers. Mark these after the observed
 action; Saved means the technician observed completion. They do not submit or
@@ -33,6 +34,43 @@ Logging starts only on explicit request. Native recording continues while the
 browser page reloads or is closed, while that connector and session stay active.
 A connector restart requires starting a new recording. Forced termination can
 leave the last manifest marked active; already synced JSONL parts remain intact.
+
+## What the de-identified bundle contains
+
+- Iguana events accepted by Sig-Assist (new, revised, held, CancelRx notice),
+  queue selection, draft edits, review and copy, and verified transfer to a
+  Framework field, when observed. An intake event records when the app saw the
+  order. It does not establish the actual time the upstream order arrived.
+- Passive Framework screen changes, availability and changes for known field
+  roles, preview state, wizard button labels and enablement when readable,
+  invocation events, holds, timeouts and dropped-event counts. Events are ordered
+  by recorder sequence, with relative seconds and rounded technical durations.
+- A fictional first and last name selected without replacement from a pool of
+  combinations, followed by `(DEIDENTIFIED)`. It is stable in one recording for
+  the same facility and patient reference. The same patient can receive a new
+  alias in another session or when seen under a different facility reference.
+  If the pool runs out, events retain their random patient reference.
+- Separate random patient IDs and order IDs. A random PON group marks equal PON
+  text across browser and Framework records as a candidate link only. Multiple
+  orders can share that group. Frames without verified patient identity remain
+  unpaired. A button event is evidence of an invocation, not a confirmed save.
+
+The new mode writes only allowlisted metadata to disk. It omits actual
+identifiers, real names, exact calendar times, paths, free text, clinical
+values, payloads and images. Matching keys travel only in the live browser's
+memory to the loopback connector and are never added to the retry outbox. A lost
+or rejected order-event request is counted as an unconfirmed capture gap. Native
+observations continue without the browser, but browser-stage events require it
+to be open. The legacy browser SIG-observation collector receives no native
+frames from the de-identified recording.
+
+**Start private clinical recording** remains available under recording controls
+for authorized local debugging. Its files and ordinary app outputs such as
+dataset exports, diagnostics, screenshots and saved orders follow their own
+privacy rules. This new mode does not transform earlier captures or those other
+outputs. Review contextual identifiability and site disclosure policy before
+sending a bundle outside the site. The fictional-name label is a product marker,
+not a certification. See the [HHS de-identification guidance](https://www.hhs.gov/hipaa/for-professionals/special-topics/de-identification/index.html).
 
 ## Destination
 
@@ -54,7 +92,7 @@ technician-requested desktop operations have priority. A stalled read is killed
 after eight seconds and background reads back off for 10–60 seconds. Stopping
 releases subscriptions; a watchdog kills a listener that stops responding.
 
-Explicit local clinical observations retain:
+In private clinical recording, local observations retain:
 
 - PON when uniquely visible, current wizard page and selected directions mode.
 - Separate `message_sig`, `order_sig`, `draft_sig`, `linked_sig`, `default_sig`
@@ -79,12 +117,12 @@ Real DevExpress coverage still needs a workstation check. Structured preview
 uses a separate layout that has yet to be verified.
 
 The ordinary browser/connector metadata stream still excludes raw field text,
-PONs, input keys, clipboard contents and raw exception messages. The new explicit
-`framework.observation` records contain clinical text in the local translation
+PONs, input keys, clipboard contents and raw exception messages. Private
+`framework.observation` records can contain clinical text in the local translation
 stream; session manifests label `rawClinicalText`. No clinical recording is sent
 to external services automatically. Recording starts no additional Iguana query.
 
-The browser reads an acknowledged 300-frame ring without triggering native
+For private recordings, the browser reads an acknowledged 300-frame ring without triggering native
 scans and adds role-labelled observations to its separate local SIG dataset.
 These are `framework_observed` / `unpaired`, never automatically acceptable or
 technician-confirmed training examples. Its independent five-second collector
@@ -102,14 +140,12 @@ session duration or total file size cutoff. PSR operates separately. Pausing
 PSR for a break or phone call can leave a screenshot gap while the text journal
 continues. Use recorded errors and timestamps when diagnosing that gap.
 File writes are serialized and synced before acknowledgment. File failures stop
-capture and remain visible. Exports/bundles snapshot acknowledged files; sort by
-`seq` to reconstruct order across streams. UTC, timezone offset and monotonic
-elapsed times support midnight/wall-clock investigations.
+capture and remain visible. Exports snapshot acknowledged files. De-identified bundles merge both streams by `seq`; private exports include UTC, timezone offset and elapsed times. Sort private exports by `seq` to reconstruct the stream order.
 
 Browser metadata has separate 10,000-event queues and an IndexedDB retry outbox.
 Repeated batch IDs are acknowledged once per session. Pending data, drop counts
 and failed backups are visible. Keep the page open until pending data is saved,
-or use the emergency download before closing. Page-hide backup is best effort.
+or, for a private session, use the emergency download before closing. Page-hide backup is best effort.
 Do not clear browser storage to address quota errors: reports and custom codes
 must be preserved. Browser data belongs to the same profile/address/port.
 

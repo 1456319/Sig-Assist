@@ -9,6 +9,7 @@ export interface InboundOrder {
   readonly defaultSigTemplate?: string;
   readonly indication?: string;
   readonly primaryDiagnosisDescription?: string | null;
+  readonly structuredSig?: IguanaOrderMetadata['structuredSig'];
   readonly sourceFormat: 'ncpdp_xml' | 'manual_text' | 'hl7';
   readonly traceId?: string;
 }
@@ -79,4 +80,5 @@ export interface TechnicianPreferences {
   readonly defaultAdminTimes: Record<string, string>;
   readonly exclusions?: SigExclusionPreference[];
   readonly policyRevision?: number;
+  readonly defaultExclusionsVersion?: number;
 }

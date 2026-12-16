@@ -5,7 +5,7 @@ import { readFile } from 'node:fs/promises';
 import { ReviewContext } from '../src/hooks/use-review-session';
 import { OrderQueueView } from '../src/components/OrderQueueView';
 import type { QueueOrder } from '../src/lib/orderQueue';
-import { attributeExport, fourLogHar, newRx, escapeXml } from './iguanaFixtures';
+import { attributeExport, fourLogHar, newRx, escapeXml, twoInstructionNewRx } from './iguanaFixtures';
 import { daysAgoMidnight, yesterdayMidnight } from '../src/lib/iguana/config';
 
 function Harness() {
@@ -39,6 +39,35 @@ describe('connector through queue UI', () => {
     expect(draft.value).toBe(expected);
     expect(screen.getAllByText(directions).length).toBeGreaterThan(0);
     expect(!!screen.queryByText(/\[Primary Diagnosis Added to SIG\]/)).toBe(added);
+    expect(fetcher).toHaveBeenCalledTimes(2);
+  });
+
+  it('shows a verified structured split after Iguana lookup and requires separate part approvals', async () => {
+    const payload = twoInstructionNewRx().replace('</MedicationPrescribed>',
+      '<Quantity><Value>90</Value></Quantity><DaysSupply>30</DaysSupply></MedicationPrescribed>');
+    const fetcher = vi.fn().mockImplementation(async (url: string) => new Response(JSON.stringify(
+      url.endsWith('/entry-fields') ? { ok: true, pon: 'DEMO-PON-1', token: 'local-fixture',
+        draftReady: true, fields: { quantity: { label: 'Quantity', currentValue: '' }, daysSupply: { label: 'Days supply', currentValue: '' } } }
+      : { ok: true, status: 200, body: attributeExport([{ payload }]) },
+    ), { headers: { 'content-type': 'application/json' } }));
+    vi.stubGlobal('fetch', fetcher);
+    render(<Harness />);
+    const search = screen.getByLabelText('PON, patient reference, facility or drug');
+    fireEvent.change(search, { target: { value: 'DEMO-PON-1' } });
+    fireEvent.submit(search.closest('form')!);
+    await screen.findByText('Search complete: 1 logs · 1 added · 1 matching. Choose a matching E‑Rx below.');
+    fireEvent.click(within(screen.getByRole('region', { name: 'Orders' })).getByRole('button'));
+
+    expect(screen.getByText(/Split Suggested from E-Rx Instructions/)).toBeTruthy();
+    const drafts = screen.getAllByRole('textbox', { name: /Draft SIG/ }) as HTMLTextAreaElement[];
+    expect(drafts.map(draft => draft.value)).toEqual(['1T PO QAM', '2T (1MG) PO QD IN THE AFTERNOON']);
+    const buttons = screen.getAllByRole('button', { name: /Copy reviewed SIG/i }) as HTMLButtonElement[];
+    expect(buttons.map(button => button.disabled)).toEqual([true, true]);
+    fireEvent.click(screen.getAllByRole('checkbox', { name: 'Reviewed and approved for FrameworkLTC' })[0]);
+    expect(buttons.map(button => button.disabled)).toEqual([false, true]);
+    fireEvent.click(screen.getByRole('button', { name: 'Read Rx Entry fields' }));
+    await screen.findByText('Enter only the values you want to replace.');
+    expect(screen.queryByRole('button', { name: 'Load incoming E-Rx values' })).toBeNull();
     expect(fetcher).toHaveBeenCalledTimes(2);
   });
 

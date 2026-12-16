@@ -1,9 +1,49 @@
 // @vitest-environment node
 import { describe, expect, it, vi } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { probeAdvancementIdentity } from '../src/lib/frameworkDesktop';
 // @ts-expect-error Native Node module is deliberately dependency-free.
-import { createDesktopSession, executeDesktopHelper, runDesktopHelper } from '../scripts/framework-desktop.mjs';
+import { createDesktopSession, executeDesktopHelper, runDesktopHelper, createHelperArtifactPin, runPinnedFixtureCapture, normalizeFocusSeedStatus } from '../scripts/framework-desktop.mjs';
 
 const detection = () => ({ ok: true, pon: 'SYNTHETIC-PON', pons: ['SYNTHETIC-PON'], fields: { sig: { id: 'edit-1', value: 'OLD', label: 'SIG' }, times: { id: 'edit-2', value: '0800', label: 'Administration times' } }, binding: { pid: 7, started: '123', window: 'window-1', pon: 'SYNTHETIC-PON' } });
+describe('synthetic capture artifact pin', () => {
+  it('uses full SHA-256 build fingerprints in both the Vite define and recorded portable manifest', () => {
+    const manifest = JSON.parse(readFileSync(new URL('../windows-demo/BUILD.json', import.meta.url), 'utf8'));
+    expect(manifest.buildId).toMatch(/^[a-f0-9]{64}$/i);
+    expect(__SIG_ASSIST_BUILD__).toMatch(/^[a-f0-9]{64}$/i);
+  });
+  it('pins the first full digest and rejects missing or swapped executable fingerprints', () => {
+    const pin = createHelperArtifactPin();
+    const a = 'a'.repeat(64), b = 'b'.repeat(64);
+    expect(pin('unavailable')).toBeNull();
+    expect(pin(a)).toBe(a);
+    expect(pin(b)).toBeNull();
+    expect(pin(a)).toBe(a);
+  });
+  it('never dispatches a mismatched helper and discards output if the digest changes during capture', async () => {
+    const a = 'a'.repeat(64), b = 'b'.repeat(64);
+    const execute = vi.fn(async () => ({ ok: true, png: 'synthetic' }));
+    expect(await runPinnedFixtureCapture({ expected: a, readDigest: async () => b, execute })).toBeNull();
+    expect(execute).not.toHaveBeenCalled();
+    const readDigest = vi.fn().mockResolvedValueOnce(a).mockResolvedValueOnce(b);
+    expect(await runPinnedFixtureCapture({ expected: a, readDigest, execute })).toBeNull();
+    expect(execute).toHaveBeenCalledTimes(1);
+    expect(await runPinnedFixtureCapture({ expected: a, readDigest: async () => a, execute })).toEqual({ ok: true, png: 'synthetic' });
+  });
+});
+describe('focus seed diagnostics', () => {
+  it('retains only four fixed focus seed statuses and preserves legacy output', async () => {
+    for (const focusSeedStatus of ['seeded','outside_window','budget_expired','unavailable']) {
+      const observed = { ok: true, code: 'OK', controls: [], focusSeedStatus };
+      expect(normalizeFocusSeedStatus(observed)).toEqual(observed);
+      expect(await runDesktopHelper({ action: 'observe' }, { getExecutable: async () => 'synthetic-helper', execute: async () => JSON.stringify(observed) })).toEqual(observed);
+    }
+    const observed = { ok: true, code: 'OK', controls: [] };
+    expect(normalizeFocusSeedStatus(observed)).toEqual(observed);
+    expect(normalizeFocusSeedStatus({ ...observed, focusSeedStatus: 'PRIVATE-CANARY' })).toEqual(observed);
+    expect(await runDesktopHelper({ action: 'observe' }, { getExecutable: async () => 'synthetic-helper', execute: async () => JSON.stringify({ ...observed, focusSeedStatus: 'PRIVATE-CANARY' }) })).toEqual(observed);
+  });
+});
 describe('desktop helper failure origins', () => {
   it('classifies process timeouts, nonzero exits and startup errors before observation redaction', async () => {
     await expect(executeDesktopHelper(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], '', 25)).rejects.toMatchObject({ failureReason: 'HELPER_TIMEOUT', helperDurationMs: expect.any(Number) });
@@ -230,5 +270,33 @@ describe('Framework desktop transfer binding', () => {
     const body = { token: found.token, pon: found.pon, approved: true, matched: true, field: 'sig', value: 'TEST' };
     expect(await desktop('send', body)).toMatchObject({ ok: false, uncertain: true });
     expect(await desktop('send', body)).toMatchObject({ ok: false }); expect(run).toHaveBeenCalledTimes(2);
+  });
+});
+
+
+describe('client advancement identity preflight', () => {
+  const health = () => ({ protocolVersion: 1, connectorInstanceId: 'fixture-instance', bridgeBuildId: 'fixture-bridge',
+    desktopBuildId: 'fixture-helper', advancementHelperId: 'fixture-artifact', page: { ok: true, appVersion: __SIG_ASSIST_VERSION__, buildId: __SIG_ASSIST_BUILD__ } });
+  const json = (value: unknown) => new Response(JSON.stringify(value), { headers: { 'Content-Type': 'application/json' } });
+  it('holds missing, stale or unavailable identity without dispatch', async () => {
+    const h = health();
+    const fetcher = vi.fn().mockResolvedValueOnce(json({ ...h, advancementHelperId: null }))
+      .mockResolvedValueOnce(json({ ...h, page: { ...h.page, buildId: 'stale' } }))
+      .mockResolvedValueOnce(json({ ...h, desktopBuildId: 'unavailable' }));
+    vi.stubGlobal('fetch', fetcher);
+    try {
+      expect(await probeAdvancementIdentity()).toMatchObject({ ok: false, reason: 'IDENTITY_UNAVAILABLE' });
+      expect(await probeAdvancementIdentity()).toMatchObject({ ok: false, reason: 'IDENTITY_MISMATCH' });
+      expect(await probeAdvancementIdentity()).toMatchObject({ ok: false, reason: 'IDENTITY_UNAVAILABLE' });
+      expect(fetcher.mock.calls.every(([url]) => url === '/connector/health')).toBe(true);
+    } finally { vi.unstubAllGlobals(); }
+  });
+  it('holds a connector restart between health and preflight', async () => {
+    const fetcher = vi.fn().mockResolvedValueOnce(json(health())).mockResolvedValueOnce(json({ ok: false, reason: 'IDENTITY_MISMATCH', advancementEnabled: false }));
+    vi.stubGlobal('fetch', fetcher);
+    try {
+      expect(await probeAdvancementIdentity()).toMatchObject({ ok: false, reason: 'IDENTITY_MISMATCH', advancementEnabled: false });
+      expect(fetcher.mock.calls[1][0]).toBe('/connector/desktop/advancement-check');
+    } finally { vi.unstubAllGlobals(); }
   });
 });

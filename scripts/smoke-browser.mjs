@@ -106,6 +106,11 @@ try {
   assert.equal(bundle.reports[1].context.subOrders.length, 2);
   assert.equal(bundle.reports[1].technicianSig.split('\n').length, 2);
   // Replay the exported real-world cases through the shipped Workbench UI.
+  // The UI ships with standard site exclusions enabled by default.
+  const withDefaultExclusions = value => value
+    .replace(/(^|[^A-Z0-9/])3ML(?=$|[^A-Z0-9/])/g, '$11V')
+    .replace(/(^|[^A-Z0-9/])2T \(1000MG\)(?=$|[^A-Z0-9/])/g, '$12T1GM')
+    .replace(/(^|[^A-Z0-9/])BILATERAL(?=$|[^A-Z0-9/])/g, '$1BIL');
   const reported = JSON.parse(await readFile(path.join(root, 'tests/fixtures/reported-discrepancies-2026-10-01-batch3.json'), 'utf8'));
   const replayExpected = JSON.parse(await readFile(path.join(root, 'tests/fixtures/reported-discrepancies-2026-10-01-batch3-expected.json'), 'utf8'));
   await page.getByRole('button', { name: 'Workbench Live SIG Parser' }).click();
@@ -125,14 +130,15 @@ try {
     await drug.fill(index < 2 ? '' : report.drugName);
     await template.fill(report.context?.defaultSigTemplate || '');
     await directions.fill(report.rawProse);
-    await page.waitForFunction(value => [...document.querySelectorAll('textarea')].some(field => field.value === value), replayExpected[index]);
-    assert.equal(await page.getByLabel('Final SIG · editable, uppercase').inputValue(), replayExpected[index]);
+    const expected = withDefaultExclusions(replayExpected[index]);
+    await page.waitForFunction(value => [...document.querySelectorAll('textarea')].some(field => field.value === value), expected);
+    assert.equal(await page.getByLabel('Final SIG · editable, uppercase').inputValue(), expected);
     if (notices[index]) await page.getByText(`[${notices[index]}]`, { exact: false }).waitFor();
     const reviewedCopy = page.getByRole('button', { name: 'Copy reviewed SIG', exact: true });
     assert.equal(await reviewedCopy.isDisabled(), true);
     await page.getByRole('checkbox', { name: /I matched the order and checked/ }).check();
     await reviewedCopy.click();
-    assert.equal(await page.evaluate(() => navigator.clipboard.readText()), replayExpected[index]);
+    assert.equal(await page.evaluate(() => navigator.clipboard.readText()), expected);
   }
   const octoberCases = JSON.parse(await readFile(path.join(root, 'tests/fixtures/reported-discrepancies-2026-10-03.json'), 'utf8'));
   const octoberExpected = JSON.parse(await readFile(path.join(root, 'tests/fixtures/reported-discrepancies-2026-10-03-expected.json'), 'utf8'));
@@ -157,14 +163,15 @@ try {
         assert.equal(await page.evaluate(() => navigator.clipboard.readText()), expected);
       }
     } else {
-      await page.waitForFunction(value => [...document.querySelectorAll('textarea')].some(field => field.value === value), octoberExpected[index]);
-      assert.equal(await page.getByLabel('Final SIG · editable, uppercase').inputValue(), octoberExpected[index]);
+      const expected = withDefaultExclusions(octoberExpected[index]);
+      await page.waitForFunction(value => [...document.querySelectorAll('textarea')].some(field => field.value === value), expected);
+      assert.equal(await page.getByLabel('Final SIG · editable, uppercase').inputValue(), expected);
       if (octoberNotices[index]) await page.getByText(`[${octoberNotices[index]}`, { exact: false }).waitFor();
       const reviewedCopy = page.getByRole('button', { name: 'Copy reviewed SIG', exact: true });
       assert.equal(await reviewedCopy.isDisabled(), true);
       await page.getByRole('checkbox', { name: /I matched the order and checked/ }).check();
       await reviewedCopy.click();
-      assert.equal(await page.evaluate(() => navigator.clipboard.readText()), octoberExpected[index]);
+      assert.equal(await page.evaluate(() => navigator.clipboard.readText()), expected);
     }
   }
   const latestCases = JSON.parse(await readFile(path.join(root, 'tests/fixtures/reported-discrepancies-2026-10-04.json'), 'utf8'));
@@ -178,18 +185,19 @@ try {
     await page.getByRole('button', { name: 'Clear all fields', exact: true }).click();
     await drug.fill(report.drugName);
     await directions.fill(report.rawProse);
-    await page.waitForFunction(value => [...document.querySelectorAll('textarea')].some(field => field.value === value), latestExpected[index]);
-    assert.equal(await draft.inputValue(), latestExpected[index]);
+    const expected = withDefaultExclusions(latestExpected[index]);
+    await page.waitForFunction(value => [...document.querySelectorAll('textarea')].some(field => field.value === value), expected);
+    assert.equal(await draft.inputValue(), expected);
     assert.doesNotMatch(await draft.inputValue(), /\b(?:INH|FNA|FVOM|Q23H|PNA)\b/);
     await page.getByRole('checkbox', { name: /I matched the order and checked/ }).check();
     await copy.click();
-    assert.equal(await page.evaluate(() => navigator.clipboard.readText()), latestExpected[index]);
+    assert.equal(await page.evaluate(() => navigator.clipboard.readText()), expected);
   }
   // Restrictions change suggestions immediately and persist without overwriting an edited draft.
   await page.getByRole('button', { name: 'Clear all fields', exact: true }).click();
   await drug.fill('EXAMPLE TAB');
   await directions.fill('Give 1 tablet by mouth daily');
-  await page.getByText('Saved exclusions (0)', { exact: true }).click();
+  await page.getByText('Saved exclusions (120)', { exact: true }).click();
   await page.getByLabel('SIG code to exclude', { exact: true }).fill('QD');
   await page.getByRole('button', { name: 'Exclude code', exact: true }).click();
   await page.waitForFunction(() => [...document.querySelectorAll('textarea')].some(field => field.value === '1T PO ONE TIME A DAY'));

@@ -5,7 +5,7 @@ import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSy
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { buildInputPaths, getBuildIdentity, verifyPortableBuild } from '../scripts/build-identity.mjs';
-import { generatedFiles, publishPrototype } from '../scripts/publish-prototype.mjs';
+import { bumpPatchVersion, generatedFiles, publishPrototype } from '../scripts/publish-prototype.mjs';
 
 const folders: string[] = [];
 function temporary() { const p = mkdtempSync(path.join(tmpdir(), 'sig-package-')); folders.push(p); return p; }
@@ -49,28 +49,41 @@ describe('prototype source/package identity', () => {
   });
 });
 
-function repository() {
+function repository(branch = 'prototype') {
   const root = temporary(), bare = path.join(root, 'remote.git'), cwd = path.join(root, 'checkout');
   const git = (...args: string[]) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
   execFileSync('git', ['init', '--bare', bare], { stdio: 'ignore' }); mkdirSync(cwd);
   git('init'); git('config', 'user.name', 'Synthetic Test'); git('config', 'user.email', 'test@example.invalid');
-  git('checkout', '-b', 'prototype'); git('remote', 'add', 'origin', bare);
+  git('checkout', '-b', branch); git('remote', 'add', 'origin', bare);
   for (const file of generatedFiles) { mkdirSync(path.dirname(path.join(cwd, file)), { recursive: true }); writeFileSync(path.join(cwd, file), 'original'); }
-  writeFileSync(path.join(cwd, 'source.txt'), 'source'); git('add', '.'); git('commit', '-m', 'Synthetic source'); git('push', '-u', 'origin', 'prototype');
+  writeFileSync(path.join(cwd, 'source.txt'), 'source'); git('add', '.'); git('commit', '-m', 'Synthetic source'); git('push', '-u', 'origin', branch);
   return { root, cwd, git, sourceSha: git('rev-parse', 'HEAD') };
 }
 
 describe('prototype automatic publication', () => {
-  it('publishes only generated downloads and leaves unrelated work out of the commit', () => {
-    const { cwd, git, sourceSha } = repository();
+  it('increments semantic patch versions and rejects invalid strings', () => {
+    expect(bumpPatchVersion('0.1.43')).toBe('0.1.44');
+    expect(bumpPatchVersion('1.2.9')).toBe('1.2.10');
+    expect(() => bumpPatchVersion('0.1')).toThrow(/Invalid semantic version/);
+  });
+  it.each(['prototype', 'Prototype-FullAuto'])('publishes only generated downloads to %s and leaves unrelated work out of the commit', branch => {
+    const { cwd, git, sourceSha } = repository(branch);
     for (const file of generatedFiles) writeFileSync(path.join(cwd, file), 'new package');
     writeFileSync(path.join(cwd, 'source.txt'), 'uncommitted');
-    expect(publishPrototype({ cwd, sourceSha })).toBe('published');
+    expect(publishPrototype({ cwd, sourceSha, branch })).toBe('published');
     const head = git('rev-parse', 'HEAD'); expect(head).not.toBe(sourceSha);
-    expect(git('rev-parse', 'origin/prototype')).toBe(head);
+    expect(git('rev-parse', `origin/${branch}`)).toBe(head);
     expect(git('diff-tree', '--no-commit-id', '--name-only', '-r', head).split(/\r?\n/).sort()).toEqual([...generatedFiles].sort());
     expect(git('show', 'HEAD:source.txt')).toBe('source');
-    expect(git('show', 'origin/prototype:windows-demo/index.html')).toBe('new package');
+    expect(git('show', `origin/${branch}:windows-demo/index.html`)).toBe('new package');
+  });
+  it('includes explicit extraFiles such as auto-bumped package.json when supplied', () => {
+    const { cwd, git, sourceSha } = repository('prototype');
+    for (const file of generatedFiles) writeFileSync(path.join(cwd, file), 'new package');
+    writeFileSync(path.join(cwd, 'package.json'), '{"version":"0.1.44"}');
+    expect(publishPrototype({ cwd, sourceSha, branch: 'prototype', extraFiles: ['package.json'] })).toBe('published');
+    const head = git('rev-parse', 'HEAD');
+    expect(git('diff-tree', '--no-commit-id', '--name-only', '-r', head).split(/\r?\n/).sort()).toEqual([...generatedFiles, 'package.json'].sort());
   });
   it('does not add a commit when the downloads already match', () => {
     const { cwd, git, sourceSha } = repository(); expect(publishPrototype({ cwd, sourceSha })).toBe('unchanged');
@@ -90,5 +103,9 @@ describe('prototype automatic publication', () => {
     writeFileSync(path.join(cwd, 'source.txt'), 'unrelated staged'); git('add', 'source.txt');
     expect(() => publishPrototype({ cwd, sourceSha })).toThrow(/unrelated staged/);
     expect(git('rev-parse', 'origin/prototype')).toBe(sourceSha);
+  });
+  it('rejects unsupported target branches', () => {
+    const { cwd, sourceSha } = repository();
+    expect(() => publishPrototype({ cwd, sourceSha, branch: 'main' })).toThrow(/Unsupported prototype branch/);
   });
 });

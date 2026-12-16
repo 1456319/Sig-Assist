@@ -27,13 +27,28 @@ public static class FrameworkDesktopFixture {
         var richSig = new RichTextBox { Name = "paneRichEdit", AccessibleName = "SIG", Text = "RICH SIG PRIVATE VALUE", Visible = false, Top = 60, Left = 20, Width = 500, Height = 30 };
         var dcOption = new CheckBox { Text = "Dummy D/C option", AccessibleName = "Dummy D/C option",
             Checked = true, Visible = false, Left = 20, Top = 575, Width = 200 };
-        entry.Controls.AddRange(new Control[] { pon, sig, times, second, patient, facility, drug, quantity, days, package, start, password, hidden, secondSig, sourceSig, previewSig, richSig, dcOption });
+        var profileOnly = new CheckBox { Name = "RxEntryPrescription_ProfileOnly", AccessibleName = "RxEntryPrescription_ProfileOnly", Text = "Profile Only", Checked = true, Left = 250, Top = 575, Width = 140 };
+        entry.Controls.AddRange(new Control[] { pon, sig, times, second, patient, facility, drug, quantity, days, package, start, password, hidden, secondSig, sourceSig, previewSig, richSig, dcOption, profileOnly });
         var quantityAliasWrapper = new Panel { Name = "RxEntryPrescription_QtyEdit", AccessibleName = "RxEntryPrescription_QtyEdit", Bounds = quantity.Bounds, Visible = false };
         var independentQuantity = new TextBox { Name = "RxEntryPrescription_QtyEdit", AccessibleName = "Quantity", Text = "INDEPENDENT SYNTHETIC QUANTITY", Left = 20, Top = 500, Width = 500, Visible = false };
         entry.Controls.Add(quantityAliasWrapper); entry.Controls.Add(independentQuantity);
         Panel observationGrid = null, denseObserver = null;
         var orderWrapper = new Panel { Name = "ERxWorkQueueWizardView", AccessibleName = "Order wrapper", Left = 0, Top = 0, Width = 660, Height = 650 };
         orderWrapper.Controls.Add(entry); form.Controls.Add(orderWrapper);
+        // Standalone synthetic wizard views. The smoke never invokes buttons.
+        // Native WinForms labels are not proof of WPF fixed-name AccessText.
+        var wizardFixture = new Panel { Name = "WorkQueueView", AccessibleName = "WorkQueueView", Bounds = entry.Bounds, Visible = false };
+        var wizardPon = new TextBox { AccessibleName = "PON", Text = "SYNTHETIC-1", ReadOnly = true, Left = 20, Top = 20, Width = 500 };
+        var back = new Button { Name = "BackButton", Text = "_Process Request", Left = 20, Top = 300, Width = 160 };
+        var next = new Button { Name = "NextButton", Text = "_Refuse Request", Left = 200, Top = 300, Width = 160 };
+        var cancel = new Button { Name = "CancelButton", Text = "_Quit", Left = 380, Top = 300, Width = 160 };
+        var written = new TextBox { Name = "WrittenDrugTextEdit", Text = "SYNTHETIC WRITTEN", ReadOnly = true, Left = 20, Top = 90, Width = 500 };
+        var selected = new TextBox { Name = "SelectedDrugTextEdit", Text = "SYNTHETIC SELECTED", ReadOnly = true, Left = 20, Top = 140, Width = 500 };
+        var ndc = new Label { Name = "NdcLabel", Text = "SYNTHETIC NDC", Left = 20, Top = 190, Width = 500 };
+        int wizardInvocations = 0;
+        foreach (var button in new[] { back, next, cancel }) button.Click += delegate { wizardInvocations++; };
+        wizardFixture.Controls.AddRange(new Control[] { wizardPon, back, next, cancel, written, selected, ndc });
+        orderWrapper.Controls.Add(wizardFixture);
         var otherOrder = new Panel { Name = "ERxWorkQueueWizardView", AccessibleName = "Other order", Visible = false, Left = 670, Top = 10, Width = 360, Height = 180 };
         otherOrder.Controls.Add(new TextBox { AccessibleName = "PON", Text = "UNRELATED-PON", Top = 20, Left = 10, Width = 300 });
         otherOrder.Controls.Add(new TextBox { AccessibleName = "SIG", Text = "UNRELATED SIG PRIVATE VALUE", Top = 60, Left = 10, Width = 300 });
@@ -49,13 +64,37 @@ public static class FrameworkDesktopFixture {
                 var file = Path.Combine(args[0], "command.json"); if (!File.Exists(file)) return;
                 var text = File.ReadAllText(file); if (text == seen) return;
                 var command = new JavaScriptSerializer().Deserialize<Dictionary<string, string>>(text);
+                if (command.ContainsKey("wizardFixture")) {
+                    string mode = command["wizardFixture"];
+                    if (mode == "closed") { wizardFixture.Visible = false; entry.Visible = true; }
+                    else {
+                        string view = mode == "substitution" ? "GenericSubstitutionView" : mode == "product" ? "ProductSelectionView" : "WorkQueueView";
+                        wizardFixture.Name = view; wizardFixture.AccessibleName = view;
+                        back.Text = mode == "denial" ? "_Process Denial" : mode == "queue" ? "_Process Request" : "_Back";
+                        next.Text = mode == "queue" || mode == "denial" ? "_Refuse Request" : "_Next";
+                        cancel.Text = mode == "queue" || mode == "denial" ? "_Quit" : "_Cancel";
+                        next.Enabled = mode != "queue";
+                        written.Visible = selected.Visible = ndc.Visible = mode == "product" || mode == "substitution";
+                        entry.Visible = false; wizardFixture.Visible = true;
+                    }
+                }
+                if (command.ContainsKey("wizardState")) File.WriteAllText(Path.Combine(args[0], "wizard-state.json"),
+                    new JavaScriptSerializer().Serialize(new { invocations = wizardInvocations }));
+                // Keep the HWND and its owner alive until the out-of-process
+                // WinEvent listener has observed HIDE. Dispose on "closed".
+                if (command.ContainsKey("hidePreview")) {
+                    foreach (var window in previewWindows) window.Hide();
+                }
                 if (command.ContainsKey("preview")) {
                     foreach (var window in previewWindows) { window.Close(); window.Dispose(); }
                     previewWindows.Clear(); previewText = null;
                     string mode = command["preview"];
                     int count = mode == "twoOwned" ? 2 : mode == "closed" ? 0 : 1;
                     for (int i = 0; i < count; i++) {
-                        var dialog = new Form { Text = mode == "wrongTitle" ? "Other text" : "Expanded Sig Text", Width = 360, Height = 200,
+                        var titles = new Dictionary<string, string> { { "wrongTitle", "Other text" }, { "error", "Error" }, { "dc", "D/C Order" },
+                            { "abort", "Abort Processing" }, { "timeout", "Processing Time Expired" }, { "confirmation", "Confirmation" } };
+                        string title; if (!titles.TryGetValue(mode, out title)) title = "Expanded Sig Text";
+                        var dialog = new Form { Text = title, Width = 360, Height = 200,
                             StartPosition = FormStartPosition.Manual, Left = form.Left + 600 + i * 20, Top = form.Top + 150 + i * 20 };
                         previewText = new Label { Text = "SYNTHETIC EXPANDED PREVIEW", Left = 15, Top = 20, Width = 300, Height = 30 };
                         if (mode != "empty") dialog.Controls.Add(previewText);
@@ -83,7 +122,6 @@ public static class FrameworkDesktopFixture {
                 if (command.ContainsKey("changePonOnSigWrite")) changePonOnSigWrite = command["changePonOnSigWrite"] == "true";
                 if (command.ContainsKey("sig")) sig.Text = command["sig"];
                 if (command.ContainsKey("patient")) patient.Text = command["patient"];
-                if (command.ContainsKey("focus")) { form.Activate(); if (command["focus"] == "quantity") quantity.Focus(); else sig.Focus(); }
                 if (command.ContainsKey("recalculateDays")) recalculateDays = command["recalculateDays"] == "true";
                 if (command.ContainsKey("quantity")) quantity.Text = command["quantity"];
                 if (command.ContainsKey("quantityAliases")) {
@@ -113,6 +151,7 @@ public static class FrameworkDesktopFixture {
                         decorations.ResumeLayout(); form.Controls.Add(decorations);
                     } else if (command["wide"] != "true" && decorations != null) { form.Controls.Remove(decorations); decorations.Dispose(); decorations = null; }
                 }
+                if (command.ContainsKey("focus")) { form.Activate(); if (command["focus"] == "quantity") quantity.Focus(); else sig.Focus(); }
                 if (command.ContainsKey("sigLabel")) sig.AccessibleName = command["sigLabel"];
                 if (command.ContainsKey("readonly")) sig.ReadOnly = command["readonly"] == "true";
                 if (command.ContainsKey("duplicate")) second.Visible = command["duplicate"] == "true";

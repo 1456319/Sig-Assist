@@ -1,3 +1,9 @@
+import type { QueueOrder } from '../orderQueue';
+import type { ScriptEvent } from './types';
+import { parseFrameworkTimestamp } from '../../../scripts/framework-erx-context.mjs';
+
+export { parseFrameworkTimestamp };
+
 /**
  * Wall-clock timestamp parsing and bounded Iguana search windows for
  * FrameworkLTC's WorkQueueView MessageReceivedTextbox fallback.
@@ -11,47 +17,22 @@ export interface ReceivedTimeWindow {
   center: string;
 }
 
+/** Transient lookup evidence. A time match never authorizes a transfer. */
+export interface ReceivedCandidate {
+  id: string;
+  facility: string;
+  sender: string;
+  messageId: string;
+  logTime: string;
+  distance: number;
+}
+
 function pad2(value: number): string {
   return String(value).padStart(2, '0');
 }
 
 function formatUtcWallClock(date: Date): string {
   return `${date.getUTCFullYear()}/${pad2(date.getUTCMonth() + 1)}/${pad2(date.getUTCDate())} ${pad2(date.getUTCHours())}:${pad2(date.getUTCMinutes())}:${pad2(date.getUTCSeconds())}`;
-}
-
-export function parseFrameworkTimestamp(value: string | undefined): Date | undefined {
-  if (!value) return undefined;
-  const trimmed = value.trim();
-  const match = trimmed.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})\s+(\d{1,2}):(\d{2}):(\d{2})(?:\s*(AM|PM))?$/i);
-  if (!match) return undefined;
-  const month = Number(match[1]);
-  const day = Number(match[2]);
-  const year = Number(match[3]);
-  let hour = Number(match[4]);
-  const minute = Number(match[5]);
-  const second = Number(match[6]);
-  const meridiem = match[7]?.toUpperCase();
-  if (meridiem) {
-    if (hour < 1 || hour > 12) return undefined;
-    if (meridiem === 'AM') hour = hour === 12 ? 0 : hour;
-    else hour = hour === 12 ? 12 : hour + 12;
-  } else if (hour > 23) {
-    return undefined;
-  }
-  if (month < 1 || month > 12 || day < 1 || day > 31 || minute > 59 || second > 59) return undefined;
-  const date = new Date(Date.UTC(year, month - 1, day, hour, minute, second));
-  if (
-    !Number.isFinite(date.getTime())
-    || date.getUTCFullYear() !== year
-    || date.getUTCMonth() !== month - 1
-    || date.getUTCDate() !== day
-    || date.getUTCHours() !== hour
-    || date.getUTCMinutes() !== minute
-    || date.getUTCSeconds() !== second
-  ) {
-    return undefined;
-  }
-  return date;
 }
 
 export function buildReceivedTimeWindow(messageReceived: string | undefined, halfWindowMinutes = 15): ReceivedTimeWindow | undefined {
@@ -63,4 +44,43 @@ export function buildReceivedTimeWindow(messageReceived: string | undefined, hal
     before: formatUtcWallClock(new Date(center.getTime() + deltaMs)),
     center: formatUtcWallClock(center),
   };
+}
+
+// Compare Iguana server wall-clock log times, not SCRIPT sent time or
+// this browser's timezone. Missing or malformed timestamps are not evidence.
+function inReceivedWindow(raw: string | undefined, window: { after: string; before: string }): boolean {
+  const normalized = raw?.replace(/^(\d{4})-(\d{2})-(\d{2}) /, '$1/$2/$3 ');
+  if (!normalized || !/^\d{4}\/\d{2}\/\d{2} \d{2}:\d{2}:\d{2}(?:\.\d+)?$/.test(normalized)) return false;
+  const second = normalized.slice(0, 19);
+  const iso = second.replace(/\//g, '-').replace(' ', 'T');
+  const date = new Date(iso + 'Z');
+  if (!Number.isFinite(date.getTime()) || date.toISOString().slice(0, 19) !== iso) return false;
+  // Preserve the exact end boundary, including fractional seconds.
+  return second >= window.after && (second < window.before || second === window.before && !/[1-9]/.test(normalized.slice(20)));
+}
+
+export function rankReceivedCandidates(
+  events: readonly ScriptEvent[], orders: readonly QueueOrder[], candidateIds: readonly string[], window: ReceivedTimeWindow,
+): ReceivedCandidate[] {
+  const candidates: ReceivedCandidate[] = [];
+  // A repeated import may retain older metadata. Rank only the current
+  // query's accepted NewRx revision, taking one log per sender/message.
+  const wallMs = (stamp: string) => Date.parse(stamp.replace(/\//g, '-').replace(' ', 'T') + 'Z');
+  const center = wallMs(window.center);
+  const messages = new Map<string, { logTime: string; distance: number }>();
+  for (const event of events) {
+    const stamp = event.log.timestamp;
+    if (event.kind.toLowerCase() !== 'newrx' || !stamp || !inReceivedWindow(stamp, window)) continue;
+    const key = JSON.stringify([event.sender, event.messageId]);
+    const distance = Math.abs(wallMs(stamp) - center);
+    if (distance < (messages.get(key)?.distance ?? Infinity)) messages.set(key, { logTime: stamp, distance });
+  }
+  const eligible = new Set(candidateIds);
+  for (const order of orders) {
+    if (!eligible.has(order.id) || !order.iguana) continue;
+    const { sender, messageId } = order.iguana;
+    const match = messages.get(JSON.stringify([sender, messageId]));
+    if (match) candidates.push({ id: order.id, facility: order.facility, sender, messageId, ...match });
+  }
+  return candidates.sort((a, b) => a.distance - b.distance);
 }

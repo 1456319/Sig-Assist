@@ -23,3 +23,24 @@ export function fourLogHar() {
     ...records.map(r => ({ request: { url: 'http://example.invalid/log_view_entry', postData: { params: [{ name: 'Position', value: r.position }, { name: 'Date', value: '2026/10/02' }] } }, response: { status: 200, content: { encoding: 'base64', text: btoa(JSON.stringify({ Message: r.payload, DisplayMode: 'Formatted', StartLineOffset: 0, CountOfLines: 1, TotalCountOfLines: 1 })) } } })),
   ] } };
 }
+
+export const structuredDirections = 'Give 1 tablet by mouth each morning and 2 tablets each afternoon.';
+
+export function twoInstructionNewRx({
+  directions = structuredDirections, modifier = 'AND', drug = 'Example 0.5 MG Tablet',
+}: { directions?: string; modifier?: string; drug?: string } = {}) {
+  function instruction(quantity: number, timing: string, code: string) {
+    return '<Instruction><DoseAdministration><Dosage><DoseQuantity>' + quantity + '</DoseQuantity>'
+      + '<DoseUnitOfMeasure><Code>C48542</Code><Qualifier>2</Qualifier><Text>tablet</Text></DoseUnitOfMeasure>'
+      + '</Dosage><RouteOfAdministration><Code>26643006</Code><Qualifier>1</Qualifier><Text>oral route</Text></RouteOfAdministration>'
+      + '</DoseAdministration><TimingAndDuration><Frequency><FrequencyNumericValue>1</FrequencyNumericValue>'
+      + '<FrequencyUnits><Code>258703001</Code><Qualifier>1</Qualifier><Text>day</Text></FrequencyUnits></Frequency>'
+      + '<AdministrationTiming><AdministrationTimingEvent><Code>' + code + '</Code><Qualifier>1</Qualifier><Text>' + timing
+      + '</Text></AdministrationTimingEvent></AdministrationTiming></TimingAndDuration></Instruction>';
+  }
+  return newRx({ directions: escapeXml(directions) }).replace('Example 0.5 MG Tablet', escapeXml(drug)).replace(
+    /<Instruction>.*<\/Instruction>/,
+    instruction(1, 'During the morning', '73775008') + (modifier ? '<MultipleInstructionModifier>' + modifier + '</MultipleInstructionModifier>' : '')
+      + instruction(2, 'During the afternoon', '255213009'),
+  );
+}

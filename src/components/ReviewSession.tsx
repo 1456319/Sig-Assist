@@ -1,14 +1,18 @@
 import { useEffect, useState, type ReactNode, type Dispatch, type SetStateAction } from 'react';
-import type { QueueOrder } from '../lib/orderQueue';
+import { sourceStamp, type QueueOrder } from '../lib/orderQueue';
 import type { SigExclusion } from '../lib/reviewPolicy';
 import { ReviewContext } from '../hooks/use-review-session';
 import { getCitrixStorageAdapter, StoredQueueOrder } from '../lib/citrixStorage';
 import { getCachedClinicalSig } from '../lib/clinical/clinicalEngine';
+import { DEFAULT_EXCLUSIONS_VERSION, mergeDefaultExclusions } from '../lib/defaultExclusions';
 import { toast } from 'sonner';
 
 export function ReviewSession({ children }: { children: ReactNode }) {
   const [orders, setOrders] = useState<QueueOrder[]>([]);
-  const [policy, setPolicy] = useState({ exclusions: [] as SigExclusion[], revision: 0 });
+  const [policy, setPolicy] = useState<{ exclusions: SigExclusion[]; revision: number; defaultExclusionsVersion?: number }>({
+    exclusions: [],
+    revision: 0,
+  });
   const [isHydrated, setIsHydrated] = useState(false);
 
   useEffect(() => {
@@ -36,9 +40,11 @@ export function ReviewSession({ children }: { children: ReactNode }) {
         } as QueueOrder)));
       }
       if (prefs) {
+        const merged = mergeDefaultExclusions(prefs);
         setPolicy({
-          exclusions: prefs.exclusions || [],
+          exclusions: merged.exclusions,
           revision: prefs.policyRevision || 0,
+          defaultExclusionsVersion: DEFAULT_EXCLUSIONS_VERSION,
         });
       }
       setIsHydrated(true);
@@ -90,38 +96,37 @@ export function ReviewSession({ children }: { children: ReactNode }) {
                   legacyReleased: Boolean(remote.legacyReleased || local.legacyReleased),
                 };
                 const isCancelled = flags.manualCancellation || (!flags.legacyReleased && Boolean(remote.cancelled || local.cancelled));
-                if (local.revision > remote.revision) {
-                  orderMap.set(local.id, {
-                    ...local,
-                    ...flags, cancelled: isCancelled
-                  });
-                } else {
-                  const hasLocalSplitEdits = Boolean(
-                    (local.subOrderDrafts && Object.keys(local.subOrderDrafts).length > 0) ||
-                    (local.subOrderApprovals && Object.keys(local.subOrderApprovals).length > 0) ||
-                    (local.subOrderCopied && Object.keys(local.subOrderCopied).length > 0)
-                  );
-                  if (local.revision === remote.revision && (local.approved || local.copied || local.draft !== remote.draft || hasLocalSplitEdits)) {
-                    orderMap.set(local.id, {
-                      ...local,
-                      ...flags, cancelled: isCancelled
-                    });
-                  } else {
-                    orderMap.set(local.id, {
-                      ...remote,
-                      ...flags, cancelled: isCancelled
-                    });
-                  }
-                }
+                const sameRevision = local.revision === remote.revision;
+                const hasLocalReview = Boolean(
+                  local.approved || local.copied || local.draft !== remote.draft ||
+                  Object.keys(local.subOrderDrafts ?? {}).length ||
+                  Object.keys(local.subOrderApprovals ?? {}).length ||
+                  Object.keys(local.subOrderCopied ?? {}).length
+                );
+                const preferred = local.revision > remote.revision || (sameRevision && hasLocalReview) ? local : remote;
+                const differentSource = sameRevision && sourceStamp(local) !== sourceStamp(remote);
+                const intakeHold = sameRevision
+                  ? remote.intakeHold || local.intakeHold ||
+                    (differentSource ? 'Saved copies have different source data for this revision. Investigate source, then use Revise source to resolve.' : undefined)
+                  : preferred.intakeHold;
+                // Preserve drafts for review, but never restore an approval across
+                // a hold, cancellation, or a newly reconciled CancelRx notice.
+                const clearReview = intakeHold || isCancelled || (flags.cancelRxReceived && !preferred.cancelRxReceived);
+                orderMap.set(local.id, {
+                  ...preferred, ...flags, cancelled: isCancelled, intakeHold,
+                  ...(clearReview ? { approved: undefined, copied: undefined, subOrderApprovals: undefined, subOrderCopied: undefined } : {}),
+                });
               }
             });
             return Array.from(orderMap.values());
           });
         }
-        if (prefs && (prefs.exclusions || prefs.policyRevision !== undefined)) {
+        if (prefs && (prefs.exclusions || prefs.policyRevision !== undefined || prefs.defaultExclusionsVersion !== undefined)) {
+          const merged = mergeDefaultExclusions(prefs);
           setPolicy(prev => ({
-            exclusions: prefs.exclusions || prev.exclusions,
-            revision: Math.max(prefs.policyRevision || 0, prev.revision)
+            exclusions: merged.exclusions,
+            revision: Math.max(prefs.policyRevision || 0, prev.revision),
+            defaultExclusionsVersion: DEFAULT_EXCLUSIONS_VERSION,
           }));
         }
       } catch (err) {
@@ -143,6 +148,7 @@ export function ReviewSession({ children }: { children: ReactNode }) {
         ...prefs,
         exclusions: policy.exclusions,
         policyRevision: policy.revision,
+        defaultExclusionsVersion: policy.defaultExclusionsVersion ?? DEFAULT_EXCLUSIONS_VERSION,
       }).catch(err => {
         const msg = err instanceof Error ? err.message : String(err);
         toast.error(`Failed to save preferences to storage: ${msg}`);
@@ -170,6 +176,7 @@ export function ReviewSession({ children }: { children: ReactNode }) {
             rawProse: o.directions,
             defaultSigTemplate: o.defaultSig,
             primaryDiagnosisDescription: o.iguana?.primaryDiagnosisDescription,
+            structuredSig: o.iguana?.structuredSig,
             sourceFormat: 'manual_text',
           }, { exclusions: policy.exclusions });
           if (clinical.subOrders.length > 1) {
@@ -241,7 +248,10 @@ export function ReviewSession({ children }: { children: ReactNode }) {
   }, [orders.length]);
 
   const setExclusions: Dispatch<SetStateAction<SigExclusion[]>> = action => setPolicy(previous => ({
-    exclusions: typeof action === 'function' ? action(previous.exclusions) : action, revision: previous.revision + 1,
+    ...previous,
+    exclusions: typeof action === 'function' ? action(previous.exclusions) : action,
+    revision: previous.revision + 1,
+    defaultExclusionsVersion: DEFAULT_EXCLUSIONS_VERSION,
   }));
   return <ReviewContext.Provider value={{ ready: isHydrated, orders, setOrders, exclusions: policy.exclusions, policyRevision: policy.revision, setExclusions }}>{children}</ReviewContext.Provider>;
 }

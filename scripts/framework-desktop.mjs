@@ -1,5 +1,6 @@
+import { extractErxContext } from './framework-erx-context.mjs';
 import { execFile } from 'node:child_process';
-import { readFile, mkdir, access } from 'node:fs/promises';
+import { readFile, writeFile, mkdir, access } from 'node:fs/promises';
 import { createHash, randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -17,6 +18,34 @@ const loadedDesktopBuildId = (async () => {
   } catch { return 'unavailable'; }
 })();
 export async function desktopBuildId() { return loadedDesktopBuildId; }
+// Read-only advancement fingerprint: do not compile or launch a helper during
+// health/preflight. A missing or replaced artifact must not grant write access.
+let pinnedHelperId;
+export function createHelperArtifactPin() {
+  let pinned;
+  return digest => {
+    if (typeof digest !== 'string' || !/^[a-f0-9]{64}$/i.test(digest)) return null;
+    if (pinned === undefined) pinned = digest;
+    return digest === pinned ? pinned : null;
+  };
+}
+const pinArtifact = createHelperArtifactPin();
+export async function advancementHelperId() {
+  if (process.platform !== 'win32') return null;
+  try {
+    const { source } = await sourceFile();
+    const freshBuildId = createHash('sha256').update(await readFile(fileURLToPath(import.meta.url))).update(source).digest('hex');
+    if (freshBuildId !== await desktopBuildId()) return null;
+    const root = process.env.LOCALAPPDATA || process.env.TEMP;
+    if (!root) return null;
+    const hash = createHash('sha256').update(source).digest('hex').slice(0, 20);
+    const exe = path.join(root, 'Sig-Assist', 'desktop', hash, 'SigAssist.FrameworkDesktop.exe');
+    const digest = createHash('sha256').update(await readFile(exe)).digest('hex');
+    const verified = pinArtifact(digest);
+    if (verified) pinnedHelperId = verified;
+    return verified;
+  } catch { return null; }
+}
 const failureReasons = new Set(['HELPER_TIMEOUT', 'INVALID_OUTPUT', 'HELPER_PROCESS_EXIT', 'HELPER_STARTUP_FAILED', 'UNKNOWN_FAILURE']);
 function helperDuration(value) { return Number.isFinite(value) && value >= 0 ? Math.min(60000, Math.round(value)) : undefined; }
 function helperFailure(message, failureReason, helperDurationMs) {
@@ -51,67 +80,146 @@ export async function helperExecutable() {
   if (process.platform !== 'win32') throw new Error('Detect open E-Rx requires the Windows connector in the same Windows/Citrix session as Framework.');
   if (compiling) return compiling;
   compiling = (async () => {
-    const { filename, source } = await sourceFile();
+    const { source } = await sourceFile();
     const hash = createHash('sha256').update(source).digest('hex').slice(0, 20);
     const folder = path.join(process.env.LOCALAPPDATA || process.env.TEMP, 'Sig-Assist', 'desktop', hash);
     const exe = path.join(folder, 'SigAssist.FrameworkDesktop.exe');
-    try { await access(exe); return exe; } catch { /* build for this source version */ }
+    try { await access(exe); await advancementHelperId(); return exe; } catch { /* build for this source version */ }
     const framework = path.join(process.env.WINDIR || 'C:\\Windows', 'Microsoft.NET', 'Framework', 'v4.0.30319');
     const compiler = path.join(framework, 'csc.exe');
     try { await access(compiler); } catch { throw new Error('Windows .NET Framework 4 compiler is unavailable. Desktop detection needs .NET Framework 4; normal E-Rx search still works.'); }
     await mkdir(folder, { recursive: true });
+    // Stage the C# source locally in the user's profile so csc.exe never
+    // needs to read from a shared UNC path with spaces or zone restrictions.
+    const localSource = path.join(folder, 'FrameworkDesktop.cs');
+    await writeFile(localSource, source);
     await executeDesktopHelper(compiler, ['/nologo', '/target:exe', '/platform:anycpu', `/out:${exe}`,
       `/reference:${path.join(framework, 'WPF', 'UIAutomationClient.dll')}`,
       `/reference:${path.join(framework, 'WPF', 'UIAutomationTypes.dll')}`,
       `/reference:${path.join(framework, 'WPF', 'WindowsBase.dll')}`,
-      '/reference:System.Web.Extensions.dll', '/reference:Accessibility.dll', filename], '');
+      '/reference:System.Web.Extensions.dll', '/reference:Accessibility.dll', '/reference:System.Drawing.dll', '/reference:System.Windows.Forms.dll', localSource], '');
+    await advancementHelperId();
     return exe;
   })();
   try { return await compiling; } catch (error) { compiling = undefined; throw error; }
+}
+// The source-bound cache artifact is pinned on first observation in this
+// process. Recheck immediately before and after fixture-only dispatch; this
+// is change detection, not code signing or an atomic OS launch guarantee.
+export async function runPinnedFixtureCapture({ expected, readDigest, execute }) {
+  try {
+    if (typeof expected !== 'string' || !/^[a-f0-9]{64}$/i.test(expected) || await readDigest() !== expected) return null;
+    const result = await execute();
+    return await readDigest() === expected ? result : null;
+  } catch { return null; }
+}
+// Capture an isolated fixture rendering only. Do not build or launch an
+// unknown external window; an absent compiled helper is a nonfatal hold.
+export async function captureSyntheticIncidentImage(scenario) {
+  if (process.platform !== 'win32' || !['field_recalculated', 'route_policy_unknown'].includes(scenario)) return null;
+  try {
+    const { source } = await sourceFile();
+    const fresh = createHash('sha256').update(await readFile(fileURLToPath(import.meta.url))).update(source).digest('hex');
+    if (fresh !== await desktopBuildId()) return null;
+    const root = process.env.LOCALAPPDATA || process.env.TEMP;
+    if (!root) return null;
+    const hash = createHash('sha256').update(source).digest('hex').slice(0, 20);
+    const exe = path.join(root, 'Sig-Assist', 'desktop', hash, 'SigAssist.FrameworkDesktop.exe');
+    await access(exe);
+    const expected = await advancementHelperId();
+    if (!expected || expected !== pinnedHelperId) return null;
+    const result = await runPinnedFixtureCapture({ expected, readDigest: async () => createHash('sha256').update(await readFile(exe)).digest('hex'),
+      execute: async () => JSON.parse(await executeDesktopHelper(exe, [], JSON.stringify({ action: 'synthetic-incident-image', scenario }), 3000)) });
+    if (result?.ok !== true || result.code !== 'SYNTHETIC_FIXTURE_RENDER' || typeof result.png !== 'string' || result.png.length > 350000) return null;
+    return Buffer.from(result.png, 'base64');
+  } catch { return null; }
+}
+// Preserve legacy observations without the optional diagnostic. Never forward
+// arbitrary helper text in the new field, including injected test adapters.
+export function normalizeFocusSeedStatus(result) {
+  if (!result || typeof result !== 'object' || !Object.hasOwn(result, 'focusSeedStatus')) return result;
+  const { focusSeedStatus, ...rest } = result;
+  return ['seeded', 'outside_window', 'budget_expired', 'unavailable'].includes(focusSeedStatus)
+    ? { ...rest, focusSeedStatus } : rest;
 }
 export async function runDesktopHelper(input, { getExecutable = helperExecutable, execute = executeDesktopHelper } = {}) {
   const started = performance.now();
   let exe;
   try { exe = await getExecutable(); }
   catch (error) { throw helperFailure(error?.message || 'Desktop helper could not start.', failureReasons.has(error?.failureReason) ? error.failureReason : 'HELPER_STARTUP_FAILED', error?.helperDurationMs ?? performance.now() - started); }
+  // The bridge checks the page, session and helper before dispatch. Repeat
+  // the executable check here, after helper discovery, immediately before launch.
+  if (input.action === 'process-request' && (!input.helperId || await advancementHelperId() !== input.helperId)) {
+    return { ok: false, attempted: false, code: 'HELPER_CHANGED' };
+  }
   let output;
   try { output = await execute(exe, [], JSON.stringify(input), ['observe', 'dataset-snapshot', 'workflow-snapshot'].includes(input.action) ? 8000 : input.action === 'window' ? 55000 : ['detect', 'inspect', 'docutrack', 'entry-fields', 'fill'].includes(input.action) ? 45000 : 20000); }
   catch (error) { throw helperFailure(error?.message || 'Desktop helper could not run.', error?.failureReason, error?.helperDurationMs ?? performance.now() - started); }
   try {
     const result = JSON.parse(output);
     if (!result || typeof result !== 'object' || Array.isArray(result) || typeof result.ok !== 'boolean') throw new Error();
-    return result;
+    return input.action === 'observe' ? normalizeFocusSeedStatus(result) : result;
   } catch { throw helperFailure('Desktop helper returned invalid output.', 'INVALID_OUTPUT', performance.now() - started); }
 }
 
 // Bindings stay in this process, expire and are consumed before a write. The page
 // receives an opaque token, never a client-editable process/control selector.
 const rxEntryFields = new Set(['quantity', 'daysSupply', 'startDate', 'deliveryDate']);
-export const observationRoles = new Set(['order_sig', 'message_sig', 'draft_sig', 'linked_sig', 'default_sig', 'structured_sig', 'quantity', 'days_supply', 'start_date', 'delivery_date', 'delivery_id', 'batch', 'drug', 'package_type', 'admin_times']);
+export const observationRoles = new Set(['order_sig', 'message_sig', 'draft_sig', 'linked_sig', 'default_sig', 'structured_sig', 'quantity', 'days_supply', 'start_date', 'delivery_date', 'delivery_id', 'batch', 'drug', 'package_type', 'admin_times', 'profileOnly', 'writtenDrug', 'selectedDrug', 'ndc', 'backButtonText', 'nextButtonText', 'cancelButtonText', 'backButtonEnabled', 'nextButtonEnabled', 'cancelButtonEnabled']);
 function normalizeOrdinaryPreview(raw) {
   if (!raw || typeof raw !== 'object') return undefined;
-  if (['NONE', 'AMBIGUOUS_DIALOGS', 'TEXT_UNAVAILABLE', 'READ_LIMIT', 'WINDOW_CHANGED'].includes(raw.code)) return { code: raw.code };
+  if (['NONE', 'AMBIGUOUS_DIALOGS', 'TEXT_UNAVAILABLE', 'READ_LIMIT', 'WINDOW_CHANGED', 'EXPANDED_SIG_TEXT', 'BLOCKING_ERROR_MODAL', 'DC_ORDER_CONFIRMATION_MODAL', 'ABORT_PROCESSING_MODAL', 'SESSION_TIMEOUT_MODAL', 'CONFIRMATION_MODAL', 'UNEXPECTED_OWNED_MODAL'].includes(raw.code)) return { code: raw.code };
   if (raw.code !== 'OK' || typeof raw.text !== 'string' || !raw.text.trim() || raw.text.length > 4000
     || /[\x00-\x08\x0b\x0c\x0e-\x1f]/.test(raw.text) || typeof raw.dialogId !== 'string' || !raw.dialogId || raw.dialogId.length > 300) return { code: 'TEXT_UNAVAILABLE' };
   return { code: 'OK', text: raw.text, dialogId: raw.dialogId, association: 'unpaired', evidence: 'owned_dialog_text' };
+}
+export const workQueueFolders = Object.freeze(["All","Inbound","Refills","Change","Cancel","Processed","Problem","Pending","WaitingForClarification","unknown"]);
+export const workQueueMessageTypes = Object.freeze(["NewRx","RenewalRequest","ChangeRx","CancelRx","Denial","unknown"]);
+function queueScope(raw, role, values) {
+  const direct = Object.hasOwn(raw, role);
+  const nested = raw.fields && Object.hasOwn(raw.fields, role);
+  // An explicit read failure is evidence of an unverified scope, not absence.
+  if ((Array.isArray(raw.unavailable) && raw.unavailable.includes(role)) || raw.unavailableReasons?.[role]) return 'unknown';
+  if (!direct && !nested) return undefined;
+  if (direct && nested && raw[role] !== raw.fields[role]) return 'unknown';
+  const value = direct ? raw[role] : raw.fields[role];
+  return values.includes(value) ? value : 'unknown';
 }
 export function normalizeWorkflowSnapshot(raw) {
   const codes = new Set(['OK', 'SELECTION_REQUIRED', 'BUSY', 'PASSIVE_PAUSED', 'READ_TIMEOUT', 'WINDOW_UNAVAILABLE', 'FRAMEWORK_NOT_RESPONDING', 'CURRENT_ORDER_UNAVAILABLE', 'CURRENT_ORDER_AMBIGUOUS', 'PON_AMBIGUOUS', 'ORDER_CHANGED', 'READ_LIMIT', 'WORKFLOW_SNAPSHOT_FAILED']);
   const code = codes.has(raw?.code) ? raw.code : 'WORKFLOW_SNAPSHOT_FAILED';
   const preview = normalizeOrdinaryPreview(raw?.preview);
-  const previewFields = preview ? { preview, ...(raw.previewChanged === true ? { previewChanged: true } : {}) } : {};
+  const previewFields = preview ? { preview, previewBlocked: preview.code !== 'NONE', ...(preview.code === 'OK' ? { previewKind: 'EXPANDED_SIG_TEXT' } : {}), ...(raw.previewChanged === true ? { previewChanged: true } : {}) } : {};
+  // Read-limit measurement diagnostics (active workflow-snapshot path only):
+  // enum + bounded counts, never free text. Unknown reasons drop entirely.
+  const limitedReasons = ['time', 'nodes', 'siblings', 'depth', 'scopes'];
+  const diagnostics = {
+    ...(limitedReasons.includes(raw?.limitedReason) ? { limitedReason: raw.limitedReason } : {}),
+    ...(Number.isSafeInteger(raw?.visitedCount) && raw.visitedCount >= 0 ? { visitedCount: Math.min(raw.visitedCount, 1000000) } : {}),
+    ...(Number.isSafeInteger(raw?.elapsedMs) && raw.elapsedMs >= 0 ? { elapsedMs: Math.min(raw.elapsedMs, 600000) } : {}),
+  };
   if (raw?.ok !== true || code !== 'OK' || raw.partial === true) {
     const readPhase = ['scope_discovery', 'field_traversal', 'field_read', 'order_identity'].includes(raw?.readPhase) ? raw.readPhase : undefined;
-    return { ok: false, code: code === 'OK' ? 'READ_LIMIT' : code, ...previewFields, ...(readPhase ? { readPhase } : {}),
+    return { ok: false, code: code === 'OK' ? 'READ_LIMIT' : code, ...previewFields, ...diagnostics, ...(raw?.view === 'work_queue' ? { wizardNavigationBlocked: true } : {}), ...(readPhase ? { readPhase } : {}),
       ...(raw?.retryAfterMs > 0 ? { retryAfterMs: Math.min(60000, raw.retryAfterMs) } : {}) };
   }
   const fields = Object.fromEntries(Object.entries(raw.fields ?? {}).filter(([role, value]) => observationRoles.has(role) && typeof value === 'string' && value.length <= 4000 && !/[\x00-\x08\x0b\x0c\x0e-\x1f]/.test(value)));
+  // Fixed button labels and toggle states only; never expose arbitrary captions.
+  const labels = ['_Process Request', '_Process Denial', '_Refuse Request', '_Quit', '_Back', '_Next', '_Cancel', '_Finish'];
+  for (const role of ['backButtonText', 'nextButtonText', 'cancelButtonText']) if (!labels.includes(fields[role])) delete fields[role];
+  for (const role of ['backButtonEnabled', 'nextButtonEnabled', 'cancelButtonEnabled']) if (!['true', 'false'].includes(fields[role])) delete fields[role];
+  if (!['On', 'Off', 'Indeterminate'].includes(fields.profileOnly)) delete fields.profileOnly;
   const pon = typeof raw.pon === 'string' && /^[A-Za-z0-9][A-Za-z0-9_.:/-]{0,99}$/.test(raw.pon) && raw.pon !== 'PON' ? raw.pon : null;
-  const view = ['directions', 'product_selection', 'work_queue', 'patient_orders', 'rx_entry'].includes(raw.view) ? raw.view : 'unknown';
+  const view = ['directions', 'product_selection', 'work_queue', 'patient_orders', 'rx_entry', 'patient_selection', 'facility_selection', 'admit_patient', 'order_selection', 'change_patient', 'generic_substitution', 'biosimilar_substitution', 'house_stock'].includes(raw.view) ? raw.view : 'unknown';
+  const folder = view === 'work_queue' ? queueScope(raw, 'workQueueFolder', workQueueFolders) : undefined;
+  const messageType = view === 'work_queue' ? queueScope(raw, 'workQueueMessageType', workQueueMessageTypes) : undefined;
+  const wizardButtonInversion = view === 'work_queue' ? messageType === 'Denial' || fields.backButtonText === '_Process Denial' ? 'PROCESS_DENIAL' : fields.backButtonText === '_Process Request' && fields.nextButtonText === '_Refuse Request' ? 'PROCESS_BACK_REFUSE_NEXT' : 'UNVERIFIED' : undefined;
   const reasons = new Set(['AMBIGUOUS_CONTROLS', 'TEXT_OR_LINEAGE_UNAVAILABLE']);
   const unavailableReasons = Object.fromEntries(Object.entries(raw.unavailableReasons ?? {}).filter(([role, reason]) => observationRoles.has(role) && reasons.has(reason)));
   return { ok: true, code: 'OK', view, pon, fields, unavailable: Array.isArray(raw.unavailable) ? [...new Set(raw.unavailable.filter(role => observationRoles.has(role)))] : [],
-    ...previewFields,
+    ...previewFields, ...diagnostics,
+    ...(wizardButtonInversion ? { wizardButtonInversion, wizardNavigationBlocked: true } : {}),
+    ...(folder !== undefined ? { workQueueFolder: folder } : {}), ...(messageType !== undefined ? { workQueueMessageType: messageType } : {}),
     ...(Object.keys(unavailableReasons).length ? { unavailableReasons } : {}),
     ...(Number.isSafeInteger(raw.aliasesCollapsed) && raw.aliasesCollapsed >= 0 ? { aliasesCollapsed: Math.min(640, raw.aliasesCollapsed) } : {}),
     sigMode: ['message', 'linked', 'default', 'structured', 'order'].includes(raw.sigMode) ? raw.sigMode : null, association: pon ? 'pon_observed' : 'unpaired', partial: false };
@@ -125,59 +233,6 @@ function validDraftValue(field, value) {
   const pattern = field === 'quantity' || field === 'daysSupply'
     ? /^[0-9]+(?:[.,][0-9]+)?$/ : /^[0-9]{2}\/[0-9]{2}\/[0-9]{4}$/;
   return pattern.test(value) && !/[\r\n]/.test(value);
-}
-function cleanContextValue(value) {
-  return typeof value === 'string' && value.trim() && value.trim().length <= 64 && !/[\x00-\x1f]/.test(value) ? value.trim() : undefined;
-}
-function extractFacilityCodeFromTitle(title) {
-  if (typeof title !== 'string' || !title.trim()) return undefined;
-  const matches = [...title.matchAll(/\(([A-Za-z0-9_-]{2,20})\)/g)];
-  for (let i = matches.length - 1; i >= 0; i--) {
-    const code = matches[i][1].trim();
-    if (code.length >= 2 && /[A-Za-z]/.test(code)) return code;
-  }
-  return undefined;
-}
-function openErxControlValue(controls, targetName) {
-  const target = targetName.toLowerCase();
-  const matches = (Array.isArray(controls) ? controls : []).filter(control =>
-    control && !control.hidden && !control.offscreen && !control.inTriage && control.inOpenErx
-    && cleanContextValue(control.value)
-    && (String(control.name ?? '').toLowerCase() === target || String(control.automationId ?? '').toLowerCase() === target));
-  const partEditor = matches.find(control => control.automationId === 'PART_Editor');
-  return cleanContextValue((partEditor ?? matches[0])?.value);
-}
-export function extractErxContext(result) {
-  const direct = result?.erxContext;
-  if (direct && typeof direct === 'object' && !Array.isArray(direct)) {
-    const messageReceived = cleanContextValue(direct.messageReceived);
-    const messageType = cleanContextValue(direct.messageType);
-    const currentFolder = cleanContextValue(direct.currentFolder);
-    const facilityCode = cleanContextValue(direct.facilityCode);
-    if (messageReceived || messageType || currentFolder || facilityCode) {
-      return {
-        ...(messageReceived ? { messageReceived } : {}),
-        ...(messageType ? { messageType } : {}),
-        ...(currentFolder ? { currentFolder } : {}),
-        ...(facilityCode ? { facilityCode } : {}),
-      };
-    }
-  }
-  const windows = Array.isArray(result?.diagnostics?.windows) ? result.diagnostics.windows : [];
-  const open = windows.filter(window => window?.openErx);
-  if (open.length !== 1) return undefined;
-  const window = open[0];
-  const messageReceived = openErxControlValue(window.controls, 'MessageReceivedTextbox');
-  const messageType = openErxControlValue(window.controls, 'MessageTypeTextbox');
-  const currentFolder = openErxControlValue(window.controls, 'CurrentFolder');
-  const facilityCode = extractFacilityCodeFromTitle(window.title ?? result?.entryWindow?.title);
-  if (!messageReceived && !messageType && !currentFolder && !facilityCode) return undefined;
-  return {
-    ...(messageReceived ? { messageReceived } : {}),
-    ...(messageType ? { messageType } : {}),
-    ...(currentFolder ? { currentFolder } : {}),
-    ...(facilityCode ? { facilityCode } : {}),
-  };
 }
 export function createDesktopSession({ run = runDesktopHelper, now = Date.now } = {}) {
   const bindings = new Map(); let busy = false; let entryWindow, observationDone, finishObservation, passiveAction;
@@ -194,7 +249,7 @@ export function createDesktopSession({ run = runDesktopHelper, now = Date.now } 
   // The helper is short lived. Keep passive traversal progress here, never in a
   // page-supplied selector or in the native helper's static state.
   let observationScanOffset = 0;
-  function remember(result, selectEntry = false) {
+  function remember(result, selectEntry = false, armed = false) {
     if (!result.ok) return result;
     if (selectEntry && result.entryWindow) {
       if (!entryWindow || ['pid', 'started', 'id', 'handle'].some(k => entryWindow[k] !== result.entryWindow[k])) {
@@ -204,17 +259,29 @@ export function createDesktopSession({ run = runDesktopHelper, now = Date.now } 
       entryWindow = { ...result.entryWindow };
     }
     const token = randomUUID(); const expiresAt = now() + 5 * 60 * 1000;
-    bindings.set(token, { detected: result, expiresAt });
+    // Only a dedicated foreground selection can arm the queue action. Neither
+    // the UI nor a previous Detect supplies a handle, button or row index.
+    const queue = armed && result.queueBinding && exactSendPon(result, result.queueBinding.pon)
+      ? result.queueBinding : undefined;
+    bindings.set(token, { detected: result, expiresAt, queue, queueExpires: now() + 60000 });
     for (const [key, item] of bindings) if (item.expiresAt < now() || bindings.size > 20) bindings.delete(key);
     const erxContext = extractErxContext(result);
-    return { ok: true, token, expiresAt, pon: result.pon, pons: result.pons ?? [], warnings: result.warnings ?? [],
+    return { ok: true, token, expiresAt, ...(armed ? { queueReady: !!queue } : {}), pon: result.pon, pons: result.pons ?? [], warnings: result.warnings ?? [],
       instances: result.instances, openErxWindows: result.openErxWindows, viewportStatus: result.viewportStatus,
       ...(erxContext ? { erxContext } : {}),
       entryWindow: entryWindow ? { title: entryWindow.title, pid: entryWindow.pid } : undefined, scanMode: result.scanMode,
       fields: Object.fromEntries(Object.entries(result.fields ?? {}).map(([key, value]) => [key, { label: value.label, currentValue: value.value }])),
       diagnostics: result.diagnostics, ...(result.draft ? { draftReady: result.draftReady === true } : {}) };
   }
-  const desktop = async function desktop(action, body = {}) {
+  // A receipt can only be minted by the bridge on successful, exact-PON
+  // Iguana response. Do not use the general lookup or saved queue as proof.
+  function noteQuery(token, filter, requestId) {
+    const binding = bindings.get(token);
+    if (!binding?.queue || now() >= binding.queueExpires || binding.queue.pon !== filter || binding.receipt) return;
+    binding.receipt = requestId;
+    return requestId;
+  }
+  const desktop = async function desktop(action, body = {}, checkDispatch) {
     // A clinical request waits for the bounded passive read already in flight;
     // it must not fail merely because the recorder briefly owns the helper.
     const passive = ['observe', 'dataset-snapshot', 'workflow-snapshot'].includes(action);
@@ -269,7 +336,7 @@ export function createDesktopSession({ run = runDesktopHelper, now = Date.now } 
         if (!entryWindow) return { ok: false, code: 'SELECTION_REQUIRED' };
         const scanOffset = observationScanOffset;
         observationScanOffset = (observationScanOffset + 173) % 1600;
-        try { const result = await run({ action: 'observe', entryWindow, key: body.key, scanOffset }); passiveOutcome(result?.code === 'FRAMEWORK_NOT_RESPONDING'); return result; }
+        try { const result = await run({ action: 'observe', entryWindow, key: body.key, scanOffset }); passiveOutcome(result?.code === 'FRAMEWORK_NOT_RESPONDING'); return normalizeFocusSeedStatus(result); }
         catch (error) {
           passiveOutcome(error?.failureReason === 'HELPER_TIMEOUT');
           const result = { ok: false, code: 'OBSERVATION_FAILED', failureReason: failureReasons.has(error?.failureReason) ? error.failureReason : 'UNKNOWN_FAILURE' };
@@ -281,9 +348,11 @@ export function createDesktopSession({ run = runDesktopHelper, now = Date.now } 
       if (action === 'docutrack') return await run({ action: 'docutrack' });
       if (action === 'detect') {
         bindings.clear();
-        const input = { action: body.chooseWindow === true ? 'window' : 'detect', positionReview: body.positionReview === true };
+        const armed = body.processOnce === true && body.chooseWindow === true;
+        const input = { action: body.chooseWindow === true ? 'window' : 'detect', positionReview: !armed && body.positionReview === true,
+          ...(armed ? { armQueue: true } : {}) };
         if (input.action === 'detect' && entryWindow) input.entryWindow = entryWindow;
-        return remember(await run(input), true);
+        return remember(await run(input), true, armed);
       }
       if (action === 'target') {
         if (!['sig', 'times'].includes(body.field)) throw new Error('Unknown destination field.');
@@ -293,6 +362,33 @@ export function createDesktopSession({ run = runDesktopHelper, now = Date.now } 
       if (action === 'entry-fields') {
         if (!entryWindow) return { ok: false, error: 'Choose the Framework entry window first.' };
         return remember(await run({ action, entryWindow }));
+      }
+      if (action === 'process-request') {
+        const bound = bindings.get(body.token);
+        // Always consume before checking or calling a helper, including holds.
+        // A timeout after Invoke might mean Framework already processed it.
+        bindings.delete(body.token);
+        const q = bound?.queue;
+        const held = { ok: false, attempted: false, code: 'QUEUE_CHANGED' };
+        if (!q || !bound.receipt || bound.receipt !== body.receipt || !entryWindow ||
+            !exactSendPon(bound.detected, body.pon) || body.pon !== q.pon ||
+            !q.messageId || !q.sender || body.messageId !== q.messageId || body.sender !== q.sender ||
+            !body.facility || (q.facility && q.facility.toLowerCase() !== body.facility.toLowerCase()) ||
+            body.eligibleNewRx !== true || now() >= bound.queueExpires ||
+            ['pid','started','id','handle'].some(k => !entryWindow[k] || bound.detected.entryWindow?.[k] !== entryWindow[k])) return held;
+        if (!checkDispatch || !(await checkDispatch()) || now() >= bound.queueExpires)
+          return { ...held, code: 'HELPER_CHANGED' };
+        bindings.clear();
+        const uncertain = { ok: false, attempted: true, uncertain: true, code: 'CHECK_FRAMEWORK' };
+        try {
+          const result = await run({ action, entryWindow, queueBinding: q, helperId: body.identity.advancementHelperId });
+          if (result?.ok === false && result.attempted === false && !result.uncertain)
+            return { ...held, code: result.code === 'HELPER_CHANGED' ? result.code : held.code };
+          if (result?.ok === true && result.attempted === true && result.verified === true && !result.uncertain &&
+              ['patient_selection','patient_orders','product_selection','generic_substitution','biosimilar_substitution','house_stock','directions'].includes(result.page))
+            return { ok: true, attempted: true, verified: true, code: 'ADVANCED', page: result.page };
+          return uncertain;
+        } catch { return uncertain; }
       }
       if (action !== 'send' && action !== 'fill') return { ok: false, error: 'Unknown desktop action.' };
       const bound = bindings.get(body.token);
@@ -327,6 +423,7 @@ export function createDesktopSession({ run = runDesktopHelper, now = Date.now } 
     finally { busy = false; if (passive) { const finish = finishObservation; observationDone = undefined; finishObservation = undefined; passiveAction = undefined; finish?.(); } }
   };
   // Internal observer binding only. HTTP callers cannot supply process/window selectors.
+  desktop.noteQuery = noteQuery;
   desktop.observationBinding = () => entryWindow ? { ...entryWindow } : undefined;
   return desktop;
 }

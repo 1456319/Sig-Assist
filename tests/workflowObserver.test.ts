@@ -196,3 +196,193 @@ it('preserves a new owned preview across read limits without duplicating it on o
   observer.request(); await vi.advanceTimersByTimeAsync(1000);
   expect(records.at(-1)).toMatchObject({ previewChanged: true, preview: { text: 'UPDATED PREVIEW' } });
 });
+
+
+it('classifies owned blocking dialogs without leaking captions or body text, preserving legacy expanded preview', () => {
+  for (const code of ['BLOCKING_ERROR_MODAL', 'DC_ORDER_CONFIRMATION_MODAL', 'ABORT_PROCESSING_MODAL', 'SESSION_TIMEOUT_MODAL', 'CONFIRMATION_MODAL', 'UNEXPECTED_OWNED_MODAL', 'EXPANDED_SIG_TEXT']) {
+    const result = normalizeWorkflowSnapshot({ ...snapshot(), preview: { code, text: 'PRIVATE-CANARY', caption: 'PRIVATE-CANARY' } });
+    expect(result.preview).toEqual({ code });
+    expect(result.previewBlocked).toBe(true);
+    expect(JSON.stringify(result)).not.toContain('PRIVATE-CANARY');
+  }
+  expect(normalizeWorkflowSnapshot({ ...snapshot(), preview: { code: 'NONE' } }).previewBlocked).toBe(false);
+  expect(normalizeWorkflowSnapshot({ ...snapshot(), preview: { code: 'FUTURE' } })).toMatchObject({ preview: { code: 'TEXT_UNAVAILABLE' }, previewBlocked: true });
+});
+it('preserves read-only wizard pages, fixed labels and toggle states without treating a button as an action', () => {
+  for (const view of ['patient_selection', 'facility_selection', 'admit_patient', 'order_selection', 'change_patient', 'generic_substitution', 'biosimilar_substitution', 'house_stock']) {
+    expect(normalizeWorkflowSnapshot({ ...snapshot(), view }).view).toBe(view);
+  }
+  const result = normalizeWorkflowSnapshot({ ...snapshot(), view: 'work_queue', fields: { backButtonText: '_Process Request', nextButtonText: '_Refuse Request',
+    cancelButtonText: '_Quit', backButtonEnabled: 'true', nextButtonEnabled: 'false', cancelButtonEnabled: 'true',
+    profileOnly: 'On', writtenDrug: 'FIXTURE-A', selectedDrug: 'FIXTURE-B', ndc: 'FIXTURE-NDC' } });
+  expect(result.fields).toMatchObject({ backButtonText: '_Process Request', nextButtonText: '_Refuse Request', nextButtonEnabled: 'false',
+    profileOnly: 'On', writtenDrug: 'FIXTURE-A', selectedDrug: 'FIXTURE-B', ndc: 'FIXTURE-NDC' });
+  expect(normalizeWorkflowSnapshot({ ...snapshot(), fields: { nextButtonText: 'PRIVATE-CANARY', nextButtonEnabled: 'PRIVATE-CANARY', profileOnly: 'PRIVATE-CANARY' } }).fields).toEqual({});
+});
+
+
+it('recognizes a documented denial selection without permitting a wizard action', () => {
+  const result = normalizeWorkflowSnapshot({ ...snapshot(), view: 'work_queue', fields: {
+    backButtonText: '_Process Denial', backButtonEnabled: 'true', nextButtonText: '_Refuse Request',
+    nextButtonEnabled: 'false', cancelButtonText: '_Quit', cancelButtonEnabled: 'true' } });
+  expect(result.fields.backButtonText).toBe('_Process Denial');
+  expect(result).toMatchObject({ wizardButtonInversion: 'PROCESS_DENIAL', wizardNavigationBlocked: true });
+});
+
+
+it('normalizes only fixed work queue folder and message type enums, preserving absent scope', () => {
+  const raw = { ...snapshot(), view: 'work_queue' };
+  for (const workQueueFolder of ["All","Inbound","Refills","Change","Cancel","Processed","Problem","Pending","WaitingForClarification","unknown"]) expect(normalizeWorkflowSnapshot({ ...raw, workQueueFolder }).workQueueFolder).toBe(workQueueFolder);
+  for (const workQueueMessageType of ["NewRx","RenewalRequest","ChangeRx","CancelRx","Denial","unknown"]) expect(normalizeWorkflowSnapshot({ ...raw, workQueueMessageType }).workQueueMessageType).toBe(workQueueMessageType);
+  expect(normalizeWorkflowSnapshot(raw)).not.toHaveProperty('workQueueFolder');
+  expect(normalizeWorkflowSnapshot(raw)).not.toHaveProperty('workQueueMessageType');
+  const unknown = normalizeWorkflowSnapshot({ ...raw, workQueueFolder: 'PRIVATE-CANARY', workQueueMessageType: 'PRIVATE-CANARY', fields: { workQueueFolder: 'PRIVATE-CANARY' } });
+  expect(unknown).toMatchObject({ workQueueFolder: 'unknown', workQueueMessageType: 'unknown', wizardNavigationBlocked: true });
+  expect(JSON.stringify(unknown)).not.toContain('PRIVATE-CANARY');
+  expect(normalizeWorkflowSnapshot({ ...raw, workQueueFolder: 'Inbound', unavailable: ['workQueueFolder'] }).workQueueFolder).toBe('unknown');
+  expect(normalizeWorkflowSnapshot({ ...raw, unavailable: ['workQueueFolder'] }).workQueueFolder).toBe('unknown');
+  expect(normalizeWorkflowSnapshot({ ...raw, unavailableReasons: { workQueueMessageType: 'TEXT_OR_LINEAGE_UNAVAILABLE' } }).workQueueMessageType).toBe('unknown');
+  expect(normalizeWorkflowSnapshot({ ...raw, workQueueFolder: 'Inbound', fields: { workQueueFolder: 'Refills' } }).workQueueFolder).toBe('unknown');
+  expect(normalizeWorkflowSnapshot({ ...raw, workQueueMessageType: 'Denial' })).toMatchObject({ wizardButtonInversion: 'PROCESS_DENIAL', wizardNavigationBlocked: true });
+});
+
+it('persists a queue folder/message-type transition with unchanged PON and fields', async () => {
+  const { desktop, records, event } = setup();
+  const queue = (workQueueFolder: string, workQueueMessageType: string) => ({
+    ok: true, code: 'OK', pon: 'DUMMY:1', view: 'work_queue',
+    fields: { draft_sig: '1T PO QD', message_sig: 'Take one tablet daily' }, unavailable: [], sigMode: 'order',
+    workQueueFolder, workQueueMessageType,
+  });
+  desktop.mockResolvedValue(queue('Inbound', 'NewRx') as unknown as ReturnType<typeof snapshot>);
+  await vi.advanceTimersByTimeAsync(500);
+  expect(records).toHaveLength(1);
+  expect(records[0]).toMatchObject({ kind: 'order_visible', workQueueFolder: 'Inbound', workQueueMessageType: 'NewRx' });
+  desktop.mockResolvedValue(queue('Change', 'ChangeRx') as unknown as ReturnType<typeof snapshot>);
+  event({ kind: 'changed' });
+  await vi.advanceTimersByTimeAsync(1500);
+  expect(records).toHaveLength(2);
+  expect(records[1]).toMatchObject({ kind: 'queue_scope_changed', pon: 'DUMMY:1', workQueueFolder: 'Change', workQueueMessageType: 'ChangeRx', changed: [] });
+});
+
+it('keeps AppendDefaultButton recognizable while unknown controls collapse to button', async () => {
+  expect(nativeObservationEvent({ kind: 'invoked', control: 'AppendDefaultButton' })).toMatchObject({ control: 'AppendDefaultButton' });
+  expect(nativeObservationEvent({ kind: 'invoked', control: 'PRIVATE-CANARY' })).toMatchObject({ control: 'button' });
+  const { records, event, observer } = setup();
+  await vi.advanceTimersByTimeAsync(500);
+  event({ kind: 'invoked', control: 'AppendDefaultButton' });
+  await observer.drain();
+  expect(records.at(-1)).toMatchObject({ kind: 'button_invoked', control: 'AppendDefaultButton', outcome: 'unverified' });
+});
+
+it('expedites the read on an invocation edge so a short-lived modal is captured while open', async () => {
+  const { desktop, records, event } = setup();
+  await vi.advanceTimersByTimeAsync(500);
+  expect(desktop).toHaveBeenCalledTimes(1);
+  await vi.advanceTimersByTimeAsync(1500);
+  desktop.mockResolvedValue({ ...snapshot(), preview: { code: 'BLOCKING_ERROR_MODAL' } } as unknown as ReturnType<typeof snapshot>);
+  event({ kind: 'invoked', control: 'PreviewSigButton' });
+  await vi.advanceTimersByTimeAsync(10);
+  expect(desktop).toHaveBeenCalledTimes(2);
+  expect(records.at(-1)).toMatchObject({ preview: { code: 'BLOCKING_ERROR_MODAL' }, previewBlocked: true });
+});
+
+it('normalizes active-path read-limit diagnostics and drops bogus reasons/counts', () => {
+  const failed = normalizeWorkflowSnapshot({ ok: false, code: 'READ_LIMIT', partial: true, readPhase: 'field_traversal',
+    limitedReason: 'siblings', visitedCount: 641, elapsedMs: 2990, preview: { code: 'BLOCKING_ERROR_MODAL' } });
+  expect(failed).toMatchObject({ ok: false, code: 'READ_LIMIT', readPhase: 'field_traversal', limitedReason: 'siblings', visitedCount: 641, elapsedMs: 2990 });
+  expect(failed.preview).toMatchObject({ code: 'BLOCKING_ERROR_MODAL' });
+  const bogus = normalizeWorkflowSnapshot({ ok: false, code: 'READ_LIMIT', partial: true, limitedReason: 'PRIVATE-CANARY', visitedCount: -1, elapsedMs: 'PRIVATE' });
+  expect(bogus).not.toHaveProperty('limitedReason');
+  expect(bogus).not.toHaveProperty('visitedCount');
+  expect(bogus).not.toHaveProperty('elapsedMs');
+  const ok = normalizeWorkflowSnapshot({ ...snapshot(), visitedCount: 120, elapsedMs: 450 });
+  expect(ok).toMatchObject({ visitedCount: 120, elapsedMs: 450 });
+});
+
+it('publishes owner-verified modal lifecycle edges immediately, category unknown, even with no snapshot', async () => {
+  expect(nativeObservationEvent({ kind: 'modal_transition', phase: 'open' })).toMatchObject({ kind: 'modal_transition', phase: 'open' });
+  expect(nativeObservationEvent({ kind: 'modal_transition', phase: 'PRIVATE-CANARY' })).toBeNull();
+  const { desktop, records, event, observer } = setup();
+  await vi.advanceTimersByTimeAsync(500);
+  expect(desktop).toHaveBeenCalledTimes(1);
+  event({ kind: 'modal_transition', phase: 'open' });
+  event({ kind: 'modal_transition', phase: 'close' });
+  await observer.drain();
+  expect(records.at(-2)).toMatchObject({ kind: 'modal_transition', phase: 'open', category: 'unknown', evidence: 'owned_lifecycle', outcome: 'unverified', association: 'unpaired' });
+  expect(records.at(-1)).toMatchObject({ kind: 'modal_transition', phase: 'close', category: 'unknown' });
+});
+
+it('marks identity loss/restoration explicitly instead of false order_changed transitions (Kimi K-LIFE #1)', async () => {
+  const { desktop, records, event } = setup();
+  await vi.advanceTimersByTimeAsync(500);
+  expect(records.at(-1)).toMatchObject({ kind: 'order_visible', pon: 'DUMMY:1' });
+  desktop.mockResolvedValue(snapshot(''));
+  event({ kind: 'changed' });
+  await vi.advanceTimersByTimeAsync(1500);
+  expect(records.at(-1)).toMatchObject({ kind: 'identity_unavailable', pon: null, association: 'unpaired' });
+  desktop.mockResolvedValue(snapshot('DUMMY:1'));
+  event({ kind: 'changed' });
+  await vi.advanceTimersByTimeAsync(1500);
+  expect(records.at(-1)).toMatchObject({ kind: 'identity_restored', pon: 'DUMMY:1' });
+  expect(records.some(row => row.kind === 'order_changed')).toBe(false);
+});
+
+it.each(['DUMMY:1', 'DUMMY:2'])('rejects old events and pending reads when a replacement opens %s', async pon => {
+  const listeners: Array<(event: unknown) => void> = [];
+  const close = vi.fn();
+  const { desktop, observer, records } = setup({
+    subscribeNative: async (_: unknown, emit: (event: unknown) => void) => { listeners.push(emit); return close; },
+  });
+  await vi.advanceTimersByTimeAsync(500);
+  let finish!: (data: ReturnType<typeof snapshot>) => void;
+  desktop.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+  observer.request();
+  await vi.advanceTimersByTimeAsync(1000);
+  desktop.observationBinding.mockReturnValue({ pid: 123, started: '1', id: 'replacement', handle: 789 });
+  desktop.mockResolvedValue(snapshot(pon));
+  // The old sidecar can deliver events before the next fallback refresh.
+  listeners[0]({ kind: 'invoked', control: 'save' });
+  listeners[0]({ kind: 'modal_transition', phase: 'open' });
+  finish(snapshot('DUMMY:STALE'));
+  await vi.advanceTimersByTimeAsync(5500);
+  expect(records.map(row => [row.kind, row.pon])).toEqual([['order_visible', 'DUMMY:1'], ['order_visible', pon]]);
+  expect(close).toHaveBeenCalledTimes(1);
+  listeners[0]({ kind: 'invoked', control: 'save' });
+  listeners[1]({ kind: 'invoked', control: 'NextButton' });
+  await observer.drain();
+  expect(records.filter(row => row.kind === 'button_invoked').map(row => row.control)).toEqual(['NextButton']);
+});
+
+it('keeps an unavailable interval when the same E-Rx reopens unchanged', async () => {
+  const { desktop, observer, records } = setup();
+  await vi.advanceTimersByTimeAsync(500);
+  desktop.mockResolvedValueOnce({ ok: false, code: 'WINDOW_UNAVAILABLE' } as ReturnType<typeof snapshot>);
+  observer.request();
+  await vi.advanceTimersByTimeAsync(1000);
+  observer.request();
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(records.map(row => row.kind)).toEqual(['order_visible', 'observation_unavailable', 'order_visible']);
+  expect(records[1]).toMatchObject({ code: 'WINDOW_UNAVAILABLE', outcome: 'unverified' });
+  expect(records[1]).not.toHaveProperty('pon');
+  expect(records[2]).toMatchObject({ pon: 'DUMMY:1', outcome: 'unverified' });
+});
+
+it.each(['resolve', 'reject'])('ignores the first read after a fast A-B-A selection even on %s', async outcome => {
+  let finish!: () => void;
+  const { desktop, observer, records, close } = setup();
+  const original = desktop.observationBinding();
+  desktop.mockImplementationOnce(() => new Promise((resolve, reject) => {
+    finish = () => outcome === 'resolve' ? resolve(snapshot('DUMMY:OLD')) : reject(new Error('old provider'));
+  }));
+  await vi.advanceTimersByTimeAsync(500);
+  expect(observer.refreshSelection()).toBe(false);
+  desktop.observationBinding.mockReturnValue({ ...original, handle: 789 });
+  observer.refreshSelection();
+  desktop.observationBinding.mockReturnValue(original);
+  observer.refreshSelection();
+  finish();
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(close).toHaveBeenCalledTimes(2);
+  expect(records.map(row => row.pon)).toEqual(['DUMMY:1']);
+  expect(observer.updates().status).toBe('OBSERVING');
+});
