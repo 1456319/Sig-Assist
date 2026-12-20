@@ -100,7 +100,7 @@ set "SIG_APP_CACHE=%LOCALAPPDATA%\Sig-Assist\app"
 if not exist "%SIG_APP_CACHE%" mkdir "%SIG_APP_CACHE%" >nul 2>nul
 if not exist "%SIG_APP_CACHE%" exit /b 0
 set "SIG_UPDATE_PROTO==https"
-set "SIG_UPDATE_BASE=https://raw.githubusercontent.com/1456319/Sig-Assist/prototype/windows-demo"
+set "SIG_UPDATE_BASE=https://raw.githubusercontent.com/1456319/Sig-Assist/Prototype-FullAuto/windows-demo"
 if defined SIG_ASSIST_UPDATE_URL set "SIG_UPDATE_BASE=%SIG_ASSIST_UPDATE_URL%"
 if defined SIG_ASSIST_UPDATE_URL set "SIG_UPDATE_PROTO==http,https"
 set "SIG_UPD_NONCE=%RANDOM%-%RANDOM%"
