@@ -40,12 +40,18 @@ export function IguanaConnectorPanel({ onSelect, searchQuery, onSearchChange, on
   const select = useRef(onSelect); select.current = onSelect;
   const [diagnostics] = useState(() => new ConnectorDiagnostics());
   const [, redraw] = useState(0);
+  // **do not remove** — Preserve the autofilled Iguana base URL and credentials
+  // (http://iguanabalt01v:6543/ | admin | password from config/iguana-site.json).
+  // Use `.trim() ||` rather than `??` so an empty or whitespace-only
+  // `sig-assist-iguana-server` meta tag never clears `defaults.serverUrl`.
   const [config, setConfig] = useState(() => {
     const defaults = initialConnectorConfig();
+    const metaServerUrl = document.querySelector<HTMLMetaElement>('meta[name="sig-assist-iguana-server"]')?.content?.trim();
+    const metaChannel = document.querySelector<HTMLMetaElement>('meta[name="sig-assist-iguana-channel"]')?.content?.trim();
     return {
       ...defaults,
-      serverUrl: document.querySelector<HTMLMetaElement>('meta[name="sig-assist-iguana-server"]')?.content ?? defaults.serverUrl,
-      channel: document.querySelector<HTMLMetaElement>('meta[name="sig-assist-iguana-channel"]')?.content ?? defaults.channel,
+      serverUrl: metaServerUrl || defaults.serverUrl,
+      channel: metaChannel || defaults.channel,
     };
   });
   const [polling, setPolling] = useState(false);
@@ -463,9 +469,10 @@ export function IguanaConnectorPanel({ onSelect, searchQuery, onSearchChange, on
           <label className="text-sm space-y-1"><span>Log limit · 1–5000</span><input className={reviewInputClass} type="number" min={1} max={5000} value={config.limit} onChange={event => setConfig(value => ({ ...value, limit: Number(event.target.value) }))} /></label>
         </fieldset>
         <p className="text-xs text-muted-foreground my-3">The connector checks access in the background. Use Find E-Rx or Load recent E-Rx normally. These settings are for support. After starts at yesterday’s midnight on this computer; adjust it if Iguana uses a different clock. Keep the connector window open. Polls run every 15 seconds with retry backoff. A full query pauses polling. Leaving Order Queue stops polling.</p>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <button className={reviewButtonClass} disabled={busy || desktopBusy || polling} onClick={() => { cursor.current = ''; setConfig(value => ({ ...value, after: yesterdayMidnight(), before: '' })); }}>Use yesterday’s midnight</button>
-          <button className={reviewButtonClass} disabled={!canLive || busy || desktopBusy || polling || ready === false} onClick={() => { clearCandidates(); cursor.current = ''; void runQuery(); }}>Fetch once</button>
+          <button className={reviewButtonClass} disabled={!canLive || busy || desktopBusy || polling || ready === false} title={!canLive ? 'Launch Start-Iguana-Connector.bat to enable live fetching (file:// cannot reach the local connector).' : undefined} onClick={() => { clearCandidates(); cursor.current = ''; void runQuery(); }}>Fetch once</button>
+          {!canLive && <span className="text-xs text-amber-800 dark:text-amber-300">Offline page (file://) — launch Start-Iguana-Connector.bat to enable Fetch once.</span>}
         </div>
       </details>
       <details><summary className="cursor-pointer text-sm">Recent intake diagnostics ({diagnostics.events.length} retained · {diagnostics.dropped} dropped)</summary>

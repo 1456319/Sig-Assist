@@ -285,6 +285,17 @@ describe('local read-only bridge', () => {
     expect(html).not.toMatch(/fixture-user|fixture-pass/);
   });
 
+  it('omits empty sig-assist-iguana-server meta tags so the UI keeps its autofilled Iguana base URL', async () => {
+    const htmlPath = await pageFile(portableHtml.replace('<body>', '<head></head><body>'));
+    for (const siteProfile of [null, { serverUrl: '', channel: '   ' }]) {
+      const bridge = await listen(createBridge({ htmlPath, siteProfile }));
+      const html = await (await fetch(bridge)).text();
+      expect(html).toContain('<meta name="sig-assist-local-connector" content="pilot-v1">');
+      expect(html).not.toContain('name="sig-assist-iguana-server"');
+      expect(html).not.toContain('name="sig-assist-iguana-channel"');
+    }
+  });
+
   it('skips a reserved local port and allows the OS to select an available fallback', async () => {
     const forced = vi.spyOn(NetServer.prototype, 'listen').mockImplementationOnce(function(this: NetServer) {
       queueMicrotask(() => this.emit('error', Object.assign(new Error('Reserved local port'), { code: 'EACCES' }))); return this;

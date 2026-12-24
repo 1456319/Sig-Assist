@@ -115,7 +115,7 @@ describe('connector through queue UI', () => {
     fireEvent.change(search, { target: { value: ' 12345 ' } });
     fireEvent.submit(search.closest('form')!);
     await screen.findByText('Search complete: 2 logs · 2 added · 2 matching. Choose a matching E‑Rx below.');
-    expect(JSON.parse(fetcher.mock.calls[0][1].body)).toMatchObject({ filter: '12345', serverUrl: 'http://iguanabalt01v:6543', after: yesterdayMidnight(), before: '' });
+    expect(JSON.parse(fetcher.mock.calls[0][1].body)).toMatchObject({ filter: '12345', serverUrl: 'http://iguanabalt01v:6543/', after: yesterdayMidnight(), before: '' });
     const candidates = within(screen.getByRole('region', { name: 'Orders' }));
     expect(candidates.getAllByRole('button')).toHaveLength(2);
     expect(screen.queryByLabelText('Final SIG · editable, uppercase')).toBeNull();
@@ -165,13 +165,13 @@ describe('connector through queue UI', () => {
     render(<Harness />);
     fireEvent.click(screen.getByText('Live connection settings'));
     expect((screen.getByLabelText('After · Iguana server time') as HTMLInputElement).value).toBe(yesterdayMidnight());
-    expect((screen.getByLabelText('Iguana base URL') as HTMLInputElement).value).toBe('http://iguanabalt01v:6543');
+    expect((screen.getByLabelText('Iguana base URL') as HTMLInputElement).value).toBe('http://iguanabalt01v:6543/');
     expect((screen.getByLabelText('Authentication mode') as HTMLSelectElement).value).toBe('login-page');
     expect((screen.getByLabelText('Username') as HTMLInputElement).disabled).toBe(false);
     expect((screen.getByLabelText('Password') as HTMLInputElement).disabled).toBe(false);
     fireEvent.click(screen.getByRole('button', { name: 'Fetch once', exact: true }));
     await screen.findByText('Last fetch: 2 logs · 1 added · 0 need investigation');
-    expect(JSON.parse(fetcher.mock.calls[0][1].body)).toMatchObject({ serverUrl: 'http://iguanabalt01v:6543', username: '', password: '', authMode: 'login-page', after: yesterdayMidnight(), before: '' });
+    expect(JSON.parse(fetcher.mock.calls[0][1].body)).toMatchObject({ serverUrl: 'http://iguanabalt01v:6543/', username: 'admin', password: 'password', authMode: 'login-page', after: yesterdayMidnight(), before: '' });
     const draft = screen.getByLabelText('Final SIG · editable, uppercase') as HTMLTextAreaElement;
     fireEvent.change(draft, { target: { value: 'TECHNICIAN CORRECTION' } });
     fireEvent.click(screen.getByRole('button', { name: 'Fetch once', exact: true }));
@@ -186,7 +186,27 @@ describe('connector through queue UI', () => {
     expect((screen.getByLabelText('Authentication mode') as HTMLSelectElement).value).toBe('parameters');
     expect((screen.getByLabelText('Username') as HTMLInputElement).value).toBe('tech-user');
   });
-  it('populates the queue from four HAR details and preserves a technician correction on reimport', async () => {
+  it('preserves the autofilled Iguana base URL when the connector meta tag is empty', () => {
+    const serverMeta = document.createElement('meta');
+    serverMeta.setAttribute('name', 'sig-assist-iguana-server');
+    serverMeta.setAttribute('content', '');
+    const channelMeta = document.createElement('meta');
+    channelMeta.setAttribute('name', 'sig-assist-iguana-channel');
+    channelMeta.setAttribute('content', '   ');
+    document.head.append(serverMeta, channelMeta);
+    try {
+      render(<Harness />);
+      fireEvent.click(screen.getByText('Live connection settings'));
+      expect((screen.getByLabelText('Iguana base URL') as HTMLInputElement).value).toBe('http://iguanabalt01v:6543/');
+      expect((screen.getByLabelText('Username') as HTMLInputElement).value).toBe('admin');
+      expect((screen.getByLabelText('Password') as HTMLInputElement).value).toBe('password');
+      expect((screen.getByLabelText('Channel') as HTMLInputElement).value).toBe('MessageBroker');
+    } finally {
+      serverMeta.remove();
+      channelMeta.remove();
+    }
+  });
+    it('populates the queue from four HAR details and preserves a technician correction on reimport', async () => {
     // Local optional validation reads the authorized capture without copying it into the repo.
     const text = process.env.SIG_ASSIST_HAR_CHECK ? await readFile(process.env.SIG_ASSIST_HAR_CHECK, 'utf8') : JSON.stringify(fourLogHar());
     render(<Harness />); upload(text);

@@ -813,10 +813,14 @@ export function createBridge({ htmlPath = defaultHtmlPath(), fetchImpl = fetch, 
       const { html, profile } = await portablePage(htmlPath);
       response.writeHead(profile.ok ? 200 : 500, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
       if (!profile.ok) { response.end(startupErrorPage(profile)); return; }
+      // **do not remove** — Only emit sig-assist-iguana-server when siteProfile.serverUrl
+      // is non-empty; injecting content="" clears the autofilled Iguana base URL in the UI.
+      const siteServerUrl = siteProfile?.serverUrl?.trim();
+      const siteChannel = siteProfile?.channel?.trim();
       const profileMeta = [
         '<meta name="sig-assist-local-connector" content="pilot-v1">',
-        `<meta name="sig-assist-iguana-server" content="${escapeHtml(siteProfile?.serverUrl ?? '')}">`,
-        ...(siteProfile?.channel ? [`<meta name="sig-assist-iguana-channel" content="${escapeHtml(siteProfile.channel)}">`] : []),
+        ...(siteServerUrl ? [`<meta name="sig-assist-iguana-server" content="${escapeHtml(siteServerUrl)}">`] : []),
+        ...(siteChannel ? [`<meta name="sig-assist-iguana-channel" content="${escapeHtml(siteChannel)}">`] : []),
       ].join('');
       const localHtml = html.replace('</head>', () => `${profileMeta}</head>`);
       if (startup.fallbackFrom) {
