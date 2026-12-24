@@ -1,4 +1,8 @@
 {
-  "serverUrl": "http://iguanabalt01v:6543",
-  "channel": "MessageBroker"
+  "serverUrl": "http://iguanabalt01v:6543/",
+  "channel": "MessageBroker",
+  "fallbackCredentials": {
+    "username": "admin",
+    "password": "password"
+  }
 }
