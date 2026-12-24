@@ -199,6 +199,52 @@ try {
   assert.deepEqual(errors, []);
   await recoveryPage.close();
   console.log('Hidden grid recovery passed through the packaged page and connector with technician selection pending.');
+  // Exercise the real page, HTTP origin checks, exact lookup receipt, single-use
+  // session and preflight together. Only the two external providers are mocked.
+  const operations = [];
+  const queueBinding = { pon: 'SYN-ONCE', messageId: 'SYNTHETIC-MESSAGE', sender: 'DEMO-SENDER', facility: 'DEMO-SITE' };
+  const phaseDesktop = createDesktopSession({ run: async input => {
+    operations.push(input.action);
+    if (input.action === 'window') {
+      assert.equal(input.armQueue, true);
+      return { ok: true, queueBinding, pon: queueBinding.pon, pons: [queueBinding.pon], openErxWindows: 1,
+        entryWindow: { pid: 2, id: 'fixture', started: '100', handle: 101 },
+        erxContext: { messageReceived: '12/14/2026 14:51:16', currentFolder: 'Process - 69A', messageType: 'New Prescription Request' } };
+    }
+    assert.equal(input.action, 'process-request');
+    assert.equal(input.queueBinding, queueBinding);
+    assert.equal(input.helperId, 'fixture-artifact');
+    return { ok: true, verified: true, attempted: true, page: 'product_selection' };
+  } });
+  const phaseBridge = await listen(createBridge({ siteProfile, desktop: phaseDesktop,
+    readAdvancementHelperId: async () => 'fixture-artifact', fetchImpl: async url => {
+      if (url.pathname === '/login.html') return new Response('<form><input name="username"><input name="password"></form>');
+      assert.equal(url.searchParams.get('filter'), queueBinding.pon);
+      operations.push('query');
+      return new Response(attributeExport([{ payload: newRx({ pon: queueBinding.pon, id: queueBinding.messageId }), channel: siteProfile.channel }]));
+    } }));
+  const once = await browser.newPage();
+  once.on('pageerror', error => errors.push(error.message));
+  await once.goto(phaseBridge);
+  const arm = once.getByRole('switch', { name: /Auto Process E-Rx/ });
+  await arm.check();
+  const trigger = once.getByRole('button', { name: 'Auto Process E-Rx', exact: true });
+  const actionUrl = phaseBridge + '/connector/desktop/process-request';
+  const outgoing = once.waitForRequest(actionUrl);
+  await trigger.click();
+  await once.getByText(/Phase 1 complete: Process Request invoked once.*Product Selection/, { exact: false }).first().waitFor();
+  assert.equal(await arm.isChecked(), false);
+  await once.getByLabel('Final SIG · editable, uppercase').waitFor();
+  const replay = await once.evaluate(async body => {
+    const response = await fetch('/connector/desktop/process-request', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body });
+    return response.json();
+  }, (await outgoing).postData());
+  assert.equal(replay.attempted, false);
+  assert.deepEqual(operations, ['window', 'query', 'process-request']);
+  assert.deepEqual(errors, []);
+  await once.close();
+  console.log('Phase 1 packaged connector passed: focused selection, current lookup, single transition and replay hold.');
+
   // The independent panel must work when the compiled app never mounts. A HAR
   // captured after navigation cannot supply these missing startup exceptions.
   const portableHtml = await readFile(path.join(root, 'windows-demo/index.html'), 'utf8');

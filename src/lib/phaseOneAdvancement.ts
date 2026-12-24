@@ -1,3 +1,4 @@
+import { isControlledSubstance } from './clinical/paxitEngine';
 import type { ClinicalSigResult } from './clinical/types';
 import { edcMatch, type EdcSnapshot } from './docutrackQueue';
 import type { FrameworkDetection } from './frameworkDesktop';
@@ -93,7 +94,7 @@ export function evaluatePhaseOneAdvancement(input: PhaseOneInput): PhaseOneEvalu
   if (schemaExtraCount > 0 || channelMismatchCount > 0 || intakeSummary.quarantined > 0) {
     return hold('MALFORMED_MESSAGE', 'Phase 1 hold: malformed, unreadable, or quarantined message evidence was detected in the lookup batch. Inspect before advancing.');
   }
-  if (intakeSummary.cancelled > 0) {
+  if (intakeSummary.cancelled > 0 || events.some(event => event.kind.toLowerCase() === 'cancelrx')) {
     return hold('CANCEL_NOTICE_RECEIVED', 'Phase 1 hold: a CancelRx notice was received in this lookup. Review cancellation status in Framework.');
   }
 
@@ -122,13 +123,25 @@ export function evaluatePhaseOneAdvancement(input: PhaseOneInput): PhaseOneEvalu
   if (edcs?.documents.length && edcMatch(edcs.documents, order, orders)) {
     return hold('DOCUTRACK_EDC_WARNING', 'Phase 1 hold: a DocuTrack E-DC discontinuation warning matches this order. Review the E-DC before advancing.');
   }
-  if (order.cancelled || order.cancelRxReceived || order.intakeHold) {
+  if (relevantEvents.some(event => event.requiresManualProcessing) ||
+      isControlledSubstance(order.drug.replace(/([a-z])(?=\d)/gi, '$1 '))) {
+    return hold('ORDER_INELIGIBLE', 'Phase 1 hold: possible controlled or signed prescription, or repaired source. Use manual processing.');
+  }
+  if (order.cancelled || order.manualCancellation || order.cancelRxReceived || order.intakeHold) {
     return hold('ORDER_INELIGIBLE', 'Phase 1 hold: order is cancelled, has a CancelRx notice, or has an active intake hold.');
   }
   if (!order.iguana?.messageId || !order.iguana?.sender || !order.facility.trim() ||
       !order.iguana.sentTime || !Number.isFinite(Date.parse(order.iguana.sentTime)) ||
       order.iguana.structuredSig?.relationship === 'ambiguous') {
     return hold('MALFORMED_MESSAGE', 'Phase 1 hold: matched order is missing verified SCRIPT identity, timestamp, or valid structured SIG metadata.');
+  }
+
+  // A saved candidate ID alone does not identify the current revision.
+  const sources = relevantEvents.filter(event => event.pon === pon && event.kind.toLowerCase() === 'newrx');
+  if (!sources.length || sources.some(event => event.messageId !== order.iguana?.messageId ||
+      event.sender !== order.iguana?.sender || event.facility !== order.facility ||
+      event.patientRef !== order.patientRef || event.directions !== order.directions || event.drug !== order.drug)) {
+    return hold('ORDER_NOT_UNIQUE', 'Phase 1 hold: the source identity or directions changed. Review the current order manually.');
   }
 
   let translation: ClinicalSigResult;
@@ -139,6 +152,10 @@ export function evaluatePhaseOneAdvancement(input: PhaseOneInput): PhaseOneEvalu
   }
   if (!translation.primarySig?.trim()) {
     return hold('TRANSLATION_UNAVAILABLE', 'Phase 1 hold: prescription translation returned an empty SIG. Review manually.');
+  }
+
+  if (translation.abnormalities.some(finding => finding.tier !== 'applied_correction')) {
+    return hold('TRANSLATION_UNAVAILABLE', 'Phase 1 hold: the translation needs manual review before advancing.');
   }
 
   return { eligible: true, order, translation, receipt };
