@@ -149,16 +149,30 @@ function calculateDoseAndVolumeInternal(drugName: string, rawProse: string): Dos
 
   // A measured liquid is not necessarily oral. Resolve explicit inhalation first.
   const inhaled = /\bINHAL(?:E|ATION|ED)\b/.test(upperProse);
-  const nebulizerProduct = !/\b(?:HFA|AEROSOL|INHALER|DISKUS)\b|\/ACT\b/.test(upperDrug) && (/\b(?:NEBULI[ZS]ATION|NEBULI[ZS]ER|DUONEB)\b/.test(upperDrug)
+  const inhaler = /\b(?:HFA|AEROSOL|INHALER|DISKUS)\b|\/ACT\b/.test(upperDrug);
+  const nebulizerProduct = !inhaler && (/\b(?:NEB|NEBULI[ZS]ATION|NEBULI[ZS]ER|DUONEB)\b/.test(upperDrug)
     || /\bIPRATROPIUM\b/.test(upperDrug) && /\bALBUTEROL\b/.test(upperDrug) && /\bSOLUTION\b/.test(upperDrug)
     || /\b(?:ALBUTEROL|BUDESONIDE)\b/.test(upperDrug) && /\b(?:INHALATION|INH)\b/.test(upperDrug) && /\b(?:SOLUTION|SUSPENSION|SOLN)\b/.test(upperDrug));
-  const nebulizer = /\b(?:NEB|NEBULI[ZS]ER|NEBULI[ZS]E)\b/.test(upperProse) || inhaled && nebulizerProduct;
-  const inhaledVolume = /\bINHAL(?:E|ATION|ED)\b/.test(upperProse) && /\b\d+(?:\.\d+)?\s*(?:ML|MILLILITERS?)\b/.test(upperProse);
+  const namedRoute = /\b(?:NEB|NEBULI[ZS](?:ER|E|ED|ATION))\b/.test(upperProse);
+  const nebulizer = namedRoute || nebulizerProduct;
+  const inhaledVolume = inhaled && /\b\d+(?:\.\d+)?\s*(?:ML|MILLILITERS?)\b/.test(upperProse);
   if (nebulizer || inhaledVolume) {
-    if (/\b(?:DO\s+NOT|NOT\s+TO|AVOID|WITHOUT)\b[^.;]{0,35}\b(?:NEB|NEBULI[ZS]ER|NEBULI[ZS]E)\b/.test(upperProse)) return manualResult('Unverified Nebulizer Route');
-    if (/\b\d+(?:\.\d+)?\s*(?:-|TO|OR|\/)\s*\d+(?:\.\d+)?\s*(?:ML|MILLILITERS?|VIALS?)\b|\b(?:MIX|DILUTE|ADD)\b/.test(upperProse)) return manualResult('Variable Nebulizer Dose or Preparation');
-    if (nebulizer && /(?<![\d./-])\b1\s+VIAL\b/.test(upperProse)) return { doseToken: '1V', routeToken: 'NEB', abnormalities, isApap, apapLimitToken };
-    const volume = upperProse.match(/(?<![\d./-])\b(\d+(?:\.\d+)?)\s*(?:ML|MILLILITERS?)\b/);
+    if (!nebulizer || inhaler || /\b(?:DO\s+NOT|NOT\s+TO|AVOID|WITHOUT)\b[^.;]{0,35}\bNEB\w*\b/.test(upperProse)
+        || /\b(?:INJECT|PUFFS?|NASAL|TOPICAL(?:LY)?|TUBE|SWALLOW)\b/.test(upperProse)
+        || (!inhaled && /\b(?:BY MOUTH|PO|ORALLY)\b/.test(upperProse))) return manualResult('Unverified Nebulizer Route');
+    // Work on one administration at a time. Do not let the old global
+    // "3ML -> 1V" preference override a range, dilution, or explicit count.
+    const volumes = [...upperProse.matchAll(/(?<![\d.,/-])\b(\d+(?:\.\d+)?)\s*(?:ML|MILLILIT(?:ER|RE)S?)\b/g)];
+    const counts = [...upperProse.matchAll(/(?<![\d.,/-])\b(\d+(?:\.\d+)?)\s*(?:VIALS?|V|UNIT[ -]DOSES?|AMPU?LES?|RESPULES?)\b/g)];
+    if (volumes.length > 1 || counts.length > 1 || counts.some(count => Number(count[1]) !== 1)
+        || /\b\d+(?:\.\d+)?\s*(?:[-–—]|TO|OR|\/)\s*\d+(?:\.\d+)?\s*(?:ML|MILLILIT(?:ER|RE)S?|VIALS?|V|MG|UNIT[ -]DOSES?)\b/.test(upperProse)
+        || /\b(?:MIX(?:ED)?|DILUTE|DILUTION|ADD|HALF|PARTIAL|QUARTER|FRACTION|DIVIDE|DISCARD)\b/.test(fullProse)
+        || /\d\s*\/\s*\d|\d,\d/.test(upperProse)
+        || (/\b(?:VIALS?|AMPU?LES?|RESPULES?)\b/.test(upperProse) && !counts.length && !/\b(?:A|ONE|SINGLE) VIAL\b/.test(upperProse)))
+      return manualResult('Variable Nebulizer Dose or Preparation');
+    const volume = volumes[0];
+    const oneVial = counts.length === 1 || /\b(?:A|ONE|SINGLE) VIAL\b/.test(upperProse);
+    if (!volume && oneVial) return { doseToken: '1V', routeToken: 'NEB', abnormalities, isApap, apapLimitToken };
     const verifiedCombinationVial = /\b(?:47335075649|47335075652|47335-756-(?:49|52))\b/.test(upperDrug)
       && /\bIPRATROPIUM\b/.test(upperDrug) && /\bALBUTEROL\b/.test(upperDrug);
     const albuterolUnitDose = /\bALBUTEROL\b/.test(upperDrug) && /\b(?:INH|INHALATION|NEBULI[ZS]ATION)\b/.test(upperDrug)
@@ -172,10 +186,23 @@ function calculateDoseAndVolumeInternal(drugName: string, rawProse: string): Dos
         correction: '3ML = 1V; route NEB', trigger: albuterolUnitDose ? 'Albuterol 0.083%: reported 3 mL unit-dose presentation; verify selected product' : reportedCombinationVial ? 'Reported ipratropium-albuterol 0.5-2.5 (3) MG/3ML unit-dose presentation' : 'NDC 47335-756-49/52: 3 mL unit-dose vial for nebulizer use' });
       return { doseToken: '1V', routeToken: 'NEB', abnormalities, isApap, apapLimitToken };
     }
-    if (volume && Number(volume[1]) > 0 && nebulizer && !/\b(?:MIX|DILUTE|ADD)\b/.test(upperProse)) {
-      abnormalities.push({ id: 'nebulizer_volume_retained', tier: 'uncorrected_gap', title: 'Nebulizer Volume Retained',
-        message: 'The prescribed mL dose was retained. No vial count was assumed; verify the product presentation.', trigger: volume[0] });
-      return { doseToken: `ADM ${Number(volume[1])}ML`, routeToken: 'NEB', abnormalities, isApap, apapLimitToken };
+    if (volume && Number(volume[1]) > 0) {
+      const amount = Number(volume[1]);
+      const label = upperDrug.match(/(?:\/|\bPER\s+)\s*(\d+(?:\.\d+)?)\s*ML\b/);
+      const conflict = (verified3mlVial && amount !== 3) || (label && Number(label[1]) !== amount)
+        || /\b(?:CONCENTRATE[D]?|MULTI[- ]?DOSE)\b/.test(upperDrug)
+        || (/\bALBUTEROL\b/.test(upperDrug) && /\b0\.5\s*%/.test(upperDrug));
+      if (conflict || (amount < 1 && !label && !oneVial)) {
+        abnormalities.push({ id: 'nebulizer_volume_retained', tier: 'uncorrected_gap', title: 'Nebulizer Volume Retained',
+          message: 'Check the prescribed volume against the presentation before using a vial count.', trigger: volume[0] });
+        return { doseToken: 'ADM ' + amount + 'ML', routeToken: 'NEB', abnormalities, isApap, apapLimitToken };
+      }
+      // 1V is the site's requested draft format. A volume alone does not
+      // establish package size. Keep the source visible and require review.
+      if (!oneVial) abnormalities.push({ id: 'nebulizer_vial_review', tier: 'uncorrected_gap', title: 'Verify One Nebulizer Vial',
+        message: 'Source dose ' + amount + ' ML. Confirm one full vial supplies this volume before approving 1V. Otherwise correct the draft.',
+        trigger: volume[0] });
+      return { doseToken: '1V', routeToken: 'NEB', abnormalities, isApap, apapLimitToken };
     }
     return manualResult('Unverified Nebulizer Vial Quantity');
   }

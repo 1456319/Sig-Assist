@@ -18,13 +18,28 @@ const normalized = (s: string) => s.trim().toUpperCase().replace(/\s+/g, ' ');
 // tests from global replacements so repeated calls never inherit lastIndex.
 const TOKEN_PATTERN_CACHE_LIMIT = 256;
 const tokenPatternCache = new Map<string, { test: RegExp; replace: RegExp }>();
+// A phrase replacement cannot establish a product, dose, or route. These
+// exact pairs were seeded into saved profiles as well as new profiles. Leave
+// Undo/custom entries intact, but let doseCalculator own vial decisions.
+function requiresDoseContext(code: string, replacement: string) {
+  return (replacement === '1V' && /^\d+(?:\.\d+)?\s*ML$/.test(code))
+    || (replacement === '1V NEB' && code === '2.5 MG NEB')
+    || (replacement === 'NEB' && (code === '3_ML' || code === 'INHALE'))
+    || (replacement === '1V' && code === '1 VIAL');
+}
+
 function tokenPattern(code: string, hard = false, replace = false): RegExp {
   const key = `${hard ? 'H' : 'S'}:${code}`;
   let cached = tokenPatternCache.get(key);
   if (!cached) {
     const escaped = code.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     const chars = hard ? 'A-Z0-9' : 'A-Z0-9/';
-    const source = `(^|[^${chars}])${escaped}(?=$|[^${chars}])`;
+    // A decimal separator or range dash is not a boundary for a numeric
+    // rule. A 3ML exclusion must never rewrite the tail of 0.3ML.
+    // Keep one captured prefix for callers that preserve the separator.
+    const left = /^\d/.test(code) ? chars + '.,–—−-' : chars;
+    const right = /\d$/.test(code) ? '(?![.,]\\d)' : '';
+    const source = `(^|[^${left}])${escaped}${right}(?=$|[^${chars}])`;
     cached = { test: new RegExp(source), replace: new RegExp(source, 'g') };
     if (tokenPatternCache.size >= TOKEN_PATTERN_CACHE_LIMIT) {
       tokenPatternCache.delete(tokenPatternCache.keys().next().value!);
@@ -33,6 +48,15 @@ function tokenPattern(code: string, hard = false, replace = false): RegExp {
   }
   return replace ? cached.replace : cached.test;
 }
+// Manual draft validation must agree with generation. Otherwise a correctly
+// retained oral volume still blocks approval and copying.
+export function matchesOutputExclusion(sig: string, item: SigExclusionPreference): boolean {
+  const code = normalized(item.value);
+  if (!code) return false;
+  if (item.kind === 'sig') return code === sig;
+  return !requiresDoseContext(code, normalized(item.replacement ?? '')) && tokenPattern(code).test(sig);
+}
+
 export function rejectedOutputMatches(sig: string): string[] {
   const source = normalized(sig);
   return Object.keys(REJECTED_OUTPUT_CODES).filter(code => tokenPattern(code, true).test(source));
@@ -67,6 +91,7 @@ export function applyOutputCodePolicy(sig: string, exclusions: readonly SigExclu
     const code = normalized(e.value);
     if (!code || code in REJECTED_OUTPUT_CODES) continue;
 
+    if (e.replacement && requiresDoseContext(code, normalized(e.replacement))) continue;
     if (e.replacement) {
       rules.push({ code, replacement: normalized(e.replacement), hard: false });
     } else {

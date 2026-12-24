@@ -49,7 +49,9 @@ function assembleSig(
   const preparationTemplate = doseRes.preparationWasExplicit ? doseRes.preparationTemplate : defaultTemplate?.trim() || doseRes.preparationTemplate;
   const duplicateApapLimit = sameStandaloneApapLimit(clauses.supplemental, doseRes.apapLimitToken, drugName);
   const primary = duplicateApapLimit ? clauses.primary.replace(/\s+PLEASE$/i, '') : clauses.primary;
-  const schedule = resolveFrequencyAndSchedule(primary, preparationTemplate, drugName);
+  // A stored dose/schedule template can silently replace both a NEB dose and
+  // its current frequency. Use the source schedule for nebulizer administrations.
+  const schedule = resolveFrequencyAndSchedule(primary, doseRes.routeToken === 'NEB' ? undefined : preparationTemplate, drugName);
   // A terminal meal phrase after a simple BP hold is already represented by
   // the with-meals frequency code. Leave separate or qualified hold actions alone.
   const mealHold = !clauses.supplemental && !schedule.blendedTemplate && /^(?:WMQD|WMBID|WMTID)$/.test(schedule.frequencyToken)
@@ -124,7 +126,7 @@ function assembleSig(
 
   // Check technician preference override
   let effectiveDoseToken = doseRes.doseToken;
-  if (preferences?.drugCodeOverrides) {
+  if (doseRes.routeToken !== 'NEB' && preferences?.drugCodeOverrides) {
     const upperDrug = drugName.toUpperCase();
     for (const key in preferences.drugCodeOverrides) {
       if (Object.prototype.hasOwnProperty.call(preferences.drugCodeOverrides, key)) {
@@ -359,7 +361,7 @@ function translateClinicalSigInternal(inbound: InboundOrder, preferences?: Parti
     // An explicit second administration is a separate regimen, not an
     // indication or supplemental sentence. Keep routine and PRN frequencies,
     // doses and course restrictions on their own clauses.
-    const regimens = inbound.rawProse.split(/\s+AND\s+(?=(?:(?:GIVE|TAKE|ADMINISTER|INJECT)\s+\d+(?:\.\d+)?|\d+(?:\.\d+)?\s*(?:ML|MILLILITERS?|VIALS?)\s+INHALE)\b)/i);
+    const regimens = inbound.rawProse.split(/\s+AND\s+(?=(?:(?:GIVE|TAKE|ADMINISTER|INJECT)\s+\d+(?:\.\d+)?|(?:INHALE|NEBULI[ZS]E|USE)\s+(?:\d+(?:\.\d+)?|ONE)\s*(?:ML|MILLILITERS?|VIALS?)|\d+(?:\.\d+)?\s*(?:ML|MILLILITERS?|VIALS?)\s+INHALE)\b)/i);
     if (regimens.length > 1 && regimens.some(p => /\b(?:AS NEEDED|PRN)\b/i.test(p))
         && regimens.some(p => !/\b(?:AS NEEDED|PRN)\b/i.test(p))) {
       const compiled = regimens.map(p => assembleSig(inbound.drugName, p, inbound.defaultSigTemplate, preferences, inbound.indication));
