@@ -104,6 +104,9 @@ set "SIG_UPDATE_BASE=https://raw.githubusercontent.com/1456319/Sig-Assist/Protot
 if defined SIG_ASSIST_UPDATE_URL set "SIG_UPDATE_BASE=%SIG_ASSIST_UPDATE_URL%"
 if defined SIG_ASSIST_UPDATE_URL set "SIG_UPDATE_PROTO==http,https"
 set "SIG_UPD_NONCE=%RANDOM%-%RANDOM%"
+rem A review ZIP may be ahead of the published branch. Compare numeric versions
+rem before using either the online manifest or an offline cache.
+set "SIG_LOCAL_MANIFEST=%~dp0BUILD.json"
 set "SIG_REMOTE_MANIFEST=%SIG_APP_CACHE%\manifest-%SIG_UPD_NONCE%.json"
 set "SIG_REMOTE_BUILD_FILE=%SIG_APP_CACHE%\build-%SIG_UPD_NONCE%.txt"
 set "SIG_REMOTE_VER_FILE=%SIG_APP_CACHE%\ver-%SIG_UPD_NONCE%.txt"
@@ -111,7 +114,7 @@ set "SIG_REMOTE_BUILD="
 set "SIG_REMOTE_VER="
 "%SIG_UPD_CURL%" --fail --location --proto "%SIG_UPDATE_PROTO%" --proto-redir "%SIG_UPDATE_PROTO%" --connect-timeout 4 --max-time 8 --silent --output "%SIG_REMOTE_MANIFEST%" "%SIG_UPDATE_BASE%/BUILD.json" >nul 2>nul
 if errorlevel 1 goto sync_offline
-"%SIG_NODE%" -e "const fs=require('fs');const d=JSON.parse(fs.readFileSync(process.env.SIG_REMOTE_MANIFEST,'utf8'));if(!/^[a-f0-9]{64}$/i.test(d.buildId||'')||!/^\d+\.\d+\.\d+$/.test(d.version||''))process.exit(1);fs.writeFileSync(process.env.SIG_REMOTE_BUILD_FILE,d.buildId.toLowerCase());fs.writeFileSync(process.env.SIG_REMOTE_VER_FILE,d.version);" >nul 2>nul
+"%SIG_NODE%" -e "const fs=require('fs');const d=JSON.parse(fs.readFileSync(process.env.SIG_REMOTE_MANIFEST,'utf8'));if(!/^[a-f0-9]{64}$/i.test(d.buildId||'')||!/^\d+\.\d+\.\d+$/.test(d.version||''))process.exit(1);if(fs.existsSync(process.env.SIG_LOCAL_MANIFEST)){const local=JSON.parse(fs.readFileSync(process.env.SIG_LOCAL_MANIFEST,'utf8')).version.split('.').map(Number);const diff=d.version.split('.').map((v,i)=>Number(v)-local[i]).find(n=>n!==0);if(diff<0)process.exit(1);}fs.writeFileSync(process.env.SIG_REMOTE_BUILD_FILE,d.buildId.toLowerCase());fs.writeFileSync(process.env.SIG_REMOTE_VER_FILE,d.version);" >nul 2>nul
 if errorlevel 1 goto sync_offline
 set /p SIG_REMOTE_BUILD=<"%SIG_REMOTE_BUILD_FILE%"
 set /p SIG_REMOTE_VER=<"%SIG_REMOTE_VER_FILE%"
@@ -158,7 +161,6 @@ if not defined SIG_CACHED_BUILD exit /b 0
 set "SIG_CACHED_DIR=%SIG_APP_CACHE%\%SIG_CACHED_BUILD%"
 if not exist "%SIG_CACHED_DIR%\iguana-bridge.mjs" exit /b 0
 if not exist "%SIG_CACHED_DIR%\index.html" exit /b 0
-set "SIG_LOCAL_MANIFEST=%~dp0BUILD.json"
 "%SIG_NODE%" -e "const fs=require('fs'),p=require('path');if(!/^[a-f0-9]{64}$/.test(process.env.SIG_CACHED_BUILD||''))process.exit(1);const c=JSON.parse(fs.readFileSync(p.join(process.env.SIG_CACHED_DIR,'BUILD.json'),'utf8'));const sv=v=>String(v||'0.0.0').split('.').map(Number);const cmp=(a,b)=>{for(let i=0;i<3;i++)if((a[i]||0)!==(b[i]||0))return(a[i]||0)-(b[i]||0);return 0;};try{const l=JSON.parse(fs.readFileSync(process.env.SIG_LOCAL_MANIFEST,'utf8'));if(cmp(sv(c.version),sv(l.version))<0)process.exit(1);}catch{}" >nul 2>nul
 if errorlevel 1 exit /b 0
 set "SIG_ASSIST_HTML_PATH=%SIG_CACHED_DIR%\index.html"

@@ -258,12 +258,12 @@ export function createDesktopSession({ run = runDesktopHelper, now = Date.now } 
       }
       entryWindow = { ...result.entryWindow };
     }
-    const token = randomUUID(); const expiresAt = now() + 5 * 60 * 1000;
+    const token = randomUUID(); const expiresAt = now() + (armed ? 60000 : 5 * 60 * 1000);
     // Only a dedicated foreground selection can arm the queue action. Neither
     // the UI nor a previous Detect supplies a handle, button or row index.
     const queue = armed && result.queueBinding && exactSendPon(result, result.queueBinding.pon)
       ? result.queueBinding : undefined;
-    bindings.set(token, { detected: result, expiresAt, queue, queueExpires: now() + 60000 });
+    bindings.set(token, { detected: result, expiresAt, queue, queueExpires: expiresAt });
     for (const [key, item] of bindings) if (item.expiresAt < now() || bindings.size > 20) bindings.delete(key);
     const erxContext = extractErxContext(result);
     return { ok: true, token, expiresAt, ...(armed ? { queueReady: !!queue } : {}), pon: result.pon, pons: result.pons ?? [], warnings: result.warnings ?? [],
@@ -294,7 +294,13 @@ export function createDesktopSession({ run = runDesktopHelper, now = Date.now } 
       if (clinicalWaiting) return { ok: false, code: 'BUSY', error: 'A Framework desktop operation is already running.' };
       if (entryWindow) { const paused = passivePaused(); if (paused) return paused; }
     }
-    if (busy) return { ok: false, code: 'BUSY', error: 'A Framework desktop operation is already running.' };
+    if (busy) {
+      // BUSY returns before the normal consume-on-attempt path below.
+      // A stale POST must not become executable once the other read finishes.
+      if (action === 'process-request') bindings.delete(body.token);
+      return { ok: false, code: 'BUSY', ...(action === 'process-request' ? { attempted: false } : {}),
+        error: 'A Framework desktop operation is already running.' };
+    }
     busy = true;
     if (passive) { passiveAction = action; observationDone = new Promise(resolve => { finishObservation = resolve; }); }
     let writeStarted = false;

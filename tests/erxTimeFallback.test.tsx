@@ -495,3 +495,18 @@ describe('Hidden grid recovery with many possible orders', () => {
     expect(list().getByText(/0 saved orders/)).toBeTruthy();
   });
 });
+
+it('does not label an exact PON from another facility as a time-only search', async () => {
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+    const body = url.endsWith('/detect')
+      ? { ok: true, pon: 'SYN-A', pons: ['SYN-A'], erxContext: { facilityCode: 'OTHER' } }
+      : { ok: true, status: 200, body: attributeExport([{ payload: newRx({ pon: 'SYN-A' }) }]) };
+    return new Response(JSON.stringify(body), { headers: { 'content-type': 'application/json' } });
+  }));
+  render(<Harness />);
+  fireEvent.click(screen.getByRole('button', { name: 'Detect open E-Rx' }));
+  await screen.findByText(/Search complete:/);
+  expect(screen.queryByText(/Nearby times at other facilities/)).toBeNull();
+  expect(screen.queryByLabelText('Final SIG · editable, uppercase')).toBeNull();
+  expect(screen.getByText(/Facility mismatch/)).toBeTruthy();
+});

@@ -199,3 +199,77 @@ describe('Phase 1 Auto Process E-Rx UI and automatic holds', () => {
     expect(fetcher.mock.calls.filter(([url]) => url === '/connector/desktop/process-request')).toHaveLength(1);
   });
 });
+
+describe('Phase 1 intent and changes during verification', () => {
+  const pon = 'SYN-INTENT';
+  const advance = '/connector/desktop/process-request';
+  const done = { ok: true, attempted: true, verified: true, page: 'patient_selection' };
+  const checked = { ok: true, identity, advancementEnabled: false };
+  function start(options: { check?: Promise<Response>; process?: Promise<Response>; payload?: string } = {}) {
+    const fetcher = vi.fn(async (url: string, init?: RequestInit) => {
+      const request = JSON.parse(String(init?.body || '{}'));
+      if (url.endsWith('/detect')) return json({ ok: true, queueReady: !!request.processOnce,
+        token: 'token', expiresAt: Date.now() + 60000, pon, pons: [pon] });
+      if (url.endsWith('/docutrack')) return json({ ok: true, capture: {
+        headers: ['Document Type', 'Text 3', 'Document #'], rows: [['E-DC Order', pon, '0071']], unreadable: 0,
+      } });
+      if (url === '/connector/query') return json({ ok: true, status: 200, receipt: 'receipt',
+        body: request.phaseToken ? attributeExport([{ payload: options.payload ?? newRx({ pon }) }]) : '<export/>' });
+      if (url === '/connector/health') return healthResponse();
+      if (url.endsWith('/advancement-check')) return options.check ?? json(checked);
+      if (url === advance) return options.process ?? json(done);
+      return json({ ok: false });
+    });
+    vi.stubGlobal('fetch', fetcher);
+    render(<Harness />);
+    enablePhaseOne();
+    return fetcher;
+  }
+  function run() { fireEvent.click(screen.getByRole('button', { name: 'Auto Process E-Rx' })); }
+  it('never arms Process Request through Choose entry window, even with the switch on', async () => {
+    const fetcher = start();
+    fireEvent.click(screen.getByRole('button', { name: 'Choose entry window' }));
+    await screen.findByText(/Search complete:/i);
+    expect(JSON.parse(String(fetcher.mock.calls[0][1]?.body))).toEqual({ positionReview: false, chooseWindow: true });
+    expect(fetcher.mock.calls.some(([url]) => url === advance)).toBe(false);
+  });
+  it.each(['discontinuation', 'cleared orders', 'stop'])('holds for %s arriving during preflight', async event => {
+    let release!: (value: Response) => void;
+    const fetcher = start({ check: new Promise(resolve => { release = resolve; }) });
+    run();
+    await screen.findByText(/verifying connector build identity/);
+    if (event === 'discontinuation') {
+      fireEvent.click(screen.getByRole('button', { name: 'Show E-DC PONs' }));
+      await screen.findByText(/1 E-DC documents with a PON/);
+    } else if (event === 'cleared orders') {
+      vi.spyOn(window, 'confirm').mockReturnValueOnce(true);
+      fireEvent.click(screen.getByRole('button', { name: 'Clear orders' }));
+      vi.restoreAllMocks();
+    } else fireEvent.click(screen.getByRole('button', { name: 'Stop intake' }));
+    await act(async () => { release(json(checked)); });
+    expect(fetcher.mock.calls.some(([url]) => url === advance)).toBe(false);
+    expect(screen.getByText(/Phase 1 (hold|stopped)/i, { selector: '[role="status"]' })).toBeTruthy();
+  });
+  it('warns when Stop arrives after dispatch and never offers a silent repeat', async () => {
+    let release!: (value: Response) => void;
+    const fetcher = start({ process: new Promise(resolve => { release = resolve; }) });
+    run();
+    await screen.findByText(/Phase 1: invoking Process Request/);
+    fireEvent.click(screen.getByRole('button', { name: 'Stop intake' }));
+    await act(async () => { release(json(done)); });
+    expect(fetcher.mock.calls.filter(([url]) => url === advance)).toHaveLength(1);
+    expect(screen.getByText(/CHECK_FRAMEWORK/, { selector: '[role="status"]' })).toBeTruthy();
+    expect((screen.getByRole('switch', { name: /Auto Process/ }) as HTMLInputElement).checked).toBe(false);
+  });
+  it.each([
+    ['unverified nebulizer vial', newRx({ pon, directions: 'Inhale 2 ml via nebulizer twice daily' }).replace('Example 0.5 MG Tablet', 'EXAMPLE NEB SOLUTION').replace(/<Instruction>.*?<\/Instruction>/, '')],
+    ['controlled drug', newRx({ pon }).replace('Example 0.5 MG Tablet', 'Oxycodone5MG Tablet')],
+    ['schedule evidence', newRx({ pon }).replace('</DrugCoded>', '<DEASchedule>2</DEASchedule></DrugCoded>')],
+    ['two patient IDs', newRx({ pon }).replace('<SocialSecurity>', '<MedicalRecordIdentificationNumberEHR>OTHER</MedicalRecordIdentificationNumberEHR><SocialSecurity>')],
+  ])('holds %s without invoking the desktop helper', async (_, payload) => {
+    const fetcher = start({ payload });
+    run();
+    await screen.findByText(/Phase 1 (hold|complete)/, { selector: '[role="status"]' });
+    expect(fetcher.mock.calls.some(([url]) => url === advance)).toBe(false);
+  });
+});

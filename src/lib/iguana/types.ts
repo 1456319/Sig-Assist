@@ -57,6 +57,8 @@ export interface IguanaOrderMetadata {
 }
 
 export interface ScriptEvent {
+  /** Transient only. Do not lose a warning on a duplicate of a saved order. */
+  requiresManualProcessing?: boolean;
   kind: string;
   messageId: string;
   relatesToMessageId?: string;
