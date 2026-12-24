@@ -1,5 +1,6 @@
 import { execFileSync } from 'node:child_process';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { sameEntrypoint, verifyPortableBuild } from './build-identity.mjs';
 
@@ -10,6 +11,60 @@ export function bumpPatchVersion(version) {
   const match = /^(\d+)\.(\d+)\.(\d+)$/.exec(version || '');
   if (!match) throw new Error(`Invalid semantic version: ${version}`);
   return `${match[1]}.${match[2]}.${Number(match[3]) + 1}`;
+}
+
+/**
+ * Keeps package-lock.json top-level and root package versions in sync with package.json
+ * when CI auto-bumps the patch version, without rewriting unrelated dependency entries.
+ */
+export function syncPackageLockVersion(cwd, previousVersion, nextVersion) {
+  const lockPath = path.join(cwd, 'package-lock.json');
+  if (!existsSync(lockPath)) return false;
+  const raw = readFileSync(lockPath, 'utf8');
+  const parsed = JSON.parse(raw);
+  let changed = false;
+  if (parsed.version === previousVersion) {
+    parsed.version = nextVersion;
+    changed = true;
+  }
+  if (parsed.packages?.['']?.version === previousVersion) {
+    parsed.packages[''].version = nextVersion;
+    changed = true;
+  }
+  if (!changed) return false;
+  writeFileSync(lockPath, JSON.stringify(parsed, null, 2) + '\n');
+  return true;
+}
+
+/**
+ * Checks whether the current build differs from HEAD:windows-demo/BUILD.json while
+ * package.json still carries the prior version. If so, bumps package.json (and
+ * package-lock.json when present) and returns the extra files to commit.
+ * Only a missing prior HEAD:windows-demo/BUILD.json is ignored; bump/write errors throw.
+ */
+export function prepareAutoVersionBump({ cwd = process.cwd() } = {}) {
+  let previous;
+  try {
+    previous = JSON.parse(execFileSync('git', ['show', 'HEAD:windows-demo/BUILD.json'], { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }));
+  } catch {
+    return [];
+  }
+  const current = JSON.parse(readFileSync(path.join(cwd, 'windows-demo/BUILD.json'), 'utf8'));
+  const pkgPath = path.join(cwd, 'package.json');
+  const pkgRaw = readFileSync(pkgPath, 'utf8');
+  const pkg = JSON.parse(pkgRaw);
+  if (!previous.buildId || !current.buildId || previous.buildId === current.buildId || pkg.version !== previous.version) {
+    return [];
+  }
+  const nextVersion = bumpPatchVersion(pkg.version);
+  const updatedPkg = pkgRaw.replace(`"version": "${pkg.version}"`, `"version": "${nextVersion}"`);
+  if (updatedPkg === pkgRaw) throw new Error(`Unable to update version ${pkg.version} in package.json.`);
+  writeFileSync(pkgPath, updatedPkg);
+  const extraFiles = ['package.json'];
+  if (syncPackageLockVersion(cwd, pkg.version, nextVersion)) {
+    extraFiles.push('package-lock.json');
+  }
+  return extraFiles;
 }
 
 // Publish only a successfully checked build of the current branch head. A newer
@@ -40,19 +95,10 @@ if (sameEntrypoint(process.argv[1], fileURLToPath(import.meta.url))) {
   verifyPortableBuild();
   const branch = process.env.GITHUB_REF_NAME || 'prototype';
   const sourceSha = process.env.GITHUB_SHA;
-  const extraFiles = [];
-  try {
-    const previous = JSON.parse(execFileSync('git', ['show', 'HEAD:windows-demo/BUILD.json'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }));
-    const current = JSON.parse(readFileSync('windows-demo/BUILD.json', 'utf8'));
-    const pkgRaw = readFileSync('package.json', 'utf8');
-    const pkg = JSON.parse(pkgRaw);
-    if (previous.buildId && current.buildId && previous.buildId !== current.buildId && pkg.version === previous.version) {
-      const nextVersion = bumpPatchVersion(pkg.version);
-      writeFileSync('package.json', pkgRaw.replace(`"version": "${pkg.version}"`, `"version": "${nextVersion}"`));
-      execFileSync(process.platform === 'win32' ? 'npm.cmd' : 'npm', ['run', 'prototype:package'], { stdio: 'inherit' });
-      verifyPortableBuild();
-      extraFiles.push('package.json');
-    }
-  } catch { /* Proceed with the already verified build if prior manifest is absent. */ }
+  const extraFiles = prepareAutoVersionBump();
+  if (extraFiles.length > 0) {
+    execFileSync(process.platform === 'win32' ? 'npm.cmd' : 'npm', ['run', 'prototype:package'], { stdio: 'inherit' });
+    verifyPortableBuild();
+  }
   console.log(`Prototype download: ${publishPrototype({ sourceSha, branch, extraFiles })}`);
 }
