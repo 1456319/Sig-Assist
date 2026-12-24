@@ -40,10 +40,8 @@ export function IguanaConnectorPanel({ onSelect, searchQuery, onSearchChange, on
   const select = useRef(onSelect); select.current = onSelect;
   const [diagnostics] = useState(() => new ConnectorDiagnostics());
   const [, redraw] = useState(0);
-  // **do not remove** — Preserve the autofilled Iguana base URL and credentials
-  // (http://iguanabalt01v:6543/ | admin | password from config/iguana-site.json).
-  // Use `.trim() ||` rather than `??` so an empty or whitespace-only
-  // `sig-assist-iguana-server` meta tag never clears `defaults.serverUrl`.
+  // A missing/blank meta value must not erase the packaged URL or channel.
+  // The fields below are for manual overrides. Automatic login stays in the bridge.
   const [config, setConfig] = useState(() => {
     const defaults = initialConnectorConfig();
     const metaServerUrl = document.querySelector<HTMLMetaElement>('meta[name="sig-assist-iguana-server"]')?.content?.trim();

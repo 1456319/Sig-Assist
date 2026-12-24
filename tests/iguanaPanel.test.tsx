@@ -171,7 +171,7 @@ describe('connector through queue UI', () => {
     expect((screen.getByLabelText('Password') as HTMLInputElement).disabled).toBe(false);
     fireEvent.click(screen.getByRole('button', { name: 'Fetch once', exact: true }));
     await screen.findByText('Last fetch: 2 logs · 1 added · 0 need investigation');
-    expect(JSON.parse(fetcher.mock.calls[0][1].body)).toMatchObject({ serverUrl: 'http://iguanabalt01v:6543/', username: 'admin', password: 'password', authMode: 'login-page', after: yesterdayMidnight(), before: '' });
+    expect(JSON.parse(fetcher.mock.calls[0][1].body)).toMatchObject({ serverUrl: 'http://iguanabalt01v:6543/', username: '', password: '', authMode: 'login-page', after: yesterdayMidnight(), before: '' });
     const draft = screen.getByLabelText('Final SIG · editable, uppercase') as HTMLTextAreaElement;
     fireEvent.change(draft, { target: { value: 'TECHNICIAN CORRECTION' } });
     fireEvent.click(screen.getByRole('button', { name: 'Fetch once', exact: true }));
@@ -198,15 +198,15 @@ describe('connector through queue UI', () => {
       render(<Harness />);
       fireEvent.click(screen.getByText('Live connection settings'));
       expect((screen.getByLabelText('Iguana base URL') as HTMLInputElement).value).toBe('http://iguanabalt01v:6543/');
-      expect((screen.getByLabelText('Username') as HTMLInputElement).value).toBe('admin');
-      expect((screen.getByLabelText('Password') as HTMLInputElement).value).toBe('password');
+      expect((screen.getByLabelText('Username') as HTMLInputElement).value).toBe('');
+      expect((screen.getByLabelText('Password') as HTMLInputElement).value).toBe('');
       expect((screen.getByLabelText('Channel') as HTMLInputElement).value).toBe('MessageBroker');
     } finally {
       serverMeta.remove();
       channelMeta.remove();
     }
   });
-    it('populates the queue from four HAR details and preserves a technician correction on reimport', async () => {
+  it('populates the queue from four HAR details and preserves a technician correction on reimport', async () => {
     // Local optional validation reads the authorized capture without copying it into the repo.
     const text = process.env.SIG_ASSIST_HAR_CHECK ? await readFile(process.env.SIG_ASSIST_HAR_CHECK, 'utf8') : JSON.stringify(fourLogHar());
     render(<Harness />); upload(text);
