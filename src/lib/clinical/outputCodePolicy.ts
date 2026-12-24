@@ -20,9 +20,13 @@ const TOKEN_PATTERN_CACHE_LIMIT = 256;
 const tokenPatternCache = new Map<string, { test: RegExp; replace: RegExp }>();
 // A phrase replacement cannot establish a product, dose, or route. These
 // exact pairs were seeded into saved profiles as well as new profiles. Leave
-// Undo/custom entries intact, but let doseCalculator own vial decisions.
+// Undo/custom entries intact, but leave dose and formulation decisions to the dose calculator.
 function requiresDoseContext(code: string, replacement: string) {
-  return (replacement === '1V' && /^\d+(?:\.\d+)?\s*ML$/.test(code))
+  // These seeded macros assume a particular strength or concentration.
+  // If the calculator retained raw text, that evidence wasn't available.
+  return (/^(?:(?:GIVE|APPLY|INJ|INSERT) )?\d+(?:\.\d+)? (?:MG|MCG|IU|UN)(?: PR)?$/.test(code)
+      && /^(?:INJ )?\d+(?:T\d*|C|PA|RS|ML)(?: |$)/.test(replacement))
+    || (replacement === '1V' && /^\d+(?:\.\d+)?\s*ML$/.test(code))
     || (replacement === '1V NEB' && code === '2.5 MG NEB')
     || (replacement === 'NEB' && (code === '3_ML' || code === 'INHALE'))
     || (replacement === '1V' && code === '1 VIAL');

@@ -155,15 +155,32 @@ try {
   ], { encoding: 'utf8' });
   assert.equal(tarResult.status, 0, tarResult.stderr);
   const updateZipBytes = await readFile(updateZipPath);
+  let publishedVersion = '0.0.1';
+  let downloadCount = 0;
   updateServer = createHttpServer((request, response) => {
-    if (request.url === '/BUILD.json') { response.setHeader('content-type', 'application/json'); response.end(updateManifest); return; }
-    if (request.url === '/Sig-Assist-Windows-Demo.zip') { response.setHeader('content-type', 'application/zip'); response.end(updateZipBytes); return; }
+    if (request.url === '/BUILD.json') { response.setHeader('content-type', 'application/json'); response.end(JSON.stringify({ ...JSON.parse(updateManifest), version: publishedVersion })); return; }
+    if (request.url === '/Sig-Assist-Windows-Demo.zip') { response.setHeader('content-type', 'application/zip'); downloadCount++; response.end(updateZipBytes); return; }
     response.writeHead(404); response.end();
   });
   await new Promise(resolve => updateServer.listen(0, '127.0.0.1', resolve));
   const updateBaseUrl = `http://127.0.0.1:${updateServer.address().port}`;
   const updateEnv = { ...env, SIG_ASSIST_CONNECTOR_PORT: String(port), SIG_ASSIST_UPDATE_URL: updateBaseUrl };
   delete updateEnv.SIG_ASSIST_NO_UPDATE;
+  // A PR ZIP can be newer than the branch still being served online.
+  await cp(path.join(root, 'windows-demo/BUILD.json'), path.join(folder, 'BUILD.json'));
+  live = run(launcher, '--no-browser', updateEnv);
+  let retainedPage;
+  for (let i = 0; i < 100; i++) {
+    try {
+      retainedPage = await (await fetch(`http://127.0.0.1:${port}/`, { signal: AbortSignal.timeout(1000) })).text();
+      break;
+    } catch { await new Promise(resolve => setTimeout(resolve, 100)); }
+  }
+  assert.equal(downloadCount, 0, 'Do not fetch an older ZIP over a newer local build.');
+  assert.ok(retainedPage === servedPage, live.output());
+  await stopTree(live); live = undefined;
+  console.log('PASS: the online updater retains the newer local ZIP.');
+  publishedVersion = '9.9.9';
   live = run(launcher, '--no-browser', updateEnv);
   let updatedReady = false;
   for (let i = 0; i < 100; i++) {

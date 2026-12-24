@@ -71,3 +71,8 @@ describe('numeric boundaries with the installed exclusions', () => {
     expect(excludedMatches(result.primarySig, cloneDefaultExclusions())).toEqual([]);
   });
 });
+
+it.each(['GIVE 5 MG PO QD', 'GIVE 750 MG PO BID', 'APPLY 9.5 MG QD', 'INJ 5000 UN SQ QD', '10000 UN SQ BID', 'INSERT 10 MG PR QHS'])('does not invent a presentation or strength for an unresolved dose of %s', sig => {
+  expect(applyOutputCodePolicy(sig, DEFAULT_EXCLUSIONS).sig).toBe(sig);
+  expect(excludedMatches(sig, cloneDefaultExclusions())).toEqual([]);
+});

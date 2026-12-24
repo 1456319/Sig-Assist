@@ -56,3 +56,42 @@ describe('nebulizer site format', () => {
     expect(translate('Inhale 2 puffs twice daily', 'EXAMPLE HFA INHALER').primarySig).toBe('2P PO BID');
   });
 });
+
+describe('source dosage forms and amounts', () => {
+  it.each([
+    ['EXAMPLE INHALATION SOLUTION', 'Inhale 3 ml twice daily'],
+    ['EXAMPLE INH SOLN', 'Inhale one ampule twice daily'],
+    ['EXAMPLE NEB SOLN 2.5 MG/3 ML', 'Inhale 2.5 mg twice daily'],
+    ['EXAMPLE NEB SOLN', '2.5 mg neb twice daily'],
+    ['EXAMPLE NEB SOLN', 'Use 1 dose twice daily'],
+    ['EXAMPLE NEB SOLN', 'Inhale contents of one vial twice daily'],
+    ['EXAMPLE NEB SOLN', 'Inhale a unit dose twice daily'],
+    ['EXAMPLE NEB SOLN', 'Inhale 2 cc twice daily'],
+  ])('renders one routine administration for %s / %s', (drug, prose) => {
+    expect(translate(prose, drug).primarySig).toBe('1V NEB BID');
+  });
+
+  it.each([
+    ['EXAMPLE NEB SOLN 2.5 MG/3 ML', 'Inhale 1.25 mg twice daily'],
+    ['EXAMPLE NEB SOLN', 'Inhale 2.5 mg/3 ml twice daily'],
+    ['EXAMPLE NEB SOLN', 'Inhale 2 vials of 2.5 mg twice daily'],
+    ['EXAMPLE NEB SOLN', 'Inhale 1 or 2 doses twice daily'],
+    ['EXAMPLE NEB SOLN', 'Use 2 cc to 3 cc twice daily'],
+    ['EXAMPLE NEB SOLN', 'Use 3 ml from a multidose bottle twice daily'],
+    ['ALBUTEROL 0.083% INHALATION SOLUTION 2.5MG/3ML', 'Inhale 1.25 mg (3 ml) twice daily'],
+    ['EXAMPLE NEB SOLN', 'Inhale 2 ml with 1 ml of diluent twice daily'],
+  ])('retains conflicting, partial or ambiguous amounts for %s / %s', (drug, prose) => {
+    const r = translate(prose, drug);
+    expect(r.primarySig).not.toMatch(/^1V\b/);
+    expect(r.abnormalities.some(a => a.tier !== 'applied_correction')).toBe(true);
+  });
+});
+
+it.each(['3ML', 'Inhale 2 ml via nebulizer', 'Use one vial', '1V NEB'])('formats %s without inventing a frequency', prose => {
+  const r = translate(prose, 'EXAMPLE NEBU');
+  expect(r.primarySig).toBe('1V NEB');
+  expect(r.abnormalities.some(a => a.title === 'Missing Frequency')).toBe(true);
+});
+it('retains unfamiliar timing for manual translation', () => {
+  expect(translate('Use 2 ml via nebulizer on odd days only').primarySig).toContain('ODD DAYS ONLY');
+});

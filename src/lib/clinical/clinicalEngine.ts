@@ -86,7 +86,12 @@ function assembleSig(
       trigger: doseRes.preparationWasExplicit ? 'Explicit source dilution retained.' : `Recognized PEG 17 g enteral ${packet ? 'packet' : 'bulk powder'} dose; no source mixing instructions. Institutional 8 oz water template; PEG 3350 labeling permits 4–8 oz beverage.` });
   }
 
-  if (!freqRes.slidingScaleString && (doseRes.requiresManualTranslation || freqRes.requiresManualTranslation || !doseRes.doseToken || (!freqRes.frequencyToken && !freqRes.blendedTemplate && !freqRes.prnToken))) {
+  // A bare NEB dose still has the requested vial format. The existing
+  // Missing Frequency finding holds Phase 1. Keep any unparsed timing or
+  // qualifiers in the partial translation instead of silently dropping them.
+  const bareNebDose = doseRes.routeToken === 'NEB' && doseRes.doseToken === '1V'
+    && /^(?:(?:INHALE|USE|ADMINISTER|NEBULI[ZS]E)\s+)?(?:\d+(?:\.\d+)?|ONE|A)\s*(?:ML|CC|MILLILIT(?:ER|RE)S?|MG|MCG|VIAL|V|UNIT[ -]DOSE|AMPO?ULE|RESPULE)(?:\s+(?:(?:VIA|USING|BY)\s+(?:A\s+)?)?NEB(?:ULI[ZS]ER)?)?[.;]?$/i.test(rawProse.trim());
+  if (!freqRes.slidingScaleString && (doseRes.requiresManualTranslation || freqRes.requiresManualTranslation || !doseRes.doseToken || (!freqRes.frequencyToken && !freqRes.blendedTemplate && !freqRes.prnToken && !bareNebDose))) {
     const partial = translateRecognizedPhrases(rawProse);
     if (partial !== uppercaseDirections(rawProse)) allAbnormalities.push({ id: 'partial_translation', tier: 'uncorrected_gap', title: 'Partial Translation — Review Retained Wording',
       message: 'Recognized directions were abbreviated. Unrecognized dose, formulation, schedule or instructions remain in the Sig for technician review.', trigger: rawProse });
