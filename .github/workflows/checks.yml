@@ -77,13 +77,13 @@ jobs:
           name: Sig-Assist-Windows-Demo
           path: windows-demo/Sig-Assist-Windows-Demo.zip
   publish-prototype:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/prototype'
+    if: github.event_name == 'push' && contains(fromJSON('["prototype", "Prototype-FullAuto"]'), github.ref_name)
     needs: verify
     runs-on: ubuntu-latest
     permissions:
       contents: write
     concurrency:
-      group: prototype-download-publish
+      group: prototype-download-publish-${{ github.ref_name }}
       cancel-in-progress: false
     steps:
       - uses: actions/checkout@v4
@@ -97,5 +97,5 @@ jobs:
       - run: npm run prototype:package
       # GITHUB_TOKEN pushes do not start another push workflow. The publisher
       # also checks the remote SHA and uses a normal, non-forced push.
-      - name: Commit current browser page and ZIP to prototype
+      - name: Publish the verified page and ZIP to the source branch
         run: node scripts/publish-prototype.mjs

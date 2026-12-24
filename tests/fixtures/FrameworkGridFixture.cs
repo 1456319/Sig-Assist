@@ -27,7 +27,7 @@ public class DetailGrid : FrameworkElement {
     public bool ScrollOnly, FailScroll, RawOnly, Empty, NoAnchor, IndexedVisible, PointOnly, PointConnected, Ready = true;
     public bool AutoScrollNull, DelayedIndex, ZeroCount, InteriorOnly, StalePage;
     public bool AccessibilityTest, ScreenReaderRequired, AccessibilityFault;
-    public bool PhaseOne;
+    public bool PhaseOne, PartialPeers;
     public Action OnIdentityRead;
     public int RequestedRow = -1, PonRow = -1;
     public int IndexedRow = -1;
@@ -166,12 +166,12 @@ public class CellPeer : FrameworkElementAutomationPeer, IValueProvider {
         var point = grid.PointToScreen(new Point(col == 0 ? 0 : grid.ActualWidth * 0.35, (row - grid.Start) * grid.ActualHeight / 30));
         return new Rect(point.X, point.Y, grid.ActualWidth * (col == 0 ? 0.35 : 0.65), grid.ActualHeight / 30);
     }
-    protected override bool IsControlElementCore() { return !grid.RawOnly; }
-    protected override bool IsContentElementCore() { return !grid.RawOnly; }
+    protected override bool IsControlElementCore() { return !grid.RawOnly && !(grid.PartialPeers && row == grid.PonRow); }
+    protected override bool IsContentElementCore() { return !grid.RawOnly && !(grid.PartialPeers && row == grid.PonRow); }
     protected override bool IsEnabledCore() { return true; }
     public override object GetPattern(PatternInterface pattern) { return pattern == PatternInterface.Value ? this : null; }
     public bool IsReadOnly { get { return true; } }
-    public string Value { get { return TextValue; } }
+    public string Value { get { return grid.PartialPeers && row == grid.PonRow ? "" : TextValue; } }
     public void SetValue(string value) { throw new InvalidOperationException("Read only"); }
 }
 public static class ScreenReader {
@@ -198,9 +198,11 @@ public static class Fixture {
         var root = new StackPanel(); window.Content = root;
         DetailGrid grid = null;
         if (role.StartsWith("open")) {
-            var wizard = new View { ProviderClass = "ERxWorkQueueWizardView" }; root.Children.Add(wizard);
-            var page = new View { ProviderClass = "ERxWorkQueueView" }; wizard.Children.Add(page);
+            bool request = mode.StartsWith("mdi-");
+            var wizard = new View { ProviderClass = request ? (mode == "mdi-decoy" ? "RxEntryView" : "ErxRequestView") : "ERxWorkQueueWizardView" }; root.Children.Add(wizard);
+            var page = new View { ProviderClass = request ? "ERxGridView" : "ERxWorkQueueView" }; wizard.Children.Add(page);
             grid = new DetailGrid(folder, role == "open-second" ? "SYNTHETIC-SECOND" : "SYNTHETIC-OPEN", mode != "grid");
+            if (request) grid.ScrollOnly = false;
             grid.FailScroll = mode == "fail"; grid.RawOnly = mode == "raw-delay"; grid.Empty = mode == "empty" || mode == "point-overlay"; grid.NoAnchor = mode == "noanchor";
             if (mode == "zero-count") { grid.ZeroCount = true; grid.Empty = true; }
             grid.IndexedVisible = mode == "indexed-visible"; grid.PointOnly = mode == "point-only" || mode == "point-narrow";
@@ -228,6 +230,12 @@ public static class Fixture {
                 grid.RowCount = 139; grid.Start = 109;
                 grid.AutoScrollNull = mode == "auto-scroll-empty"; grid.Empty = grid.AutoScrollNull;
                 grid.DelayedIndex = mode == "auto-scroll-delayed"; grid.Ready = !grid.DelayedIndex;
+            }
+            if (mode == "opaque-received") {
+                grid.Empty = true;
+                page.Children.Add(TextField("MessageReceivedTextbox", "12/14/2026 14:51:16"));
+                page.Children.Add(TextField("MessageTypeTextbox", "New Prescription Request"));
+                page.Children.Add(TextField("CurrentFolder", "Process - 02"));
             }
             if (mode.StartsWith("phase-")) {
                 grid.PhaseOne = true; grid.ScrollOnly = false; grid.Start = 0; grid.PonRow = mode == "phase-indexed" ? 67 : 10;
@@ -267,7 +275,18 @@ public static class Fixture {
                     };
                 }
             }
-            if (!grid.DelayedIndex) grid.Rendering(); page.Children.Add(grid);
+            if (!grid.DelayedIndex) grid.Rendering();
+            if (mode == "hidden-layout") {
+                grid.PartialPeers = true; grid.ScrollOnly = false; grid.Start = 0; grid.PonRow = 3;
+                var wrapper = new View { ProviderClass = "ContentPresenter", HiddenPage = true };
+                page.Children.Add(wrapper); wrapper.Children.Add(grid);
+                var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(75) };
+                timer.Tick += delegate {
+                    if (!File.Exists(Path.Combine(folder, "next-order"))) return;
+                    grid.Pon = "SYNTHETIC-NEXT"; grid.Peer.Refresh(); timer.Stop();
+                    File.WriteAllText(Path.Combine(folder, "next-ready"), "ready");
+                }; timer.Start();
+            } else page.Children.Add(grid);
             page.Children.Add(TextField("SIG", "OLD OPEN SIG"));
             var stale = new View { ProviderClass = "ERxWorkQueueDirectionsView", HiddenPage = true };
             stale.Children.Add(TextField("PON", "STALE-HIDDEN-PON"));

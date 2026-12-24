@@ -177,7 +177,7 @@ sealed class ScanNode {
     public AutomationElement element;
     public string parentId;
     public int depth;
-    public bool hidden, inOpenErx, inTriage;
+    public bool throughLayout, inOpenErx, inTriage, requestParent, requestGridParent;
 }
 sealed class ObservationNode {
     public AutomationElement element, firstSibling;
@@ -265,6 +265,21 @@ public static class FrameworkDesktop {
         return new[] { "ERxWorkQueueWizardView", "ERxWorkQueueView" }.Contains(control.className)
             || control.automationId == "ERxWorkQueueWizardView";
     }
+    // Some WPF layout peers report offscreen even while their children are on screen.
+    // Only unnamed layout containers are transparent. A hidden wizard page, editor,
+    // triage view or grid remains a boundary even if a child claims to be visible.
+    static bool TransparentLayout(ControlInfo item) {
+        if (!item.offscreen || !item.enabled || Trim(item.automationId) != "" || Trim(item.name) != "") return false;
+        return (item.type == "ControlType.Pane" || item.type == "ControlType.Group" || item.type == "ControlType.Custom") &&
+            (item.className == "Grid" || item.className == "StackPanel" || item.className == "Border" ||
+             item.className == "ContentPresenter" || item.className == "LayoutControl");
+    }
+    static bool DetailGrid(ControlInfo item) {
+        return item.type == "ControlType.DataGrid" && item.automationId == "ERxGrid";
+    }
+    static bool VisibleClass(ControlInfo item, string name) {
+        return !item.offscreen && item.enabled && item.className == name;
+    }
     static bool FrameworkProcess(Process process, string testProcess) {
         return process.SessionId == Process.GetCurrentProcess().SessionId && (testProcess == null
             ? new[] { "FrameworkLTC", "SoftWriters.FrameworkLtc" }.Contains(process.ProcessName, StringComparer.OrdinalIgnoreCase)
@@ -288,7 +303,7 @@ public static class FrameworkDesktop {
         try { int handle = root.Current.NativeWindowHandle; return order.ContainsKey(handle) ? order[handle] : Int32.MaxValue; }
         catch { return Int32.MaxValue; }
     }
-    static DesktopSnapshot Scan(string testProcess, bool expandGrids = false, bool positionReview = false, EntryWindow entry = null, bool inspectPatterns = false, bool noActivation = false) {
+    static DesktopSnapshot Scan(string testProcess, bool expandGrids = false, bool positionReview = false, EntryWindow entry = null, bool inspectPatterns = false, bool noActivation = false, bool detectLayout = false, bool preferReceived = false) {
         var result = new DesktopSnapshot { scanMode = entry == null ? "discover-entry" : "remembered-entry", entryWindow = entry };
         var processes = new Dictionary<int, Process>();
         AutomationElement[] roots;
@@ -337,18 +352,28 @@ public static class FrameworkDesktop {
                     // Do not traverse password controls or their children.
                     if (item == null) continue;
                     item.parentId = next.parentId; item.depth = next.depth;
-                    item.hidden = next.hidden || item.offscreen;
-                    item.inTriage = next.inTriage || item.className == "ERxTriageManagerView";
-                    item.inOpenErx = !item.inTriage && (next.inOpenErx || (!item.hidden && item.enabled && OpenView(item)));
+                    item.hidden = item.offscreen;
+                    if (next.throughLayout) item.writable = false;
+                    item.inTriage = next.inTriage || item.className == "ERxTriageManagerView" || item.automationId == "ERxTriageManagerView";
+                    // The MDI Rx Entry screen hosts its read-only details beside the prescription editor.
+                    // Only the grid inside ErxRequestView > ERxGridView is order evidence.
+                    bool requestGrid = next.requestGridParent && DetailGrid(item);
+                    item.inOpenErx = !item.inTriage && (next.inOpenErx || (!item.hidden && item.enabled && (OpenView(item) || requestGrid)));
                     if (item.inOpenErx && !item.hidden) window.openErx = true;
                     window.controls.Add(item);
-                    if (item.hidden) continue;
+                    bool layout = detectLayout && next.inOpenErx && !item.inTriage && TransparentLayout(item);
+                    if (item.hidden && !layout) continue;
+                    // ERxGrid is the read-only Title/Value table. Its bulk reader
+                    // below owns its cells. Avoid a second, per-property UIA walk.
+                    if (detectLayout && !inspectPatterns && item.inOpenErx && item.enabled &&
+                        DetailGrid(item)) continue;
                     var child = TreeWalker.ControlViewWalker.GetFirstChild(next.element);
                     if (next.depth >= 24 && child != null) { window.incomplete = true; continue; }
                     int siblings = 0;
                     while (child != null) {
                         if (++siblings > 1800) { window.incomplete = true; break; }
-                        pending.Push(new ScanNode { element = child, parentId = item.id, depth = next.depth + 1, hidden = item.hidden, inOpenErx = item.inOpenErx, inTriage = item.inTriage });
+                        pending.Push(new ScanNode { element = child, parentId = item.id, depth = next.depth + 1, throughLayout = next.throughLayout || layout, inOpenErx = item.inOpenErx, inTriage = item.inTriage,
+                            requestParent = VisibleClass(item, "ErxRequestView"), requestGridParent = next.requestParent && VisibleClass(item, "ERxGridView") });
                         child = TreeWalker.ControlViewWalker.GetNextSibling(child);
                     }
                 } catch { window.incomplete = true; }
@@ -364,8 +389,31 @@ public static class FrameworkDesktop {
         // rows and hidden cached wizard pages belong to other orders.
         var budget = Stopwatch.StartNew();
         foreach (var window in result.windows.Where(w => w.openErx)) {
-            foreach (var grid in window.controls.Where(c => c.inOpenErx && !c.hidden && c.enabled && c.type == "ControlType.DataGrid" && c.automationId == "ERxGrid")) {
-                window.grids.Add(ReadGrid(grid, expandGrids, positionReview, budget, window, noActivation));
+            var active = ActiveControls(window);
+            var grids = active.Where(c => c.enabled && DetailGrid(c)).ToArray();
+            var receivedControls = active.Where(c => MatchesName(c, "MessageReceivedTextbox") && Trim(c.value) != "").ToArray();
+            bool fallback = false;
+            if (preferReceived && !positionReview && !window.incomplete && receivedControls.Length > 0 &&
+                grids.Length == 1 && active.Count(c => VisibleClass(c, "ERxWorkQueueView")) == 1) {
+                try {
+                    fallback = QueueField(active, "MessageReceivedTextbox").Length > 0 &&
+                        QueueField(active, "MessageTypeTextbox") == "New Prescription Request" &&
+                        Regex.IsMatch(QueueField(active, "CurrentFolder"), @"^(?:Inbound|Process(?:\s*-\s*[A-Za-z0-9]+)?)$", RegexOptions.IgnoreCase);
+                } catch (InvalidOperationException) { /* missing or conflicting header */ }
+                catch (FormatException) { /* unsupported timestamp */ }
+            }
+            foreach (var grid in grids) {
+                window.grids.Add(ReadGrid(grid, expandGrids, positionReview, budget, window, noActivation, fallback));
+            }
+            if (detectLayout && receivedControls.Length > 0) {
+                try {
+                    if (receivedControls.Any(c => {
+                        var fresh = Read(c.element);
+                        return fresh == null || fresh.offscreen || fresh.id != c.id || fresh.value != c.value;
+                    })) throw new InvalidOperationException();
+                } catch {
+                    throw new InvalidOperationException("The current E-Rx changed during detection. Detect the new order again.");
+                }
             }
         }
         if (result.windows.Count == 0) {
@@ -443,7 +491,8 @@ public static class FrameworkDesktop {
                         if (!cells.ContainsKey(row)) cells[row] = new Dictionary<int, string>();
                         if (!cells[row].ContainsKey(col) || automationId == "Title" || automationId == "Value") {
                             var value = Cached(element, ValuePattern.ValueProperty);
-                            cells[row][col] = value != null ? Trim(Text(value)) : match.Success ? Trim(match.Groups[3].Value) : Trim(name);
+                            var cellValue = Trim(Text(value));
+                            cells[row][col] = cellValue.Length > 0 ? cellValue : match.Success ? Trim(match.Groups[3].Value) : value == null ? Trim(name) : "";
                         }
                     }
                 }
@@ -465,7 +514,11 @@ public static class FrameworkDesktop {
         for (int attempt = 0; attempt < (retry ? 3 : 1) && budget.ElapsedMilliseconds < deadline; attempt++) {
             if (attempt > 0) Pause(budget, deadline, 400);
             rows = VisibleRows(grid, info, stage, false, attempt, budget, deadline);
-            if (rows.Count == 0 && budget.ElapsedMilliseconds < deadline) rows = VisibleRows(grid, info, stage, true, attempt, budget, deadline);
+            if ((rows.Count == 0 || (stage == "initial" && !HasPon(info))) && budget.ElapsedMilliseconds < deadline) {
+                // A partially populated control view can omit just the PON row.
+                var rawRows = VisibleRows(grid, info, stage, true, attempt, budget, deadline);
+                if (rawRows.Count > 0) rows = rawRows;
+            }
             if (scroll != null) foreach (var viewport in info.viewports.Where(v => v.stage == stage && v.attempt == attempt)) {
                 try { viewport.verticalPercent = scroll.Current.VerticalScrollPercent; } catch { }
             }
@@ -690,11 +743,12 @@ public static class FrameworkDesktop {
             new PropertyCondition(AutomationElement.AutomationIdProperty, "ERxGrid"),
             new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.DataGrid)));
         foreach (AutomationElement candidate in candidates) {
-            var next = candidate; bool open = false, reachedRoot = false;
+            var next = candidate; bool open = false, reachedRoot = false, requestGridView = false;
             for (int depth = 0; next != null && depth < 32; depth++) {
                 var item = Read(next);
-                if (item == null || item.offscreen || !item.enabled || next.Current.ProcessId != window.pid || item.className == "ERxTriageManagerView") break;
-                open |= OpenView(item);
+                if (item == null || (item.offscreen && !TransparentLayout(item)) || !item.enabled || next.Current.ProcessId != window.pid || item.className == "ERxTriageManagerView" || item.automationId == "ERxTriageManagerView") break;
+                if (depth == 1) requestGridView = VisibleClass(item, "ERxGridView");
+                open |= OpenView(item) || (depth == 2 && requestGridView && VisibleClass(item, "ErxRequestView"));
                 if (item.id == window.id) { reachedRoot = true; break; }
                 next = TreeWalker.ControlViewWalker.GetParent(next);
             }
@@ -703,13 +757,14 @@ public static class FrameworkDesktop {
         if (matches.Count != 1) throw new InvalidOperationException("Recovery found " + matches.Count + " visible E-Rx detail grids in the entry window. Keep only the intended detail screen open.");
         return matches[0];
     }
-    static GridInfo ReadGrid(ControlInfo control, bool expand, bool positionReview, Stopwatch budget, WindowInfo window, bool noActivation) {
+    static GridInfo ReadGrid(ControlInfo control, bool expand, bool positionReview, Stopwatch budget, WindowInfo window, bool noActivation, bool fallback) {
         var info = new GridInfo { id = control.id, expanded = expand };
         ScrollPattern scroll = null;
         AccessibilityLease lease = null;
         // A one-shot request must never take focus back from a technician.
         // Keep bounded grid discovery but skip activation and focus recovery.
         int handle = window.handle;
+        bool receivedOnly = false;
         if (noActivation) info.activation = "suppressed";
         int readDeadline = Math.Min(26000, (int)budget.ElapsedMilliseconds + 22000);
         int reviewDeadline = Math.Min(34000, readDeadline + 8000);
@@ -721,6 +776,13 @@ public static class FrameworkDesktop {
             scroll = GridScroll(control.element);
             CaptureRows(control.element, info, scroll, "initial", budget, readDeadline, expand); info.initialRows = info.rows.Count;
             if (!expand) return info;
+            if (fallback && info.initialRows == 0 && info.columnCount == 2) {
+                // Opaque provider with a usable current queue header. Start the
+                // read-only time lookup now. Explicit window selection retains
+                // the full PON recovery, as does the one-shot processing path.
+                receivedOnly = true;
+                return info;
+            }
             if (!noActivation && info.initialRows == 0 && info.rowCount > 0 && info.columnCount == 2) {
                 // Only an empty provider needs this fallback; normal fast scans
                 // don't change accessibility settings or start an extra process.
@@ -830,7 +892,7 @@ public static class FrameworkDesktop {
             info.ponFound = HasPon(info);
             info.ponCandidates = info.rows.Where(r => PonTitle(r.title)).Select(r => (object)new { index = r.index, title = r.title, value = r.value,
                 accepted = ValidPon(r.value), reason = ValidPon(r.value) ? "accepted" : String.IsNullOrWhiteSpace(r.value) ? "empty-value" : "unsupported-identifier-format" }).ToList();
-            info.stopReason = info.ponFound ? "pon-found" : !expand ? "not-expanded" : info.complete ? "all-rows-read-no-pon" : "provider-or-scan-limit";
+            info.stopReason = receivedOnly ? "received-time-lookup" : info.ponFound ? "pon-found" : !expand ? "not-expanded" : info.complete ? "all-rows-read-no-pon" : "provider-or-scan-limit";
             if (expand && !info.ponFound && !info.complete) info.issues.Add("PON not found. Read " + info.rows.Count + " of " + info.rowCount + " advertised detail rows; see viewport samples, null-cell counts and provider errors.");
             info.rows = info.rows.OrderBy(r => r.index).ToList();
         }
@@ -1069,7 +1131,7 @@ public static class FrameworkDesktop {
         if (pons.Length > 1) warnings.Add("Multiple PONs detected: " + String.Join(", ", pons) + ". Match the intended order before sending.");
         if (snapshot.windows.Any(w => w.incomplete)) warnings.Add("Some Framework controls could not be read. Verify the destination in Framework.");
         if (open.Any(w => w.grids.Any(g => g.expanded && !g.ponFound && !g.complete))) warnings.Add("The PON could not be read from an open E-Rx detail grid. Export desktop diagnostics if the order is missing.");
-        if (open.Any(w => w.grids.Any(g => g.expanded && g.rows.Count == 0 && g.rowCount > 0))) warnings.Add("The entry window was found, but Framework is not exposing its E-Rx cells after automatic recovery. Close and reopen the E-Rx detail screen in that same entry window, then detect again. If it persists, download the PON detection report.");
+        if (open.Any(w => w.grids.Any(g => g.expanded && g.stopReason != "received-time-lookup" && g.rows.Count == 0 && g.rowCount > 0))) warnings.Add("The entry window was found, but Framework is not exposing its E-Rx cells after automatic recovery. Close and reopen the E-Rx detail screen in that same entry window, then detect again. If it persists, download the PON detection report.");
         if (open.Any(w => w.grids.Any(g => g.accessibility.cleanup == "restore-failed" || g.accessibility.cleanup == "guardian-pending"))) warnings.Add("The temporary accessibility setting's restoration could not be confirmed. Export desktop diagnostics.");
         var positions = open.SelectMany(w => w.grids).Where(g => g.expanded).Select(g => g.reviewPosition).ToArray();
         string viewportStatus = positions.Contains("rxfill-visible") ? "Framework details left at RxFill Indicator / All Fill Statuses. Check the SIG and administration times there."
@@ -1107,9 +1169,17 @@ public static class FrameworkDesktop {
         throw new Exception("The focused Framework window could not be identified. Choose it again.");
     }
     static object ChooseEntryWindow(string testProcess, bool positionReview, bool armQueue) {
-        System.Threading.Thread.Sleep(8000);
-        var entry = FocusedWindow(AutomationElement.FocusedElement, testProcess);
-        var snapshot = Scan(testProcess, true, positionReview, entry, false, armQueue); snapshot.scanMode = "chosen-entry";
+        var watch = Stopwatch.StartNew();
+        EntryWindow entry = null;
+        while (watch.ElapsedMilliseconds < 8000) {
+            try {
+                var candidate = FocusedWindow(AutomationElement.FocusedElement, testProcess);
+                if (GetForegroundWindow() == new IntPtr(candidate.handle)) { entry = candidate; break; }
+            } catch (Exception) { /* The browser can still have focus while the technician selects Framework. */ }
+            Pause(watch, 8000, 120);
+        }
+        if (entry == null) throw new Exception("Click inside the Framework entry window and choose it again.");
+        var snapshot = Scan(testProcess, true, positionReview, entry, false, armQueue, true); snapshot.scanMode = "chosen-entry";
         return Detect(snapshot, null, null, armQueue, testProcess);
     }
     static object ChooseTarget(string field, string testProcess) {
@@ -2564,7 +2634,7 @@ public static class FrameworkDesktop {
                 entry = new EntryWindow { pid = Convert.ToInt32(destination["pid"]), started = Text(destination["started"]),
                     id = Text(destination["window"]), handle = Convert.ToInt32(destination["handle"]) };
             }
-            var snapshot = Scan(testProcess, action == "detect" || action == "inspect", positionReview, entry, action == "inspect");
+            var snapshot = Scan(testProcess, action == "detect" || action == "inspect", positionReview, entry, action == "inspect", false, action == "detect" || action == "inspect", action == "detect" && !(input.ContainsKey("armQueue") && Object.Equals(input["armQueue"], true)));
             object result = action == "detect" ? Detect(snapshot, null, null, testProcess != null && input.ContainsKey("armQueue") && Object.Equals(input["armQueue"], true), testProcess) : action == "inspect" ? (object)new { ok = true, diagnostics = snapshot } : action == "send" ? Send(input, snapshot, testProcess) : throwUnknown();
             Console.WriteLine(Serialize(result)); return 0;
         } catch (Exception error) { Console.WriteLine(Serialize(new { ok = false, uncertain = writeAttempted, error = error.Message })); return 0; }

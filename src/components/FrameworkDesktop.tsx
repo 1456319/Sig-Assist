@@ -70,14 +70,14 @@ export function FrameworkDetect({
         const fallbackHold = receivedTimeFallbackHold(result.erxContext);
         let message = 'No open E-Rx with a readable PON was found. Open the E-Rx wizard and detect again, or use the search below.';
         if (result.pon) {
-          message = `Detected PON ${result.pon}. Select the matching E-Rx below.`;
+          message = `Detected PON ${result.pon}. Checking Iguana for the matching E-Rx.`;
         } else if (result.pons?.length) {
           message = `${result.pons.length} PONs detected. Choose which one to find; sending remains available after review.`;
         } else if (fallbackHold) {
           message = fallbackHold;
         } else if (result.openErxWindows && result.erxContext?.messageReceived) {
           const { messageReceived, facilityCode } = result.erxContext;
-          message = `The open E-Rx was found, but Framework hid its grid cells. Searching Iguana around Received ${messageReceived}${facilityCode ? ` (${facilityCode})` : ''} instead — choose the matching E-Rx below.`;
+          message = `The open E-Rx was found, but Framework hid its grid cells. Searching Iguana around Received ${messageReceived}${facilityCode ? ` (${facilityCode})` : ''} instead. Choose the matching E-Rx below, or use Choose entry window for a full PON read.`;
         } else if (result.openErxWindows) {
           message = 'The open E-Rx was found, but its PON could not be read. Export desktop diagnostics or use the search below; sending remains available after review.';
         }

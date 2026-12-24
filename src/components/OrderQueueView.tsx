@@ -1,7 +1,7 @@
 import { recordOrderWorkflow } from '../lib/diagnostics/orderWorkflow';
-import type { ReceivedCandidate } from '../lib/iguana/timeWindow';
+import type { LookupCandidate } from '../lib/iguana/timeWindow';
 import { formatIguanaDateForFramework } from '../lib/iguana/types';
-import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { useCallback, useLayoutEffect, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { toast } from 'sonner';
 import { translateFreeTextSig } from '../lib/sigEngine';
 import { cancelOrder, editDraft, orderKey, saveOrder, sourceStamp, type OrderSource, type QueueOrder } from '../lib/orderQueue';
@@ -47,7 +47,18 @@ export function OrderQueueView() {
   const [selectedId, setSelectedId] = useState<string>();
   const [reviseId, setReviseId] = useState<string>();
   const [query, setQuery] = useState('');
-  const [candidates, setCandidates] = useState<ReceivedCandidate[]>();
+  const [candidates, setCandidates] = useState<LookupCandidate[]>();
+  const pendingTranslation = useRef<{ started: number; matches: LookupCandidate[] }>();
+  const [translationTime, setTranslationTime] = useState<{ id: string; revision: number; ms: number }>();
+  const updateCandidates = useCallback((value: LookupCandidate[] | undefined) => {
+    pendingTranslation.current = undefined;
+    setTranslationTime(undefined);
+    setCandidates(value);
+  }, []);
+  const onDetectionMatches = useCallback((started: number, matches: LookupCandidate[], openId?: string) => {
+    pendingTranslation.current = { started, matches };
+    if (openId) setSelectedId(openId);
+  }, []);
   const [desktop, setDesktop] = useState<FrameworkDetection>();
   const [edcs, setEdcs] = useState<EdcSnapshot>();
   const [edcEvidence, setEdcEvidence] = useState<Record<string, EdcDispositionEvidence>>({});
@@ -80,6 +91,15 @@ export function OrderQueueView() {
       traceId
     }, { exclusions });
   }, [selected, selectedDiagnosis, selectedStructuredSig, exclusions]);
+  useLayoutEffect(() => {
+    const attempt = pendingTranslation.current;
+    if (!attempt || !clinicalResult?.primarySig || !selected?.iguana || !attempt.matches.some(match =>
+      match.id === selected.id && match.sender === selected.iguana?.sender && match.messageId === selected.iguana?.messageId)) return;
+    pendingTranslation.current = undefined;
+    const elapsedMs = Math.round(performance.now() - attempt.started);
+    setTranslationTime({ id: selected.id, revision: selected.revision, ms: elapsedMs });
+    traceLogger.log('intake', 'INFO', 'IguanaConnector', 'Time to translation', { elapsedMs });
+  }, [clinicalResult, selected]);
   const structuredSplit = selectedStructuredSig?.relationship === 'AND' && (clinicalResult?.subOrders.length ?? 0) > 1;
   const selectedScaleBudget = selected ? orderScaleBudget(selected, clinicalResult) : undefined;
   const baselineSig = useMemo(() => selectedDirections === undefined ? undefined : getCachedClinicalSig({
@@ -245,7 +265,7 @@ export function OrderQueueView() {
         setOrders([]); setCandidates(undefined); setSelectedId(undefined); setReviseId(undefined); setForm(emptySource);
       }}>Clear orders</button>
     </div>
-    <IguanaConnectorPanel searchQuery={query} edcs={edcs} onCandidatesChange={setCandidates} renderQueueTools={(find, verify) => <>
+    <IguanaConnectorPanel searchQuery={query} edcs={edcs} onCandidatesChange={updateCandidates} onDetectionMatches={onDetectionMatches} renderQueueTools={(find, verify) => <>
       <DocuTrackQueue snapshot={edcs} onCapture={setEdcs} onFind={pon => { setDesktop(undefined); find(pon); }} onVerify={verify} evidence={edcEvidence} onEvidenceChange={setEdcEvidence} />
       {lookupEdc && edcs && <EdcWarning match={lookupEdc} snapshot={edcs} evidence={edcEvidence} />}
     </>}
@@ -259,7 +279,7 @@ export function OrderQueueView() {
         <h3 className="font-semibold">{timeOnly ? 'Nearby times at other facilities' : 'Choose the matching E‑Rx'}</h3>
         <p className="text-xs text-muted-foreground">{filtered.length} {timeOnly ? 'by time only' : 'matching'} · {orders.length} saved orders · {orders.filter(order => status(order) === 'Needs review').length} need review</p>
         {timeOnly && <p className="text-sm font-semibold text-amber-800 dark:text-amber-300">Facility mismatch. Confirm the PON in Framework before choosing.</p>}
-        {!!candidates?.length && !timeOnly && <p className="text-xs">Closest Iguana log times first. Verify the patient, facility and order before choosing.</p>}
+        {candidates?.some(candidate => candidate.logTime) && !timeOnly && <p className="text-xs">Closest Iguana log times first. Verify the patient, facility and order before choosing.</p>}
         <ul className="space-y-2">{filtered.map(({ order, logTime }) => <li key={order.id}><button onClick={() => setSelectedId(order.id)} aria-pressed={selectedId === order.id} className={`w-full text-left rounded-lg border p-3 ${selectedId === order.id ? 'border-primary bg-primary/10' : 'border-border bg-card'}`}>
           <span className="block font-semibold">{order.drug || 'Drug not supplied'}</span>
           <span className="block font-mono font-semibold break-all">{order.pon}</span>
@@ -275,6 +295,7 @@ export function OrderQueueView() {
       </section>
       <section aria-label="Selected order review" className="min-w-0 rounded-lg border border-border bg-card p-4 md:p-5 space-y-4">
         {selected ? <>
+          {translationTime?.id === selected.id && translationTime.revision === selected.revision && <p className="text-xs text-muted-foreground">Time to translation (TTT) · {translationTime.ms} ms</p>}
           <div className="flex justify-between flex-wrap gap-2">
             <h3 className="font-semibold break-all">PON {selected.pon} · revision {selected.revision}</h3>
             <span className="text-sm">{status(selected)}</span>

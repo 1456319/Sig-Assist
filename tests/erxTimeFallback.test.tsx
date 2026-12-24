@@ -19,6 +19,32 @@ beforeEach(() => { localStorage.clear(); });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
 describe('Framework WorkQueueView Received-time fallback', () => {
+  it('displays the single current exact translation and clears it immediately when the next order hides its identity', async () => {
+    let current = 'SYN-A';
+    let queries = 0;
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      const body = url.endsWith('/detect')
+        ? { ok: true, pon: current || null, pons: current ? [current] : [], openErxWindows: 1 }
+        : { ok: true, status: 200, body: attributeExport(++queries === 1 ? [{ payload: newRx({ pon: 'SYN-A' }) }] : []) };
+      return new Response(JSON.stringify(body), { headers: { 'content-type': 'application/json' } });
+    }));
+    render(<Harness />);
+    const detect = screen.getByRole('button', { name: 'Detect open E-Rx' });
+    fireEvent.click(detect);
+    expect(await screen.findByLabelText('Final SIG · editable, uppercase')).toBeTruthy();
+    expect(screen.getByText(/Time to translation.*ms/i)).toBeTruthy();
+    current = '';
+    fireEvent.click(detect);
+    expect(screen.queryByLabelText('Final SIG · editable, uppercase')).toBeNull();
+    await screen.findByText(/its PON could not be read/i);
+    expect(within(screen.getByRole('region', { name: 'Orders' })).queryAllByRole('button')).toHaveLength(0);
+    current = 'SYN-A';
+    fireEvent.click(detect);
+    await screen.findByText(/No matching orders are loaded/i);
+    expect(screen.queryByLabelText('Final SIG · editable, uppercase')).toBeNull();
+    expect(within(screen.getByRole('region', { name: 'Orders' })).queryAllByRole('button')).toHaveLength(0);
+  });
+
   it('parses 24-hour PART_Editor and 12-hour AM/PM Framework timestamps without timezone drift', () => {
     expect(buildReceivedTimeWindow('12/02/2026 04:20:01', 15)).toEqual({
       after: '2026/12/02 04:05:01',
@@ -70,6 +96,18 @@ describe('Framework WorkQueueView Received-time fallback', () => {
       currentFolder: 'Process - 03',
       facilityCode: 'DEMO-SITE',
     });
+  });
+
+  it('reads a visible PART_Editor from its own named header when the wrapper has no value', () => {
+    const controls = [
+      { id: 'header', automationId: 'MessageReceivedTextbox', value: '' },
+      { id: 'editor', parentId: 'header', automationId: 'PART_Editor', value: '12/02/2026 04:20:01' },
+      { id: 'unrelated', parentId: 'other', automationId: 'PART_Editor', value: '12/03/2026 04:20:01' },
+    ].map(control => ({ ...control, inOpenErx: true }));
+    const extract = (list: typeof controls) => extractErxContext({ diagnostics: { windows: [{ openErx: true, controls: list }] } });
+    expect(extract(controls)?.messageReceived).toBe('12/02/2026 04:20:01');
+    expect(extract([...controls, { ...controls[1], id: 'conflict', value: '12/04/2026 04:20:01' }])).toEqual({ ambiguous: true });
+    expect(extract(controls.slice(1))).toBeUndefined();
   });
 
   it('forwards sanitized erxContext through the desktop bridge session', async () => {
@@ -128,6 +166,7 @@ describe('Framework WorkQueueView Received-time fallback', () => {
     expect(screen.queryByLabelText('Final SIG · editable, uppercase')).toBeNull();
     fireEvent.click(within(screen.getByRole('region', { name: 'Orders' })).getByRole('button'));
     expect(await screen.findByLabelText('Final SIG · editable, uppercase')).toBeTruthy();
+    expect(screen.getByText(/Time to translation.*ms/i)).toBeTruthy();
   });
 
   it('still triggers Received-time fallback when an older connector omits erxContext and returns diagnostics only', async () => {

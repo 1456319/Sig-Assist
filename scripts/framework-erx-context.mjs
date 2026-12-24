@@ -57,9 +57,13 @@ function textKey(value) {
 
 function visibleValues(controls, targetName) {
   if (!Array.isArray(controls)) return [];
-  return controls.flatMap(control => {
-    if (!control?.inOpenErx || control.hidden || control.offscreen || control.inTriage) return [];
-    if (![control.name, control.automationId].some(key => String(key ?? '').toLowerCase() === targetName.toLowerCase())) return [];
+  const visible = controls.filter(c => c?.inOpenErx && !c.hidden && !c.offscreen && !c.inTriage);
+  const named = control => [control.name, control.automationId].some(key => String(key ?? '').toLowerCase() === targetName.toLowerCase());
+  const headerIds = new Set(visible.filter(named).map(c => c.id).filter(Boolean));
+  return visible.flatMap(control => {
+    // DevExpress can expose the caption on the outer control and the value
+    // exclusively on its immediate editor. Never pair adjacent controls.
+    if (!named(control) && !(control.automationId === 'PART_Editor' && headerIds.has(control.parentId))) return [];
     const value = cleanValue(control.value);
     return value ? [{ value, editor: control.automationId === 'PART_Editor' }] : [];
   });

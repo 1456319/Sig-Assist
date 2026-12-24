@@ -18,11 +18,15 @@ export interface ReceivedTimeWindow {
 }
 
 /** Transient lookup evidence. A time match never authorizes a transfer. */
-export interface ReceivedCandidate {
+export interface LookupCandidate {
   id: string;
   facility: string;
   sender: string;
   messageId: string;
+  logTime?: string;
+}
+
+export interface ReceivedCandidate extends LookupCandidate {
   logTime: string;
   distance: number;
 }
