@@ -5,7 +5,7 @@ import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSy
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { buildInputPaths, getBuildIdentity, verifyPortableBuild } from '../scripts/build-identity.mjs';
-import { bumpPatchVersion, generatedFiles, publishPrototype } from '../scripts/publish-prototype.mjs';
+import { bumpPatchVersion, generatedFiles, prepareAutoVersionBump, publishPrototype } from '../scripts/publish-prototype.mjs';
 
 const folders: string[] = [];
 function temporary() { const p = mkdtempSync(path.join(tmpdir(), 'sig-package-')); folders.push(p); return p; }
@@ -103,6 +103,31 @@ describe('prototype automatic publication', () => {
     writeFileSync(path.join(cwd, 'source.txt'), 'unrelated staged'); git('add', 'source.txt');
     expect(() => publishPrototype({ cwd, sourceSha })).toThrow(/unrelated staged/);
     expect(git('rev-parse', 'origin/prototype')).toBe(sourceSha);
+  });
+  it('auto-bumps package.json and package-lock.json when buildId changes without a manual version bump', () => {
+    const { cwd, git } = repository('Prototype-FullAuto');
+    writeFileSync(path.join(cwd, 'package.json'), '{\n  "name": "test",\n  "version": "0.1.44"\n}\n');
+    writeFileSync(path.join(cwd, 'package-lock.json'), JSON.stringify({ name: 'test', version: '0.1.44', lockfileVersion: 3, packages: { '': { name: 'test', version: '0.1.44' } } }, null, 2) + '\n');
+    writeFileSync(path.join(cwd, 'windows-demo/BUILD.json'), JSON.stringify({ schemaVersion: 1, version: '0.1.44', buildId: 'old-build-id' }));
+    git('add', 'package.json', 'package-lock.json', 'windows-demo/BUILD.json');
+    git('commit', '-m', 'Seed build manifest');
+
+    // Simulate a new build with a changed buildId while package.json is still 0.1.44
+    writeFileSync(path.join(cwd, 'windows-demo/BUILD.json'), JSON.stringify({ schemaVersion: 1, version: '0.1.44', buildId: 'new-build-id' }));
+    const extra = prepareAutoVersionBump({ cwd });
+    expect(extra).toEqual(['package.json', 'package-lock.json']);
+    expect(JSON.parse(readFileSync(path.join(cwd, 'package.json'), 'utf8')).version).toBe('0.1.45');
+    const lock = JSON.parse(readFileSync(path.join(cwd, 'package-lock.json'), 'utf8'));
+    expect(lock.version).toBe('0.1.45');
+    expect(lock.packages[''].version).toBe('0.1.45');
+  });
+  it('does not auto-bump when buildId is unchanged or version was already bumped manually', () => {
+    const { cwd, git } = repository('Prototype-FullAuto');
+    writeFileSync(path.join(cwd, 'package.json'), '{\n  "name": "test",\n  "version": "0.1.44"\n}\n');
+    writeFileSync(path.join(cwd, 'windows-demo/BUILD.json'), JSON.stringify({ schemaVersion: 1, version: '0.1.44', buildId: 'same-id' }));
+    git('add', 'package.json', 'windows-demo/BUILD.json');
+    git('commit', '-m', 'Seed build manifest');
+    expect(prepareAutoVersionBump({ cwd })).toEqual([]);
   });
   it('rejects unsupported target branches', () => {
     const { cwd, sourceSha } = repository();
