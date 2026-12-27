@@ -454,3 +454,69 @@ it('rebinds on Detect before the next poll and exports only the current listener
   }
   expect(output).not.toContain('PRIVATE-HTTP');
 });
+
+it('distinguishes duplicate starts from new recording sessions', async () => {
+  const journal = createPilotJournal({ baseDir: await root(), sync: false });
+  const first = await journal.start({});
+  expect(first.created).toBe(true);
+  expect(await journal.start({})).toMatchObject({ created: false, sessionId: first.sessionId });
+  await journal.stop();
+});
+
+// FullAuto RC-04 / LJ-01..04. Hold an observation before it enters the
+// journal's own queue, where serialization of journal calls alone cannot help.
+it('drains pending writes before acknowledging a restart and retires both intervals', async () => {
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+  const journal = createPilotJournal({ baseDir: await root(), sync: false });
+  const persist = journal.workflow;
+  let release!: () => void;
+  const blocked = new Promise<void>(resolve => { release = resolve; });
+  journal.workflow = vi.fn(async (frame: unknown, id: string) => {
+    await blocked;
+    return persist(frame, id);
+  });
+  const unsubscribed = vi.fn();
+  const desktop = Object.assign(async () => ({ ok: true, code: 'OK', view: 'directions', fields: {} }),
+    { observationBinding: () => ({ pid: 123, started: '1', id: 'root', handle: 456 }) });
+  const server: Server = createBridge({ journal, desktop, observationIntervalMs: 60000,
+    observerOptions: { settleMs: 0, subscribeNative: async () => unsubscribed } });
+  servers.push(server);
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+  const base = 'http://127.0.0.1:' + (server.address() as { port: number }).port;
+  const post = async (action: string) => {
+    const response = await fetch(base + '/connector/pilot/' + action, {
+      method: 'POST', headers: { 'Content-Type': 'application/json', Origin: base }, body: '{}',
+    });
+    expect(response.status).toBe(200);
+    return response.json();
+  };
+  try {
+    const first = await post('start');
+    await vi.waitFor(() => expect(journal.workflow).toHaveBeenCalledOnce());
+    const stopping = post('stop');
+    await vi.waitFor(() => expect(unsubscribed).toHaveBeenCalledOnce());
+    // Wait for the second HTTP request to be parsed before unblocking the writer.
+    const received = new Promise<void>(resolve => server.once('request', request => request.once('end', resolve)));
+    const restarting = post('start');
+    await received;
+    await new Promise(resolve => setImmediate(resolve));
+    release();
+    const [old, current] = await Promise.all([stopping, restarting]);
+    expect(old).toMatchObject({ active: false, sessionId: first.sessionId, observationEvents: 1 });
+    expect(current.sessionId).not.toBe(first.sessionId);
+    expect(current).toMatchObject({ active: true, created: true });
+    expect(await post('start')).toMatchObject({ sessionId: current.sessionId, created: false });
+    expect(await post('status')).toMatchObject({ active: true, sessionId: current.sessionId });
+    await vi.waitFor(() => expect(journal.status().observationEvents).toBe(1));
+    expect(await post('observations')).toMatchObject({ active: true, sessionId: current.sessionId,
+      frames: [{ id: 1, sessionId: current.sessionId }] });
+    expect(vi.getTimerCount()).toBe(2); // One heartbeat and one fallback poll.
+    await post('stop');
+    expect(vi.getTimerCount()).toBe(0);
+    const rows = await lines(current.directory);
+    expect(rows.filter(row => row.code === 'framework.observation')).toMatchObject([{ sessionId: current.sessionId }]);
+  } finally {
+    release();
+    vi.useRealTimers();
+  }
+});
