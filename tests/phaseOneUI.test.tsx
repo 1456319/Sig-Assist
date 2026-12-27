@@ -242,14 +242,52 @@ describe('Phase 1 intent and changes during verification', () => {
       fireEvent.click(screen.getByRole('button', { name: 'Show E-DC PONs' }));
       await screen.findByText(/1 E-DC documents with a PON/);
     } else if (event === 'cleared orders') {
-      vi.spyOn(window, 'confirm').mockReturnValueOnce(true);
+      const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(true);
       fireEvent.click(screen.getByRole('button', { name: 'Clear orders' }));
-      vi.restoreAllMocks();
+      confirm.mockRestore();
     } else fireEvent.click(screen.getByRole('button', { name: 'Stop intake' }));
     await act(async () => { release(json(checked)); });
     expect(fetcher.mock.calls.some(([url]) => url === advance)).toBe(false);
     expect(screen.getByText(/Phase 1 (hold|stopped)/i, { selector: '[role="status"]' })).toBeTruthy();
   });
+  it.each(['discontinuation', 'cleared orders'])('keeps the click result but stops the handoff for %s during dispatch', async event => {
+    let release!: (value: Response) => void;
+    const fetcher = start({ process: new Promise(resolve => { release = resolve; }) });
+    run();
+    await screen.findByText(/Phase 1: invoking Process Request/);
+    if (event === 'discontinuation') {
+      fireEvent.click(screen.getByRole('button', { name: 'Show E-DC PONs' }));
+      await screen.findByText(/1 E-DC documents with a PON/);
+    } else {
+      const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(true);
+      fireEvent.click(screen.getByRole('button', { name: 'Clear orders' }));
+      confirm.mockRestore();
+    }
+    await act(async () => { release(json({ ...done, destinationEvidence: 'source_matched' })); });
+    expect(screen.getByText(/Framework advanced to Patient Selection.*handoff held/i, { selector: '[role="status"]' })).toBeTruthy();
+    expect(screen.queryByLabelText(/Final SIG · editable/)).toBeNull();
+    expect(fetcher.mock.calls.filter(([url]) => url === advance)).toHaveLength(1);
+  });
+
+  it('keeps local translation available without claiming that a page alone identifies the order', async () => {
+    start();
+    run();
+    await screen.findByText(/Phase 1 complete:.*verify the order in Framework/i, { selector: '[role="status"]' });
+    expect(screen.getByLabelText(/Final SIG · editable/)).toBeTruthy();
+  });
+
+  it.each(['matched', 'wrong order', 'page only', 'old token'])('only presents fresh Directions fields for the verified order (%s)', async mode => {
+    const next = { ok: true, token: mode === 'old token' ? 'token' : 'fresh', pon: mode === 'wrong order' ? 'OTHER' : pon,
+      pons: [pon], fields: { sig: { label: 'SIG', currentValue: 'DUMMY-SIG' } } };
+    const fetcher = start({ process: Promise.resolve(json({ ...done, page: 'directions', next,
+      destinationEvidence: mode === 'page only' ? 'page_only' : 'source_matched' })) });
+    run();
+    await screen.findByText(/Phase 1 complete:.*Directions/, { selector: '[role="status"]' });
+    expect(!!screen.queryByText(/Current Framework SIG: DUMMY-SIG/)).toBe(mode === 'matched');
+    expect((screen.getByRole('button', { name: 'Send approved SIG to Framework' }) as HTMLButtonElement).disabled).toBe(true);
+    expect(fetcher.mock.calls.some(([url]) => url.endsWith('/send'))).toBe(false);
+  });
+
   it('warns when Stop arrives after dispatch and never offers a silent repeat', async () => {
     let release!: (value: Response) => void;
     const fetcher = start({ process: new Promise(resolve => { release = resolve; }) });

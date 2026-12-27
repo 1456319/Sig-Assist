@@ -391,8 +391,28 @@ export function createDesktopSession({ run = runDesktopHelper, now = Date.now } 
           if (result?.ok === false && result.attempted === false && !result.uncertain)
             return { ...held, code: result.code === 'HELPER_CHANGED' ? result.code : held.code };
           if (result?.ok === true && result.attempted === true && result.verified === true && !result.uncertain &&
-              ['patient_selection','patient_orders','product_selection','generic_substitution','biosimilar_substitution','house_stock','directions'].includes(result.page))
-            return { ok: true, attempted: true, verified: true, code: 'ADVANCED', page: result.page };
+              ['patient_selection','patient_orders','product_selection','generic_substitution','biosimilar_substitution','house_stock','directions'].includes(result.page)) {
+            const destinationEvidence = result.destinationEvidence === 'source_matched' ? 'source_matched' : 'page_only';
+            const advanced = { ok: true, attempted: true, verified: true, code: 'ADVANCED', page: result.page, destinationEvidence };
+            // Never recycle the queue token or forward native selectors. Only
+            // stable Directions fields get a new, unarmed review binding.
+            if (result.page === 'directions' && destinationEvidence === 'source_matched' &&
+                typeof result.destinationPage === 'string' && result.destinationPage &&
+                typeof result.destinationGrid === 'string' && result.destinationGrid) {
+              const fields = {};
+              for (const role of ['sig', 'times']) {
+                const item = result.fields?.[role];
+                if (item && typeof item.id === 'string' && item.id && item.manual === false &&
+                    typeof item.value === 'string' && typeof item.label === 'string' &&
+                    item.pid === entryWindow.pid && item.started === entryWindow.started &&
+                    item.window === entryWindow.id && item.handle === entryWindow.handle) fields[role] = item;
+              }
+              if (Object.keys(fields).length) advanced.next = remember({ ok: true, entryWindow,
+                pon: q.pon, pons: [q.pon], fields, phaseOneSource: q,
+                destinationPage: result.destinationPage, destinationGrid: result.destinationGrid });
+            }
+            return advanced;
+          }
           return uncertain;
         } catch { return uncertain; }
       }
@@ -422,7 +442,15 @@ export function createDesktopSession({ run = runDesktopHelper, now = Date.now } 
         if (!result.detected?.ok || !exactSendPon(result.detected, body.pon)) {
           return { ok: false, uncertain: true, error: 'The destination order could not be confirmed after entry. Inspect Framework before retrying.' };
         }
-        return { ok: true, verified: true, field: body.field, warnings: result.warnings ?? [], next: remember(result.detected) };
+        // Preserve source checks for a follow-up approved transfer (e.g.
+        // administration times). A fresh scan must not widen this mapping.
+        const { phaseOneSource, destinationPage, destinationGrid } = bound.detected;
+        const next = phaseOneSource ? {
+          ok: true, pon: body.pon, pons: [body.pon], entryWindow, phaseOneSource, destinationPage, destinationGrid,
+          fields: Object.fromEntries(Object.entries(bound.detected.fields).filter(([role, item]) =>
+            result.detected.fields?.[role]?.id === item.id).map(([role]) => [role, result.detected.fields[role]])),
+        } : result.detected;
+        return { ok: true, verified: true, field: body.field, warnings: result.warnings ?? [], next: remember(next) };
       }
       return { ...result, ok: false };
     } catch (error) { return { ok: false, uncertain: writeStarted, error: error.message }; }

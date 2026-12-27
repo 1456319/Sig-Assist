@@ -1048,8 +1048,37 @@ public static class FrameworkDesktop {
         }
         return true;
     }
-    static string AdvancedPage(EntryWindow entry, string testProcess, QueueBinding expected, out string pageId) {
-        pageId = null;
+    // A stable wizard page proves navigation only. For field discovery require
+    // all three source rows together *inside the successor*, never in a
+    // retained Work Queue shell. Reuse the two existing scans without scrolling.
+    sealed class DestinationRead {
+        public string page, grid;
+        public Dictionary<string, object> fields = new Dictionary<string, object>();
+    }
+    static DestinationRead ReadDestination(WindowInfo window, ControlInfo page, QueueBinding expected) {
+        var result = new DestinationRead { page = page.id };
+        if (window.grids.Count != 1) return result;
+        var active = ActiveControls(window);
+        var nodes = active.ToDictionary(c => c.id);
+        var grid = window.grids[0];
+        ControlInfo table;
+        if (grid.columnCount != 2 || !nodes.TryGetValue(grid.id, out table) || !QueueChild(table, page.id, nodes) ||
+            grid.rows.Count(r => PonTitle(r.title)) != 1 ||
+            grid.rows.Count(r => Trim(r.title) == "Message ID") != 1 ||
+            grid.rows.Count(r => Trim(r.title) == "Sender ID") != 1 ||
+            ContradictsQueue(window, expected)) return result;
+        result.grid = grid.id;
+        if (WorkflowPage(page.automationId, "", page.className) != "directions") return result;
+        foreach (string role in new[] { "sig", "times" }) {
+            var matches = active.Where(c => Field(c, role)).ToArray();
+            if (matches.Length == 1 && QueueChild(matches[0], page.id, nodes) &&
+                SendScopeId(window, matches[0], expected.pon) != null)
+                result.fields[role] = FieldInfo(window, matches[0], false);
+        }
+        return result;
+    }
+    static string AdvancedPage(EntryWindow entry, string testProcess, QueueBinding expected, out DestinationRead read) {
+        read = null;
         if (!QueueUnobstructed(entry, testProcess)) return null;
         var window = Scan(testProcess, false, false, entry).windows.Single();
         if (window.incomplete || !window.openErx || QueueBlocked(window) || ContradictsQueue(window, expected)) return null;
@@ -1063,7 +1092,7 @@ public static class FrameworkDesktop {
         pages = pages.Where(c => c.id != expected.page).ToArray();
         if (pages.Length != 1 || !pages[0].enabled || !WorkflowWithin(pages[0].element, expected.wizard, entry)) return "";
         var next = WorkflowPage(pages[0].automationId, "", pages[0].className);
-        pageId = pages[0].id;
+        read = ReadDestination(window, pages[0], expected);
         if (new[] { "patient_selection", "patient_orders", "product_selection", "generic_substitution",
             "biosimilar_substitution", "house_stock", "directions" }.Contains(next) && QueueUnobstructed(entry, testProcess)) return next;
         return "";
@@ -1110,11 +1139,23 @@ public static class FrameworkDesktop {
             var wait = Stopwatch.StartNew();
             while (wait.ElapsedMilliseconds < 5000) {
                 Thread.Sleep(200);
-                string firstId, secondId;
-                var next = AdvancedPage(entry, testProcess, expected, out firstId);
+                DestinationRead first, second;
+                var next = AdvancedPage(entry, testProcess, expected, out first);
                 if (next == null) return uncertain;
-                if (next != "" && next == AdvancedPage(entry, testProcess, expected, out secondId) && firstId == secondId)
-                    return new { ok = true, attempted = true, verified = true, code = "ADVANCED", page = next };
+                if (next == "") continue;
+                var confirmation = AdvancedPage(entry, testProcess, expected, out second);
+                if (confirmation == null) return uncertain;
+                if (next == confirmation && first.page == second.page) {
+                    bool matched = first.grid != null && first.grid == second.grid;
+                    // Never return a replacement mapping for a moving or edited field.
+                    var fields = new Dictionary<string, object>();
+                    if (matched) foreach (var pair in second.fields)
+                        if (first.fields.ContainsKey(pair.Key) && Serialize(first.fields[pair.Key]) == Serialize(pair.Value))
+                            fields[pair.Key] = pair.Value;
+                    return new { ok = true, attempted = true, verified = true, code = "ADVANCED", page = next,
+                        destinationEvidence = matched ? "source_matched" : "page_only",
+                        destinationPage = second.page, destinationGrid = second.grid, fields };
+                }
             }
             return uncertain;
         } catch { if (writeAttempted) return uncertain; return held; }
@@ -1355,6 +1396,20 @@ public static class FrameworkDesktop {
             .Where(value => value != "").Distinct(StringComparer.Ordinal).ToArray();
         return pons.Length == 1 && pons[0] == pon ? scope.id : null;
     }
+    // A later technician-approved transfer must still refer to the same
+    // wizard, Directions page, source grid and editor as the automated read.
+    static bool SameDestination(Dictionary<string, object> expected, WindowInfo window, string field, string id) {
+        if (!expected.ContainsKey("phaseOneSource")) return true;
+        var source = Json.Deserialize<QueueBinding>(Serialize(expected["phaseOneSource"]));
+        var active = ActiveControls(window);
+        if (window.incomplete || QueueBlocked(window) || active.Single(QueueWizard).id != source.wizard) return false;
+        var page = active.Single(c => c.id == Text(expected["destinationPage"]) && c.enabled &&
+            WorkflowPage(c.automationId, "", c.className) == "directions");
+        if (!QueueChild(page, source.wizard, active.ToDictionary(c => c.id))) return false;
+        var read = ReadDestination(window, page, source);
+        return read.grid != null && read.grid == Text(expected["destinationGrid"]) && read.fields.ContainsKey(field) &&
+            active.Single(c => Field(c, field)).id == id;
+    }
     static object Send(Dictionary<string, object> input, DesktopSnapshot snapshot, string testProcess) {
         var expected = Map(input["expected"]);
         string field = Text(input["field"]), value = Text(input["value"]), pon = Text(input["pon"]);
@@ -1377,6 +1432,8 @@ public static class FrameworkDesktop {
         string scopeId = SendScopeId(window, control, pon);
         if (scopeId == null || Text(current["pon"]) != pon)
             throw new Exception("The destination PON changed or could not be verified. Detect the order again or enter the reviewed text manually.");
+        if (!SameDestination(expected, window, field, control.id))
+            throw new Exception("The Directions source or field changed. Detect the order again before sending.");
         if (fresh.value != Text(info["value"])) throw new Exception("The destination text changed since it was identified. Review the current Framework text before sending.");
         foreach (object warning in (System.Collections.IEnumerable)current["warnings"]) warnings.Add(Text(warning));
         writeAttempted = true;
@@ -1388,7 +1445,7 @@ public static class FrameworkDesktop {
         var afterWindow = refreshed.windows.SingleOrDefault();
         var afterTarget = afterWindow == null ? null : afterWindow.controls.SingleOrDefault(item => item.id == fresh.id);
         var detected = Map(Json.DeserializeObject(Serialize(Detect(refreshed, fresh.id, field))));
-        if (afterTarget == null || afterTarget.value != value || SendScopeId(afterWindow, afterTarget, pon) != scopeId
+        if (afterTarget == null || !SameDestination(expected, afterWindow, field, fresh.id) || afterTarget.value != value || SendScopeId(afterWindow, afterTarget, pon) != scopeId
             || !detected.ContainsKey("pon") || Text(detected["pon"]) != pon)
             return new { ok = false, uncertain = true, error = "A write was attempted but the destination order could not be reverified. Inspect Framework before sending again." };
         return new { ok = true, verified = true, field = field, warnings = warnings, detected = detected };

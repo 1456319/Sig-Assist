@@ -30,6 +30,33 @@ describe('one foreground queue transition', () => {
     expect((await advance(initial.token)).attempted).toBe(false);
     expect(run).toHaveBeenCalledTimes(2);
   });
+  it.each(['source_matched', 'page_only', 'PRIVATE-CANARY', undefined])('limits destination evidence to confirmed source matches or page only (%s)', async evidence => {
+    const { desktop, advance } = harness(async () => ({ ...success, destinationEvidence: evidence, fields: { drug: 'PRIVATE-CANARY' } }));
+    const { token } = await desktop('detect', arm);
+    desktop.noteQuery(token, body.pon, 'query');
+    const result = await advance(token);
+    expect(result.destinationEvidence).toBe(evidence === 'source_matched' ? evidence : 'page_only');
+    expect(JSON.stringify(result)).not.toContain('PRIVATE-CANARY');
+  });
+  it.each(['matched', 'page only', 'other window', 'other page'])('issues a separate unarmed Directions binding only for a stable source (%s)', async mode => {
+    const sig = { pid: entryWindow.pid, window: entryWindow.id, handle: mode === 'other window' ? 77 : entryWindow.handle,
+      started: entryWindow.started, manual: false, label: 'SIG', value: 'SYN', id: 'private-editor' };
+    const { desktop, advance, run } = harness(async () => ({ ...success, page: mode === 'other page' ? 'patient_orders' : 'directions',
+      destinationEvidence: mode === 'page only' ? 'page_only' : 'source_matched',
+      destinationPage: 'private-page', destinationGrid: 'private-grid', fields: { sig, unsafe: sig } }));
+    const { token } = await desktop('detect', arm);
+    desktop.noteQuery(token, body.pon, 'query');
+    const result = await advance(token);
+    expect(JSON.stringify(result)).not.toContain('private-');
+    expect(run).toHaveBeenCalledTimes(2);
+    if (mode !== 'matched') { expect(result.next).toBeUndefined(); return; }
+    expect(result.next.token).not.toBe(token);
+    expect(result.next.fields).toEqual({ sig: { label: 'SIG', currentValue: 'SYN' } });
+    expect(desktop.noteQuery(result.next.token, body.pon, 'another')).toBeUndefined();
+    expect((await advance(token)).attempted).toBe(false);
+    await desktop('send', { token: result.next.token, approved: true, matched: true, field: 'sig', value: 'REVIEWED', pon: body.pon });
+    expect(run.mock.calls[2][0]).toMatchObject({ action: 'send', expected: { phaseOneSource: queueBinding, fields: { sig } } });
+  });
   it.each(['plain','expired','no-query','other-query','other-message','other-sender','other-site','identity','stale','other-pon','unapproved'])('holds %s', async kind => {
     const { desktop, run, advance, expire } = harness();
     const { token } = await desktop('detect', kind === 'plain' ? {} : arm);

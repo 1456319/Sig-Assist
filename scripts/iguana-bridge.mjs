@@ -792,10 +792,56 @@ export function createBridge({ htmlPath = defaultHtmlPath(), fetchImpl = fetch, 
   let generation = 0;
   // TEMPORARY_INTENSIFIED_LOGGING_REMOVAL_PRIORITY_HIGH: opt-in local journal.
   let observationTimer;
-  const journalRecord = (code, fields) => { void journal.record(code, fields).catch(() => {}); };
+  // Bind request metadata before the first asynchronous read. A request
+  // begun outside recording (or in a retired session) cannot populate a new one.
+  function requestRecorder() {
+    const { active, sessionId } = journal.status();
+    return (code, fields) => {
+      if (active && sessionId) void journal.record(code, fields, sessionId).catch(() => {});
+    };
+  }
   const observer = createWorkflowObserver({ ...observerOptions, desktop, fallbackMs: observationIntervalMs,
     retainFrames: () => journal.status().recordingMode !== 'deidentified',
     onRecord: (frame, sessionId) => journal.workflow(frame, sessionId) });
+  // Journal serialization alone leaves a gap while observer.finish() drains
+  // pending frames. Order the entire lifecycle, including status reads, here.
+  // Frame writes stay on the journal's own queue so finish cannot deadlock.
+  let recorderTail = Promise.resolve();
+  function recorderTransition(operation) {
+    const result = recorderTail.then(operation);
+    recorderTail = result.catch(() => {});
+    return result;
+  }
+  async function stopRecorder(reason) {
+    clearInterval(observationTimer);
+    await observer.finish();
+    return journal.stop(reason);
+  }
+  async function recorderRequest(action, body) {
+    if (action === 'stop') return stopRecorder();
+    if (action === 'status') return journal.status();
+    if (action === 'observations') {
+      const status = journal.status();
+      if (!status.active) observer.stop();
+      // Never replay a previous clinical session's ring to a metadata-only session.
+      if (!status.observeDesktop) return { ok: true, active: false, sessionId: status.sessionId,
+        status: 'DESKTOP_OBSERVATION_OFF', eventSource: 'off', cursor: 0, gaps: 0, dropped: 0, frames: [] };
+      const updates = observer.updates(body.after, body.sessionId);
+      return { ok: true, ...updates, ...(status.recordingMode === 'deidentified' ? { frames: [], gaps: 0 } : {}) };
+    }
+    const page = body.recordingMode === 'deidentified' ? (await portablePage(htmlPath)).profile : undefined;
+    const status = await journal.start({ ...body,
+      ...(page ? { appVersion: page.appVersion, appBuildId: page.buildId } : {}),
+      bridgeBuildId, desktopBuildId: await desktopBuildId() });
+    clearInterval(observationTimer);
+    if (status.active && status.observeDesktop) observer.start(status.sessionId);
+    observationTimer = setInterval(() => {
+      if (!journal.status().active) { clearInterval(observationTimer); observer.stop(); return; }
+      void journal.record('recorder.heartbeat', {}, status.sessionId).catch(() => {});
+    }, observationIntervalMs);
+    observationTimer.unref();
+    return { ...status, selectionRequired: status.observeDesktop && !desktop.observationBinding?.() };
+  }
   const record = (version, result) => {
     if (version === generation) connection = { state: result.ok ? 'connected' : 'unavailable', checkedAt: new Date().toISOString(), code: result.code, authSource: result.authSource };
   };
@@ -836,28 +882,10 @@ export function createBridge({ htmlPath = defaultHtmlPath(), fetchImpl = fetch, 
       try {
         const body = JSON.parse(await limitedText(request, 512 * 1024));
         const action = request.url.split('/').pop();
-        if (action === 'status') { send(200, journal.status()); return; }
-        if (action === 'observations') {
-          const status = journal.status();
-          if (!status.active) observer.stop();
-          // A metadata-only session must not replay a previous clinical session's ring.
-          if (!status.observeDesktop) { send(200, { ok: true, active: false, sessionId: status.sessionId, status: 'DESKTOP_OBSERVATION_OFF', eventSource: 'off', cursor: 0, gaps: 0, dropped: 0, frames: [] }); return; }
-          const updates = observer.updates(body.after, body.sessionId);
-          // The legacy browser dataset collector consumes this ring. Sanitized
-          // sessions only expose its status, keeping raw frame values in memory.
-          send(200, { ok: true, ...updates, ...(status.recordingMode === 'deidentified' ? { frames: [], gaps: 0 } : {}) }); return;
+        if (['start', 'stop', 'status', 'observations'].includes(action)) {
+          send(200, await recorderTransition(() => recorderRequest(action, body)));
+          return;
         }
-        if (action === 'start') {
-          const page = body.recordingMode === 'deidentified' ? (await portablePage(htmlPath)).profile : undefined;
-          const status = await journal.start({ ...body,
-            ...(page ? { appVersion: page.appVersion, appBuildId: page.buildId } : {}),
-            bridgeBuildId, desktopBuildId: await desktopBuildId() });
-          clearInterval(observationTimer);
-          if (status.active && status.observeDesktop) observer.start(status.sessionId);
-          observationTimer = setInterval(() => { if (!journal.status().active) observer.stop(); journalRecord('recorder.heartbeat', {}); }, observationIntervalMs); observationTimer.unref();
-          send(200, { ...status, selectionRequired: status.observeDesktop && !desktop.observationBinding?.() }); return;
-        }
-        if (action === 'stop') { clearInterval(observationTimer); await observer.finish(); send(200, await journal.stop()); return; }
         if (action === 'order-events') { send(200, await journal.orderEvents(body)); return; }
         if (action === 'events') { send(200, await journal.ingest(body)); return; }
         if (action === 'checkpoint') { await journal.record('checkpoint', body); observer.request(); send(200, journal.status()); return; }
@@ -982,6 +1010,7 @@ export function createBridge({ htmlPath = defaultHtmlPath(), fetchImpl = fetch, 
     const localPage = () => request.headers['content-type'] === 'application/json' &&
       ['127.0.0.1', 'localhost'].some(host => request.headers.host === host + ':' + request.socket.localPort) &&
       request.headers.origin === 'http://' + request.headers.host && request.headers['sec-fetch-site'] === 'same-origin';
+    const journalRecord = requestRecorder();
     if (request.method === 'POST' && request.url === '/connector/desktop/process-request') {
       if (!localPage()) { send(403, { ok: false, attempted: false, code: 'INVALID_ORIGIN' }); return; }
       try {
@@ -990,9 +1019,12 @@ export function createBridge({ htmlPath = defaultHtmlPath(), fetchImpl = fetch, 
           const current = await advancementIdentity();
           return !response.destroyed && compareIdentity(body.identity, current) === 'OK';
         };
+        const started = Date.now();
+        journalRecord('desktop.begin', { operation: 'process-request' });
         const result = await desktop('process-request', body, valid);
         journalRecord('desktop.end', { operation: 'process-request', outcome: result.ok ? 'ok' : 'failed',
-          verified: result.verified === true, uncertain: result.uncertain === true });
+          attempted: result.attempted, verified: result.verified === true, uncertain: result.uncertain === true,
+          destinationPage: result.page, destinationEvidence: result.destinationEvidence, durationMs: Date.now() - started });
         send(200, result);
       } catch { send(400, { ok: false, uncertain: true, code: 'CHECK_FRAMEWORK' }); }
       return;
@@ -1076,7 +1108,7 @@ export function createBridge({ htmlPath = defaultHtmlPath(), fetchImpl = fetch, 
     });
     return probe;
   };
-  server.on('close', () => { for (const id of fullAutoImages.keys()) dropImage(id); probeController?.abort(); clearInterval(observationTimer); void observer.finish().then(() => journal.stop('CONNECTOR_CLOSED')).catch(() => {}); });
+  server.on('close', () => { for (const id of fullAutoImages.keys()) dropImage(id); probeController?.abort(); void recorderTransition(() => stopRecorder('CONNECTOR_CLOSED')); });
   return server;
 }
 

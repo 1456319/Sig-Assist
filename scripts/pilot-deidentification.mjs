@@ -37,7 +37,7 @@ function compact(object) {
 
 const metadataKeys = ['outcome', 'screen', 'operation', 'metric', 'layer', 'level', 'component', 'checkpoint', 'tag', 'inputType',
   'state', 'reason', 'focusSeedStatus', 'failureReason', 'httpStatus', 'count', 'beforeCount', 'afterCount', 'droppedWorkflow',
-  'droppedTranslation', 'retryAfterMs', 'verified', 'uncertain', 'checked', 'hasFilter'];
+  'droppedTranslation', 'retryAfterMs', 'attempted', 'verified', 'uncertain', 'destinationPage', 'destinationEvidence', 'checked', 'hasFilter'];
 const observationKeys = ['id', 'kind', 'code', 'ok', 'view', 'sigMode', 'previewChanged', 'previewBlocked', 'readPhase', 'retryAfterMs',
   'control', 'dropped', 'evidence', 'outcome', 'association', 'workQueueFolder', 'workQueueMessageType', 'wizardNavigationBlocked',
   'wizardButtonInversion', 'limitedReason', 'visitedCount', 'elapsedMs', 'phase', 'category'];

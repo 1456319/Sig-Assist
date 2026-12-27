@@ -323,6 +323,8 @@ export function IguanaConnectorPanel({ onSelect, searchQuery, onSearchChange, on
           setPhaseOneStatus(message);
           return;
         }
+        // The bridge consumes the Work Queue token even on a rejected call.
+        onDesktopDetected?.(undefined);
         phaseInFlight.current = 'dispatched';
         setPhaseOneStatus('Phase 1: invoking Process Request once in Framework…');
         try {
@@ -340,10 +342,31 @@ export function IguanaConnectorPanel({ onSelect, searchQuery, onSearchChange, on
           if (advance.ok && advance.attempted === true && !advance.uncertain && advance.verified && advance.page &&
               Object.prototype.hasOwnProperty.call(PHASE_ONE_DESTINATIONS, advance.page)) {
             const destination = phaseOneDestinationLabel(advance.page);
+            const matched = advance.destinationEvidence === 'source_matched';
+            diagnostics.emit('info', 'phase1.advanced', 'Process Request invoked once and destination verified', {
+              page: advance.page, destinationEvidence: matched ? 'source_matched' : 'page_only',
+            });
+            // A click may already have succeeded when the queue, policy or
+            // discontinuation evidence changes. Never undo or repeat it.
+            const handoff = evaluate();
+            if (!handoff.eligible || edcUnavailable.current || handoff.order !== evaluation.order ||
+                policyRevision !== latestPolicy.current) {
+              const reason = !handoff.eligible ? handoff.reason : 'ORDER_INELIGIBLE';
+              const message = `Framework advanced to ${destination}. Review handoff held (${reason}). Check the current order and discontinuation status. Do not repeat Process Request.`;
+              diagnostics.emit('warn', 'phase1.hold', message, { reason });
+              setPhaseOneStatus(message);
+              return;
+            }
+            const next = advance.next;
+            const mapped = matched && advance.page === 'directions' && next?.ok === true &&
+              next.token && next.token !== detected.token && next.pon === evaluation.order.pon &&
+              next.pons?.length === 1 && next.pons[0] === next.pon && (next.fields?.sig || next.fields?.times);
+            if (mapped) onDesktopDetected?.(next);
             if (lookup.detection) onDetectionMatches?.(lookup.detection.started, detectionCandidates, evaluation.order.id);
             else select.current(evaluation.order.id);
-            diagnostics.emit('info', 'phase1.advanced', 'Process Request invoked once and destination verified', { page: advance.page });
-            setPhaseOneStatus(`Phase 1 complete: Process Request invoked once; Framework advanced to ${destination}. Stopped for technician review.`);
+            const evidence = !matched ? 'Only the screen was confirmed. Verify the order in Framework.'
+              : mapped ? 'Source matched. Review the detected Directions fields before sending.' : 'Source matched.';
+            setPhaseOneStatus(`Phase 1 complete: Process Request invoked once; Framework advanced to ${destination}. ${evidence} Stopped for technician review.`);
           } else if (advance.uncertain || advance.attempted !== false || advance.ok) {
             const message = 'Phase 1 uncertain (CHECK_FRAMEWORK): Process Request may have been invoked. Inspect Framework before taking any action; Sig-Assist will not retry.';
             diagnostics.emit('error', 'phase1.uncertain', message, { code: advance.code });
@@ -367,7 +390,7 @@ export function IguanaConnectorPanel({ onSelect, searchQuery, onSearchChange, on
         setStatus(error instanceof Error ? error.message : String(error));
       }
     } finally { phaseInFlight.current = 'idle'; active.current = false; setBusy(false); }
-  }, [applyLogs, capture, config, diagnostics, exclusions, policyRevision, onSearchChange, onCandidatesChange, onDetectionMatches]);
+  }, [applyLogs, capture, config, diagnostics, exclusions, policyRevision, onSearchChange, onCandidatesChange, onDetectionMatches, onDesktopDetected]);
 
   useEffect(() => {
     if (!polling) return;

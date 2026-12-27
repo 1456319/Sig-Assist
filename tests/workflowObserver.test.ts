@@ -386,3 +386,39 @@ it.each(['resolve', 'reject'])('ignores the first read after a fast A-B-A select
   expect(records.map(row => row.pon)).toEqual(['DUMMY:1']);
   expect(observer.updates().status).toBe('OBSERVING');
 });
+
+// FullAuto recovery LJ-05/06. Both sessions intentionally use the same window.
+it.each(['frame', 'gap'])('does not let a retired %s write or finish stop its replacement', async mode => {
+  let release!: (saved: boolean) => void;
+  const pending = new Promise<boolean>(resolve => { release = resolve; });
+  const saved: string[] = [];
+  const { observer, event } = setup({ onRecord: async (frame: Frame, id: string) => {
+    if (id === 'session-1' && (mode === 'frame' || frame.kind === 'observation_gap')) return pending;
+    saved.push(id);
+    return true;
+  } });
+  await vi.advanceTimersByTimeAsync(500);
+  if (mode === 'gap') {
+    for (let i = 0; i < 105; i++) event({ kind: 'invoked', control: 'button' });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(observer.updates().dropped).toBe(5);
+  }
+  const finishing = observer.finish();
+  observer.start('session-2');
+  await vi.advanceTimersByTimeAsync(500);
+  release(false);
+  await finishing;
+  await observer.drain();
+  expect(observer.updates()).toMatchObject({ active: true, sessionId: 'session-2', dropped: 0 });
+  expect(saved.at(-1)).toBe('session-2');
+  expect(observer.updates().frames).toMatchObject([{ sessionId: 'session-2', id: 1 }]);
+});
+
+it('reports unpersisted overflow on a forced stop with writes still pending', async () => {
+  const { observer, event } = setup();
+  await vi.advanceTimersByTimeAsync(500);
+  for (let i = 0; i < 107; i++) event({ kind: 'invoked', control: 'button' });
+  observer.stop();
+  await observer.drain();
+  expect(observer.updates()).toMatchObject({ active: false, dropped: 7, unreportedDrops: 7, status: 'UNSAVED_GAP' });
+});
