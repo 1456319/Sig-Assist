@@ -4,6 +4,10 @@ on:
   push:
     paths:
       - .github/workflows/native-observer.yml
+      - scripts/build-identity.mjs
+      - scripts/build-demo.mjs
+      - scripts/package-demo.py
+      - windows-demo/**
       - windows/FrameworkDesktop.cs
       - tests/fixtures/FrameworkDesktopFixture.cs
       - scripts/framework-desktop.mjs
