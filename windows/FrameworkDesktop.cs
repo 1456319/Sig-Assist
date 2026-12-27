@@ -1142,7 +1142,10 @@ public static class FrameworkDesktop {
                 DestinationRead first, second;
                 var next = AdvancedPage(entry, testProcess, expected, out first);
                 if (next == null) return uncertain;
-                if (next != "" && next == AdvancedPage(entry, testProcess, expected, out second) && first.page == second.page) {
+                if (next == "") continue;
+                var confirmation = AdvancedPage(entry, testProcess, expected, out second);
+                if (confirmation == null) return uncertain;
+                if (next == confirmation && first.page == second.page) {
                     bool matched = first.grid != null && first.grid == second.grid;
                     // Never return a replacement mapping for a moving or edited field.
                     var fields = new Dictionary<string, object>();

@@ -520,3 +520,39 @@ it('drains pending writes before acknowledging a restart and retires both interv
     vi.useRealTimers();
   }
 });
+
+it('keeps a delayed Process Request outcome out of the next session and records only fixed handoff metadata', async () => {
+  const journal = createPilotJournal({ baseDir: await root(), sync: false });
+  let release!: () => void;
+  const pending = new Promise<void>(resolve => { release = resolve; });
+  const desktop = vi.fn(async () => {
+    await pending;
+    return { ok: true, attempted: true, verified: true, page: 'directions', destinationEvidence: 'source_matched',
+      next: { fields: { sig: { currentValue: 'PRIVATE-TEXT' } } } };
+  });
+  const server: Server = createBridge({ journal, desktop });
+  servers.push(server);
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+  const base = 'http://127.0.0.1:' + (server.address() as { port: number }).port;
+  const post = (route: string, body = {}) => fetch(base + '/connector/' + route, {
+    method: 'POST', headers: { 'Content-Type': 'application/json', Origin: base, 'Sec-Fetch-Site': 'same-origin' },
+    body: JSON.stringify(body),
+  });
+  const start = () => post('pilot/start', { recordingMode: 'deidentified', observeDesktop: false });
+  await start();
+  const first = post('desktop/process-request');
+  try {
+    await vi.waitFor(() => expect(desktop).toHaveBeenCalledOnce());
+    await post('pilot/stop');
+    await start();
+  } finally { release(); }
+  expect((await first).ok).toBe(true);
+  expect((await post('desktop/process-request')).ok).toBe(true);
+  await journal.record('desktop.end', { operation: 'detect', destinationEvidence: 'PRIVATE-CANARY', destinationPage: 'PRIVATE-CANARY' });
+  await post('pilot/stop');
+  const output = await (await post('pilot/export')).text();
+  const results = output.trim().split('\n').map(line => JSON.parse(line))
+    .filter(row => row.code === 'desktop.end' && row.fields?.operation === 'process-request');
+  expect(results).toMatchObject([{ fields: { attempted: true, verified: true, destinationPage: 'directions', destinationEvidence: 'source_matched' } }]);
+  expect(output).not.toContain('PRIVATE-');
+});

@@ -15,6 +15,8 @@ const codes = new Set(('screen.open customization.count dictionary.save connecto
 const enums = {
   outcome: ['ok', 'failed', 'unavailable', 'unknown', 'changed', 'file_system', 'browser_cache', 'browser_database'],
   screen: ['queue', 'workbench', 'dictionary', 'rules', 'expansions', 'settings'],
+  destinationEvidence: ['source_matched', 'page_only'],
+  destinationPage: ['patient_selection', 'patient_orders', 'product_selection', 'generic_substitution', 'biosimilar_substitution', 'house_stock', 'directions'],
   operation: ['detect', 'process-request', 'inspect', 'target', 'send', 'entry-fields', 'fill', 'docutrack', 'observe'],
   metric: ['dictionary', 'rules', 'expansions'],
   layer: ['intake', 'clinical', 'packaging', 'assembly', 'storage', 'ui'],
@@ -29,7 +31,7 @@ const enums = {
   failureReason: ['HELPER_TIMEOUT', 'INVALID_OUTPUT', 'HELPER_PROCESS_EXIT', 'HELPER_STARTUP_FAILED', 'UNKNOWN_FAILURE'],
 };
 const numbers = new Set(('durationMs count beforeCount afterCount httpStatus port headers unreadable messageLength valueLength rawProseLength primarySigLength drugNameLength abnormalitiesCount splitPartsCount droppedWorkflow droppedTranslation recovered pendingCount nodeCount visitedCount errors elapsedMs limit rowCount columnCount scanOffset cacheReads prioritySeeds retryAfterMs').split(' '));
-const booleans = new Set(('uncertain verified checked isControlled isPaxitSolid requiresSplit hasPackagingNotice isApap hidden disabled writable hasFilter').split(' '));
+const booleans = new Set(('attempted uncertain verified checked isControlled isPaxitSolid requiresSplit hasPackagingNotice isApap hidden disabled writable hasFilter').split(' '));
 const version = x => typeof x === 'string' && /^[0-9]+\.[0-9]+\.[0-9]+$/.test(x) ? x : 'unknown';
 const fileCodes = ['EACCES', 'EPERM', 'ENOENT', 'ENOSPC', 'EIO', 'EROFS', 'ETIMEDOUT', 'ECONNRESET', 'ENOTCONN', 'EBUSY', 'DESTINATION_UNAVAILABLE'];
 const token = x => typeof x === 'string' && /^[a-f0-9]{32}$/.test(x) ? x : undefined;
@@ -172,8 +174,8 @@ export function createPilotJournal({ baseDir, baseDirs = baseDir ? [baseDir] : [
       for (const field of ['appBuildId', 'bridgeBuildId', 'desktopBuildId']) if (/^[a-f0-9]{64}$/.test(body?.[field] || '')) session[field] = body[field];
       await append('workflow', 'session.start', { appVersion: session.appVersion, nodeVersion: process.version, platform: process.platform, arch: process.arch, observeDesktop: session.observeDesktop }); await manifest(); return { ...status(), created: true };
     })),
-    record: (code, fields = {}) => serialize(() => guarded(async () => {
-      if (!session?.active) return;
+    record: (code, fields = {}, expectedSession = session?.sessionId) => serialize(() => guarded(async () => {
+      if (!session?.active || session.sessionId !== expectedSession) return;
       if (!['connector.begin', 'connector.end', 'connector.failed', 'desktop.begin', 'desktop.end', 'desktop.failed', 'checkpoint', 'recorder.heartbeat'].includes(code)) return;
       await append('workflow', code, { fields: safeFields(fields), ...(token(fields.orderRef) ? { orderRef: fields.orderRef } : {}) });
     })),

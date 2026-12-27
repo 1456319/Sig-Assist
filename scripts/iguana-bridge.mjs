@@ -792,7 +792,14 @@ export function createBridge({ htmlPath = defaultHtmlPath(), fetchImpl = fetch, 
   let generation = 0;
   // TEMPORARY_INTENSIFIED_LOGGING_REMOVAL_PRIORITY_HIGH: opt-in local journal.
   let observationTimer;
-  const journalRecord = (code, fields) => { void journal.record(code, fields).catch(() => {}); };
+  // Bind request metadata before the first asynchronous read. A request
+  // begun outside recording (or in a retired session) cannot populate a new one.
+  function requestRecorder() {
+    const { active, sessionId } = journal.status();
+    return (code, fields) => {
+      if (active && sessionId) void journal.record(code, fields, sessionId).catch(() => {});
+    };
+  }
   const observer = createWorkflowObserver({ ...observerOptions, desktop, fallbackMs: observationIntervalMs,
     retainFrames: () => journal.status().recordingMode !== 'deidentified',
     onRecord: (frame, sessionId) => journal.workflow(frame, sessionId) });
@@ -830,7 +837,7 @@ export function createBridge({ htmlPath = defaultHtmlPath(), fetchImpl = fetch, 
     if (status.active && status.observeDesktop) observer.start(status.sessionId);
     observationTimer = setInterval(() => {
       if (!journal.status().active) { clearInterval(observationTimer); observer.stop(); return; }
-      journalRecord('recorder.heartbeat', {});
+      void journal.record('recorder.heartbeat', {}, status.sessionId).catch(() => {});
     }, observationIntervalMs);
     observationTimer.unref();
     return { ...status, selectionRequired: status.observeDesktop && !desktop.observationBinding?.() };
@@ -1003,6 +1010,7 @@ export function createBridge({ htmlPath = defaultHtmlPath(), fetchImpl = fetch, 
     const localPage = () => request.headers['content-type'] === 'application/json' &&
       ['127.0.0.1', 'localhost'].some(host => request.headers.host === host + ':' + request.socket.localPort) &&
       request.headers.origin === 'http://' + request.headers.host && request.headers['sec-fetch-site'] === 'same-origin';
+    const journalRecord = requestRecorder();
     if (request.method === 'POST' && request.url === '/connector/desktop/process-request') {
       if (!localPage()) { send(403, { ok: false, attempted: false, code: 'INVALID_ORIGIN' }); return; }
       try {
@@ -1011,9 +1019,12 @@ export function createBridge({ htmlPath = defaultHtmlPath(), fetchImpl = fetch, 
           const current = await advancementIdentity();
           return !response.destroyed && compareIdentity(body.identity, current) === 'OK';
         };
+        const started = Date.now();
+        journalRecord('desktop.begin', { operation: 'process-request' });
         const result = await desktop('process-request', body, valid);
         journalRecord('desktop.end', { operation: 'process-request', outcome: result.ok ? 'ok' : 'failed',
-          verified: result.verified === true, uncertain: result.uncertain === true });
+          attempted: result.attempted, verified: result.verified === true, uncertain: result.uncertain === true,
+          destinationPage: result.page, destinationEvidence: result.destinationEvidence, durationMs: Date.now() - started });
         send(200, result);
       } catch { send(400, { ok: false, uncertain: true, code: 'CHECK_FRAMEWORK' }); }
       return;
