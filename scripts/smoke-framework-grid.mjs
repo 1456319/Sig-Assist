@@ -48,14 +48,14 @@ try {
   assert.equal(queueOnly.openErxWindows, 0); assert.deepEqual(queueOnly.pons, [], summary(queueOnly));
   // The fixture uses nested WPF captions and no automation ID on the three
   // wizard buttons, as in the installed provider. No production app is used.
-  for (const mode of ['phase-denial', 'phase-disabled', 'phase-control', 'phase-overlay', 'phase-late', 'phase-indexed', 'phase-shell', 'phase-wrong', 'phase-advance', 'phase-stuck']) {
+  for (const mode of ['phase-denial', 'phase-disabled', 'phase-control', 'phase-overlay', 'phase-late', 'phase-indexed', 'phase-shell', 'phase-wrong', 'phase-directions', 'phase-duplicate', 'phase-advance', 'phase-stuck']) {
     const fixture = await launch(mode, 'open', mode);
     const detected = await run({ action: 'detect', armQueue: true });
     assert.equal(detected.entryWindow.pid, fixture.app.pid);
     assert.equal(detected.pon, 'SYNTHETIC-OPEN');
     const clicks = () => readFile(path.join(fixture.dir, 'invocations'), 'utf8');
     await assert.rejects(clicks());
-    if (['phase-advance', 'phase-stuck', 'phase-indexed', 'phase-shell', 'phase-wrong', 'phase-late'].includes(mode)) {
+    if (['phase-advance', 'phase-stuck', 'phase-indexed', 'phase-shell', 'phase-wrong', 'phase-directions', 'phase-duplicate', 'phase-late'].includes(mode)) {
       assert.ok(detected.queueBinding, mode + ' binding ' + summary(detected));
       const input = { action: 'process-request', queueBinding: detected.queueBinding, entryWindow: detected.entryWindow };
       const changed = await run({ ...input, queueBinding: { ...input.queueBinding, messageId: 'OTHER' } });
@@ -69,7 +69,26 @@ try {
       }
       const result = await run(input);
       assert.equal(result.attempted, true, JSON.stringify(result));
-      if (['phase-advance', 'phase-indexed', 'phase-shell'].includes(mode)) {
+      if (['phase-directions', 'phase-duplicate'].includes(mode)) {
+        assert.equal(result.verified, true, JSON.stringify(result));
+        assert.equal(result.page, 'directions');
+        assert.equal(result.destinationEvidence, 'source_matched');
+        assert.equal(result.fields.times.value, '0900');
+        if (mode === 'phase-duplicate') assert.equal(result.fields.sig, undefined);
+        else {
+          assert.equal(result.fields.sig.value, 'SYNTHETIC');
+          const expected = { pon: detected.pon, pons: detected.pons, fields: result.fields,
+            destinationPage: result.destinationPage, destinationGrid: result.destinationGrid, phaseOneSource: detected.queueBinding };
+          const transfer = { action: 'send', field: 'sig', value: 'REVIEWED', pon: detected.pon, expected };
+          const stale = await run({ ...transfer, expected: { ...expected, phaseOneSource: { ...detected.queueBinding, messageId: 'OTHER' } } });
+          assert.equal(stale.ok, false);
+          assert.equal(stale.uncertain, false);
+          const approved = await run(transfer);
+          assert.equal(approved.verified, true, JSON.stringify(approved));
+        }
+      } else if (['phase-advance', 'phase-indexed', 'phase-shell'].includes(mode)) {
+        assert.equal(result.destinationEvidence, 'page_only');
+        assert.deepEqual(result.fields, {});
         assert.equal(result.verified, true);
         assert.equal(result.page, 'patient_selection');
         assert.equal((await run(input)).attempted, false);

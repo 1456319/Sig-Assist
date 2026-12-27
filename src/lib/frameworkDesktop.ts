@@ -14,6 +14,7 @@ export interface FrameworkDetection {
   expiresAt?: number;
   queueReady?: boolean;
   attempted?: boolean;
+  destinationEvidence?: 'source_matched' | 'page_only';
   page?: string;
   pon?: string;
   pons?: string[];

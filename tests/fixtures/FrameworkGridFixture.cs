@@ -267,7 +267,14 @@ public static class Fixture {
                         if (name != "BackButton" || mode == "phase-stuck") return;
                         button.Content = new TextBlock { Text = "Back" };
                         if (mode != "phase-shell") wizard.Children.Remove(page);
-                        var destination = new View { ProviderClass = "PatientSelectionView" };
+                        bool directions = mode == "phase-directions" || mode == "phase-duplicate";
+                        var destination = new View { ProviderClass = directions ? "ERxWorkQueueDirectionsView" : "PatientSelectionView" };
+                        if (directions) {
+                            destination.Children.Add(new DetailGrid(folder, "SYNTHETIC-OPEN", false) { PhaseOne = true, PonRow = 10 });
+                            destination.Children.Add(TextField("SIG", "SYNTHETIC"));
+                            if (mode == "phase-duplicate") destination.Children.Add(TextField("SIG", "OTHER"));
+                            destination.Children.Add(TextField("Administration Times", "0900"));
+                        }
                         destination.Children.Add(TextField("Synthetic", "Select"));
                         if (mode == "phase-wrong") destination.Children.Add(new DetailGrid(folder, "OTHER", false) { PonRow = 8 });
                         if (mode == "phase-shell") page.Children.Add(destination);

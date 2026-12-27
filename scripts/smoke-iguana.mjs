@@ -18,7 +18,7 @@ const servers = [];
 let browser;
 async function listen(server) { servers.push(server); await new Promise(resolve => server.listen(0, '127.0.0.1', resolve)); return `http://127.0.0.1:${server.address().port}`; }
 try {
-  browser = await chromium.launch({ channel: process.platform === 'win32' ? 'msedge' : undefined, headless: true });
+  browser = await chromium.launch({ channel: process.platform === 'win32' ? 'msedge' : undefined, executablePath: process.platform === 'win32' ? undefined : process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE, headless: true });
   const offline = await browser.newContext();
   const page = await offline.newPage(); const errors = [];
   page.on('pageerror', error => errors.push(error.message));
@@ -202,6 +202,7 @@ try {
   // Exercise the real page, HTTP origin checks, exact lookup receipt, single-use
   // session and preflight together. Only the two external providers are mocked.
   const operations = [];
+  let showDirections = false;
   const queueBinding = { pon: 'SYN-ONCE', messageId: 'SYNTHETIC-MESSAGE', sender: 'DEMO-SENDER', facility: 'DEMO-SITE' };
   const phaseDesktop = createDesktopSession({ run: async input => {
     operations.push(input.action);
@@ -214,6 +215,10 @@ try {
     assert.equal(input.action, 'process-request');
     assert.equal(input.queueBinding, queueBinding);
     assert.equal(input.helperId, 'fixture-artifact');
+    if (showDirections) return { ok: true, verified: true, attempted: true, page: 'directions',
+      destinationEvidence: 'source_matched', destinationPage: 'private-page', destinationGrid: 'private-grid',
+      fields: { sig: { id: 'private-sig', window: 'fixture', handle: 101, pid: 2, started: '100', manual: false,
+        label: 'SIG', value: 'SYNTHETIC SIG' } } };
     return { ok: true, verified: true, attempted: true, page: 'product_selection' };
   } });
   const phaseBridge = await listen(createBridge({ siteProfile, desktop: phaseDesktop,
@@ -241,6 +246,14 @@ try {
   }, (await outgoing).postData());
   assert.equal(replay.attempted, false);
   assert.deepEqual(operations, ['window', 'query', 'process-request']);
+  assert.deepEqual(errors, []);
+  showDirections = true;
+  await arm.check();
+  await trigger.click();
+  await once.getByText(/Framework advanced to Directions.*Source matched/).first().waitFor();
+  await once.getByText(/Current Framework SIG: SYNTHETIC SIG/).waitFor();
+  assert.equal(await once.getByRole('button', { name: 'Send approved SIG to Framework' }).isDisabled(), true);
+  assert.deepEqual(operations, ['window', 'query', 'process-request', 'window', 'query', 'process-request']);
   assert.deepEqual(errors, []);
   await once.close();
   console.log('Phase 1 packaged connector passed: focused selection, current lookup, single transition and replay hold.');
