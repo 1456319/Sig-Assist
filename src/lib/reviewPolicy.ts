@@ -1,4 +1,4 @@
-import { rejectedOutputMatches } from './clinical/outputCodePolicy';
+import { matchesOutputExclusion, rejectedOutputMatches } from './clinical/outputCodePolicy';
 import { looksLikeSlidingScale } from './clinical/slidingScale';
 import { isSlidingScaleSig, measureSlidingScaleBudget, type ScaleSigMeasurement } from './clinical/slidingScaleBudget';
 
@@ -16,13 +16,7 @@ const comparable = (text: string) => finalSig(text).replace(/\s+/g, ' ');
 
 export function excludedMatches(text: string, exclusions: SigExclusion[]): SigExclusion[] {
   const sig = comparable(text);
-  return exclusions.filter(({ kind, value }) => {
-    const normalized = comparable(value);
-    if (!normalized) return false;
-    if (kind === 'sig') return normalized === sig;
-    const escaped = normalized.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    return new RegExp(`(^|[^A-Z0-9/])${escaped}($|[^A-Z0-9/])`).test(sig);
-  });
+  return exclusions.filter(item => matchesOutputExclusion(sig, item));
 }
 
 // Approval is tied to the source context, draft, preferences and shipped build.

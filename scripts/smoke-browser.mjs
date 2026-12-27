@@ -108,7 +108,6 @@ try {
   // Replay the exported real-world cases through the shipped Workbench UI.
   // The UI ships with standard site exclusions enabled by default.
   const withDefaultExclusions = value => value
-    .replace(/(^|[^A-Z0-9/])3ML(?=$|[^A-Z0-9/])/g, '$11V')
     .replace(/(^|[^A-Z0-9/])2T \(1000MG\)(?=$|[^A-Z0-9/])/g, '$12T1GM')
     .replace(/(^|[^A-Z0-9/])BILATERAL(?=$|[^A-Z0-9/])/g, '$1BIL');
   const reported = JSON.parse(await readFile(path.join(root, 'tests/fixtures/reported-discrepancies-2026-10-01-batch3.json'), 'utf8'));
@@ -119,7 +118,7 @@ try {
   const drug = page.getByPlaceholder('e.g. Lisinopril 10mg');
   const template = page.getByPlaceholder('e.g. Take 1 tablet daily');
   const notices = {
-    0: 'Nebulizer Volume Retained', 4: 'Missing Frequency',
+    0: 'Verify One Nebulizer Vial', 1: 'Verify One Nebulizer Vial', 4: 'Missing Frequency',
     5: 'Diclofenac Site/Dose Requires Verification', 9: 'PEG Packet Preparation Added',
     10: 'Duplicate Direction Removed', 15: 'Pantoprazole Preparation Requires Review',
     20: 'Nebulizer Vial Quantity Calculated', 22: 'Insulin Unit Typo Normalized',

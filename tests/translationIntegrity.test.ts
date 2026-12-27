@@ -54,8 +54,8 @@ describe('formulation and instruction integrity', () => {
     ['Albuterol Sulfate Nebulization Solution (2.5 MG/3ML) 0.083%', '3 ml', '1V NEB QID X7D FCOU'],
     ['Ipratropium-Albuterol Solution 0.5-2.5 (3) MG/3ML', '3 ml', '1V NEB QID X7D FCOU'],
     ['Ipratropium-Albuterol Solution 0.5-2.5 (3) MG/3ML', '1.5 ml', 'ADM 1.5ML NEB QID X7D FCOU'],
-    ['UNKNOWN INHALATION SOLUTION', '3 ml', 'ADM 3ML NEB QID X7D FCOU'],
-  ])('uses 1V only for a verified whole-vial dose: %s, %s', (drug, dose, expected) => {
+    ['UNKNOWN INHALATION SOLUTION', '3 ml', '1V NEB QID X7D FCOU'],
+  ])('uses the NEB convention while retaining known partial volumes: %s, %s', (drug, dose, expected) => {
     expect(translate(drug, `Inhale ${dose} via nebulizer four times a day for cough for 7 days`).primarySig).toBe(expected);
   });
   it('does not interpret an HFA inhaler as a nebulizer', () => {

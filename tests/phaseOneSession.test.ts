@@ -58,3 +58,23 @@ describe('one foreground queue transition', () => {
     expect(run).toHaveBeenCalledTimes(2);
   });
 });
+
+it('consumes a Process Request rejected while DocuTrack is busy', async () => {
+  let finish!: () => void;
+  const gate = new Promise<void>(resolve => { finish = resolve; });
+  const run = vi.fn(async ({ action }: { action: string }) => {
+    if (action === 'docutrack') await gate;
+    return action === 'process-request' ? success : detect;
+  });
+  const desktop = createDesktopSession({ run });
+  const { token } = await desktop('detect', arm);
+  desktop.noteQuery(token, body.pon, 'query');
+  const scan = desktop('docutrack');
+  const send = () => desktop('process-request', { ...body, token }, async () => true);
+  const busy = await send();
+  finish();
+  await scan;
+  expect(busy.code).toBe('BUSY');
+  expect((await send()).attempted).toBe(false);
+  expect(run.mock.calls.some(([request]) => request.action === 'process-request')).toBe(false);
+});

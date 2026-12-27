@@ -1036,7 +1036,11 @@ export function createBridge({ htmlPath = defaultHtmlPath(), fetchImpl = fetch, 
       record(version, upstream);
       log('query.end', result);
       journalRecord('connector.end', { outcome: upstream.ok ? 'ok' : 'failed', durationMs: Date.now() - started, httpStatus: upstream.status });
-      const receipt = upstream.ok && config.phaseToken && localPage() && !config.before &&
+      // Manual searches can point elsewhere. A configured connector must
+      // never accept an armed lookup from a different server or channel.
+      const configuredLookup = (!siteProfile?.serverUrl || sameServer(config, siteProfile))
+        && (!siteProfile?.channel || config.channel === siteProfile.channel);
+      const receipt = upstream.ok && configuredLookup && config.phaseToken && localPage() && !config.before &&
         desktop.noteQuery?.(config.phaseToken, config.filter, requestId);
       send(200, { ...result, ...(upstream.ok ? { body } : {}), ...(receipt ? { receipt } : {}) });
     } catch (error) {

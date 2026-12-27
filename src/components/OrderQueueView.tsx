@@ -61,6 +61,9 @@ export function OrderQueueView() {
   }, []);
   const [desktop, setDesktop] = useState<FrameworkDetection>();
   const [edcs, setEdcs] = useState<EdcSnapshot>();
+  // A refresh clears the old snapshot before the replacement read finishes.
+  // A failed/incomplete read must not silently remove an existing veto.
+  const [edcRefreshPending, setEdcRefreshPending] = useState(false);
   const [edcEvidence, setEdcEvidence] = useState<Record<string, EdcDispositionEvidence>>({});
   const selected = orders.find(order => order.id === selectedId);
   const selectedEdc = edcs && selected && edcMatch(edcs.documents, selected, orders);
@@ -144,7 +147,8 @@ export function OrderQueueView() {
       });
 
   const facilityHint = desktop?.erxContext?.facilityCode?.trim().toLowerCase();
-  const timeOnly = !!facilityHint && !!candidates?.length && !candidates.some(c => c.facility.trim().toLowerCase() === facilityHint);
+  const facilityMismatch = !!facilityHint && !!candidates?.length && !candidates.some(c => c.facility.trim().toLowerCase() === facilityHint);
+  const timeOnly = facilityMismatch && candidates.some(c => c.logTime);
 
   function submit(event: FormEvent) {
     event.preventDefault();
@@ -265,8 +269,8 @@ export function OrderQueueView() {
         setOrders([]); setCandidates(undefined); setSelectedId(undefined); setReviseId(undefined); setForm(emptySource);
       }}>Clear orders</button>
     </div>
-    <IguanaConnectorPanel searchQuery={query} edcs={edcs} onCandidatesChange={updateCandidates} onDetectionMatches={onDetectionMatches} renderQueueTools={(find, verify) => <>
-      <DocuTrackQueue snapshot={edcs} onCapture={setEdcs} onFind={pon => { setDesktop(undefined); find(pon); }} onVerify={verify} evidence={edcEvidence} onEvidenceChange={setEdcEvidence} />
+    <IguanaConnectorPanel searchQuery={query} edcs={edcs} edcRefreshPending={edcRefreshPending} onCandidatesChange={updateCandidates} onDetectionMatches={onDetectionMatches} renderQueueTools={(find, verify) => <>
+      <DocuTrackQueue snapshot={edcs} onCapture={snapshot => { setEdcs(snapshot); setEdcRefreshPending(!snapshot); }} onFind={find} onVerify={verify} evidence={edcEvidence} onEvidenceChange={setEdcEvidence} />
       {lookupEdc && edcs && <EdcWarning match={lookupEdc} snapshot={edcs} evidence={edcEvidence} />}
     </>}
       onDesktopDetected={setDesktop}
@@ -278,7 +282,7 @@ export function OrderQueueView() {
       <section aria-label="Orders" className="space-y-3">
         <h3 className="font-semibold">{timeOnly ? 'Nearby times at other facilities' : 'Choose the matching E‑Rx'}</h3>
         <p className="text-xs text-muted-foreground">{filtered.length} {timeOnly ? 'by time only' : 'matching'} · {orders.length} saved orders · {orders.filter(order => status(order) === 'Needs review').length} need review</p>
-        {timeOnly && <p className="text-sm font-semibold text-amber-800 dark:text-amber-300">Facility mismatch. Confirm the PON in Framework before choosing.</p>}
+        {facilityMismatch && <p className="text-sm font-semibold text-amber-800 dark:text-amber-300">Facility mismatch. Confirm the PON in Framework before choosing.</p>}
         {candidates?.some(candidate => candidate.logTime) && !timeOnly && <p className="text-xs">Closest Iguana log times first. Verify the patient, facility and order before choosing.</p>}
         <ul className="space-y-2">{filtered.map(({ order, logTime }) => <li key={order.id}><button onClick={() => setSelectedId(order.id)} aria-pressed={selectedId === order.id} className={`w-full text-left rounded-lg border p-3 ${selectedId === order.id ? 'border-primary bg-primary/10' : 'border-border bg-card'}`}>
           <span className="block font-semibold">{order.drug || 'Drug not supplied'}</span>

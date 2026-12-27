@@ -49,7 +49,9 @@ function assembleSig(
   const preparationTemplate = doseRes.preparationWasExplicit ? doseRes.preparationTemplate : defaultTemplate?.trim() || doseRes.preparationTemplate;
   const duplicateApapLimit = sameStandaloneApapLimit(clauses.supplemental, doseRes.apapLimitToken, drugName);
   const primary = duplicateApapLimit ? clauses.primary.replace(/\s+PLEASE$/i, '') : clauses.primary;
-  const schedule = resolveFrequencyAndSchedule(primary, preparationTemplate, drugName);
+  // A stored dose/schedule template can silently replace both a NEB dose and
+  // its current frequency. Use the source schedule for nebulizer administrations.
+  const schedule = resolveFrequencyAndSchedule(primary, doseRes.routeToken === 'NEB' ? undefined : preparationTemplate, drugName);
   // A terminal meal phrase after a simple BP hold is already represented by
   // the with-meals frequency code. Leave separate or qualified hold actions alone.
   const mealHold = !clauses.supplemental && !schedule.blendedTemplate && /^(?:WMQD|WMBID|WMTID)$/.test(schedule.frequencyToken)
@@ -84,7 +86,12 @@ function assembleSig(
       trigger: doseRes.preparationWasExplicit ? 'Explicit source dilution retained.' : `Recognized PEG 17 g enteral ${packet ? 'packet' : 'bulk powder'} dose; no source mixing instructions. Institutional 8 oz water template; PEG 3350 labeling permits 4–8 oz beverage.` });
   }
 
-  if (!freqRes.slidingScaleString && (doseRes.requiresManualTranslation || freqRes.requiresManualTranslation || !doseRes.doseToken || (!freqRes.frequencyToken && !freqRes.blendedTemplate && !freqRes.prnToken))) {
+  // A bare NEB dose still has the requested vial format. The existing
+  // Missing Frequency finding holds Phase 1. Keep any unparsed timing or
+  // qualifiers in the partial translation instead of silently dropping them.
+  const bareNebDose = doseRes.routeToken === 'NEB' && doseRes.doseToken === '1V'
+    && /^(?:(?:INHALE|USE|ADMINISTER|NEBULI[ZS]E)\s+)?(?:\d+(?:\.\d+)?|ONE|A)\s*(?:ML|CC|MILLILIT(?:ER|RE)S?|MG|MCG|VIAL|V|UNIT[ -]DOSE|AMPO?ULE|RESPULE)(?:\s+(?:(?:VIA|USING|BY)\s+(?:A\s+)?)?NEB(?:ULI[ZS]ER)?)?[.;]?$/i.test(rawProse.trim());
+  if (!freqRes.slidingScaleString && (doseRes.requiresManualTranslation || freqRes.requiresManualTranslation || !doseRes.doseToken || (!freqRes.frequencyToken && !freqRes.blendedTemplate && !freqRes.prnToken && !bareNebDose))) {
     const partial = translateRecognizedPhrases(rawProse);
     if (partial !== uppercaseDirections(rawProse)) allAbnormalities.push({ id: 'partial_translation', tier: 'uncorrected_gap', title: 'Partial Translation — Review Retained Wording',
       message: 'Recognized directions were abbreviated. Unrecognized dose, formulation, schedule or instructions remain in the Sig for technician review.', trigger: rawProse });
@@ -124,7 +131,7 @@ function assembleSig(
 
   // Check technician preference override
   let effectiveDoseToken = doseRes.doseToken;
-  if (preferences?.drugCodeOverrides) {
+  if (doseRes.routeToken !== 'NEB' && preferences?.drugCodeOverrides) {
     const upperDrug = drugName.toUpperCase();
     for (const key in preferences.drugCodeOverrides) {
       if (Object.prototype.hasOwnProperty.call(preferences.drugCodeOverrides, key)) {
@@ -359,7 +366,7 @@ function translateClinicalSigInternal(inbound: InboundOrder, preferences?: Parti
     // An explicit second administration is a separate regimen, not an
     // indication or supplemental sentence. Keep routine and PRN frequencies,
     // doses and course restrictions on their own clauses.
-    const regimens = inbound.rawProse.split(/\s+AND\s+(?=(?:(?:GIVE|TAKE|ADMINISTER|INJECT)\s+\d+(?:\.\d+)?|\d+(?:\.\d+)?\s*(?:ML|MILLILITERS?|VIALS?)\s+INHALE)\b)/i);
+    const regimens = inbound.rawProse.split(/\s+AND\s+(?=(?:(?:GIVE|TAKE|ADMINISTER|INJECT)\s+\d+(?:\.\d+)?|(?:INHALE|NEBULI[ZS]E|USE)\s+(?:\d+(?:\.\d+)?|ONE)\s*(?:ML|MILLILITERS?|VIALS?)|\d+(?:\.\d+)?\s*(?:ML|MILLILITERS?|VIALS?)\s+INHALE)\b)/i);
     if (regimens.length > 1 && regimens.some(p => /\b(?:AS NEEDED|PRN)\b/i.test(p))
         && regimens.some(p => !/\b(?:AS NEEDED|PRN)\b/i.test(p))) {
       const compiled = regimens.map(p => assembleSig(inbound.drugName, p, inbound.defaultSigTemplate, preferences, inbound.indication));

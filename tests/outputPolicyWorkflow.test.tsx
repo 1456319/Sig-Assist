@@ -48,3 +48,12 @@ it('updates an unedited Workbench draft immediately, preserves technician edits 
   fireEvent.click(screen.getByRole('button', { name: 'Add to review queue' }));
   expect(value(await screen.findByLabelText('Final SIG · editable, uppercase'))).toBe('1T BY MOUTH BID X7D');
 });
+
+it('puts 1V NEB first in the editable draft and keeps the source volume in the review warning', async () => {
+  render(<ReviewSession><WorkbenchView /></ReviewSession>);
+  await screen.findByText('0 saved discrepancy reports');
+  fireEvent.change(screen.getByPlaceholderText('e.g. Lisinopril 10mg'), { target: { value: 'EXAMPLE NEB SOLN' } });
+  fireEvent.change(screen.getByPlaceholderText(/Enter free text SIG/), { target: { value: 'Inhale 2 ml twice daily' } });
+  expect(value(await screen.findByLabelText('Final SIG · editable, uppercase'))).toBe('1V NEB BID');
+  expect((await screen.findAllByText(/Source dose 2 ML/)).length).toBeGreaterThan(0);
+});

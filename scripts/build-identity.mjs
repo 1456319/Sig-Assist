@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 
 const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const inputs = [
-  'package.json', 'package-lock.json', 'index.html', 'vite.config.ts', 'tsconfig.app.json',
+  'config/iguana-site.json', 'package.json', 'package-lock.json', 'index.html', 'vite.config.ts', 'tsconfig.app.json',
   'scripts/build-identity.mjs', 'scripts/build-demo.mjs', 'scripts/package-demo.py',
   'scripts/iguana-bridge.mjs', 'scripts/framework-desktop.mjs', 'scripts/framework-erx-context.mjs', 'scripts/pilot-journal.mjs', 'scripts/pilot-deidentification.mjs', 'scripts/framework-observer.mjs',
   'windows/FrameworkDesktop.cs', 'windows/Start-Sig-Assist.cmd', 'windows/Start-Sig-Assist-LAN.cmd',
@@ -44,6 +44,14 @@ export function getBuildIdentity(root = projectRoot) {
   for (const filename of buildInputPaths(root)) {
     hash.update(filename); hash.update('\0');
     const data = readFileSync(path.join(root, filename));
+    // The portal imports exactly these fields. A local fallback login is
+    // private runtime data and must not contribute to a published fingerprint.
+    if (filename === 'config/iguana-site.json') {
+      const { serverUrl, channel } = JSON.parse(data.toString('utf8'));
+      hash.update(JSON.stringify([serverUrl, channel]));
+      hash.update('\0');
+      continue;
+    }
     hash.update(/\.(?:tsx?|[cm]?js|json|html|css|svg|md|cs|cmd|bat|py|ps1|txt)$/.test(filename) ? data.toString('utf8').replace(/\r\n/g, '\n') : data);
     hash.update('\0');
   }

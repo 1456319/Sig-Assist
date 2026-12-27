@@ -34,6 +34,19 @@ describe('prototype source/package identity', () => {
     expect(getBuildIdentity(root).buildId).not.toBe(identity.buildId);
     expect(() => verifyPortableBuild(root)).toThrow(/stale/);
   });
+  it('fingerprints public site settings but ignores private login overrides', () => {
+    const { root, identity } = builtFixture();
+    const file = path.join(root, 'config/iguana-site.json');
+    const settings = JSON.parse(readFileSync(file, 'utf8'));
+    expect(settings.fallbackCredentials).toBeUndefined();
+    settings.fallbackCredentials = { username: 'synthetic', password: 'synthetic' };
+    writeFileSync(file, JSON.stringify(settings));
+    expect(getBuildIdentity(root)).toEqual(identity);
+    for (const key of ['serverUrl', 'channel']) {
+      writeFileSync(file, JSON.stringify({ ...settings, [key]: 'changed' }));
+      expect(() => verifyPortableBuild(root)).toThrow(/stale/);
+    }
+  });
   it('rejects a stale HTML page even if its manifest was updated', () => {
     const { root, identity } = builtFixture();
     writeFileSync(path.join(root, 'windows-demo/index.html'), `<meta name="sig-assist-version" content="0.0.0"><meta name="sig-assist-build" content="${identity.buildId}">`);

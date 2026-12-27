@@ -9,10 +9,10 @@ function translate(drugName: string, rawProse: string) {
 }
 
 describe('reported mistranslations, 2026-10-01', () => {
-  it.each(cases.reports.slice(0, 2))('retains unknown nebulizer vial size for manual review: $id', report => {
+  it.each(cases.reports.slice(0, 2))('flags the site 1V suggestion for manual size verification: $id', report => {
     const result = translate(report.drugName, report.rawProse);
-    expect(result.primarySig).toBe('ADM 3ML NEB Q6H PRN FSOBW');
-    expect(result.abnormalities.some(a => a.title === 'Nebulizer Volume Retained')).toBe(true);
+    expect(result.primarySig).toBe('1V NEB Q6H PRN FSOBW');
+    expect(result.abnormalities.some(a => a.id === 'nebulizer_vial_review')).toBe(true);
     expect(result.primarySig).not.toMatch(/\bPO\b/);
   });
 
@@ -35,7 +35,7 @@ describe('reported mistranslations, 2026-10-01', () => {
     const parsed = parseInboundOrder(cases.reports[0].rawProse);
     expect(parsed.drugName).toBe('UNKNOWN DRUG');
     expect(parsed.rawProse).toBe(cases.reports[0].rawProse);
-    expect(translateClinicalSig(parsed).primarySig).toBe('ADM 3ML NEB Q6H PRN FSOBW');
+    expect(translateClinicalSig(parsed).primarySig).toBe('1V NEB Q6H PRN FSOBW');
   });
 
   it.each([

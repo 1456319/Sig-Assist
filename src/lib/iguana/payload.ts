@@ -119,6 +119,8 @@ export function parseScriptLog(log: IguanaLog, emit: DiagnosticSink): ScriptEven
         uniqueAt(transaction, 'Facility');
         uniqueAt(transaction, 'Facility/Identification/FacilityID');
         uniqueAt(transaction, 'Patient');
+        uniqueAt(transaction, 'Patient/HumanPatient/Identification/MedicalRecordIdentificationNumberEHR');
+        uniqueAt(transaction, 'Patient/HumanPatient/Identification/PatientAccountNumber');
         uniqueAt(transaction, 'MedicationPrescribed');
         uniqueAt(transaction, 'MedicationPrescribed/DrugDescription');
         uniqueAt(transaction, 'MedicationPrescribed/Sig');
@@ -194,7 +196,14 @@ export function parseScriptLog(log: IguanaLog, emit: DiagnosticSink): ScriptEven
       if (isNewRx && [messageId, sender, pon, facility, patientRef, drug, directions].some(field => field && hasControlChars(field))) {
         throw new Error('SCRIPT message contains invalid control characters.');
       }
+      // Keep signed and schedule-marked messages available for translation.
+      // Their presence vetoes automatic advancement even if the UIA warning
+      // is hidden and the display name isn't in the local medication list.
+      const requiresManualProcessing = isNewRx && (repairs > 0 || Array.from(root.getElementsByTagName('*')).some(element =>
+        /^(?:deaschedule|drugschedule|controlledsubstance|epcs|signature)/i.test(element.localName) ||
+        (/^digitalsignature/i.test(element.localName) && !/^(false|0)$/i.test(element.textContent?.trim() ?? ''))));
       const event: ScriptEvent = {
+        ...(requiresManualProcessing ? { requiresManualProcessing } : {}),
         kind, messageId, sender, sentTime, relatesToMessageId: value(header, 'RelatesToMessageID'),
         pon, facility, patientRef,
         drug, directions,

@@ -19,11 +19,15 @@ import { matchesOrderQuery } from '../lib/orderSearch';
 import { reviewButtonClass, reviewInputClass } from './SigReviewPanel';
 import { FrameworkDetect } from './FrameworkDesktop';
 import { frameworkDesktop, probeAdvancementIdentity, type FrameworkDetection } from '../lib/frameworkDesktop';
-import { evaluatePhaseOneAdvancement, phaseOneDestinationLabel } from '../lib/phaseOneAdvancement';
+import { evaluatePhaseOneAdvancement, phaseOneDestinationLabel, PHASE_ONE_DESTINATIONS } from '../lib/phaseOneAdvancement';
 
-type DetectionAttempt = { started: number; singlePon: boolean; hasPonList: boolean };
+type DetectionAttempt = { started: number; singlePon: boolean; hasPonList: boolean; facilityCode?: string };
 
-export function IguanaConnectorPanel({ onSelect, searchQuery, onSearchChange, onLookupStart, onDesktopDetected, renderQueueTools, onCandidatesChange, onDetectionMatches, edcs }: {
+function facilityConflict(hint: string | undefined, facility: string) {
+  return !!hint?.trim() && hint.trim().toUpperCase() !== facility.trim().toUpperCase();
+}
+
+export function IguanaConnectorPanel({ onSelect, searchQuery, onSearchChange, onLookupStart, onDesktopDetected, renderQueueTools, onCandidatesChange, onDetectionMatches, edcs, edcRefreshPending }: {
   renderQueueTools?: (find: (pon: string) => void, verify: (documents: EdcDocument[], signal: AbortSignal, onResult: (document: EdcDocument, evidence: EdcDispositionEvidence) => void) => Promise<void>) => ReactNode;
   onSelect: (id: string) => void;
   searchQuery: string;
@@ -33,17 +37,20 @@ export function IguanaConnectorPanel({ onSelect, searchQuery, onSearchChange, on
   onDesktopDetected?: (result?: FrameworkDetection) => void;
   onDetectionMatches?: (started: number, candidates: LookupCandidate[], openId?: string) => void;
   edcs?: EdcSnapshot;
+  edcRefreshPending?: boolean;
 }) {
-  const { orders, setOrders, ready, exclusions } = useReviewSession();
+  const { orders, setOrders, ready, exclusions, policyRevision } = useReviewSession();
+  const latestPolicy = useRef(policyRevision); latestPolicy.current = policyRevision;
   const latestOrders = useRef(orders); latestOrders.current = orders;
   const latestEdcs = useRef(edcs); latestEdcs.current = edcs;
+  const edcUnavailable = useRef(false);
+  edcUnavailable.current = !!edcRefreshPending || !!edcs?.unresolved;
+  const phaseInFlight = useRef<'idle' | 'reading' | 'dispatched'>('idle');
   const select = useRef(onSelect); select.current = onSelect;
   const [diagnostics] = useState(() => new ConnectorDiagnostics());
   const [, redraw] = useState(0);
-  // **do not remove** — Preserve the autofilled Iguana base URL and credentials
-  // (http://iguanabalt01v:6543/ | admin | password from config/iguana-site.json).
-  // Use `.trim() ||` rather than `??` so an empty or whitespace-only
-  // `sig-assist-iguana-server` meta tag never clears `defaults.serverUrl`.
+  // A missing/blank meta value must not erase the packaged URL or channel.
+  // The fields below are for manual overrides. Automatic login stays in the bridge.
   const [config, setConfig] = useState(() => {
     const defaults = initialConnectorConfig();
     const metaServerUrl = document.querySelector<HTMLMetaElement>('meta[name="sig-assist-iguana-server"]')?.content?.trim();
@@ -119,6 +126,24 @@ export function IguanaConnectorPanel({ onSelect, searchQuery, onSearchChange, on
     return { ...result, candidates, events };
   }, [capture, diagnostics, setOrders, exclusions]);
 
+  function stopIntake() {
+    clearCandidates();
+    setPolling(false);
+    abort.current?.abort();
+    desktopAbort.current?.abort();
+    if (phaseInFlight.current === 'dispatched') {
+      // Aborting fetch cannot retract an invocation already handed to Windows.
+      const warning = 'Phase 1 uncertain (CHECK_FRAMEWORK): stop requested after dispatch. Inspect Framework before retrying.';
+      diagnostics.emit('error', 'phase1.uncertain', warning);
+      setPhaseOneStatus(warning);
+      setStatus('Stopped waiting for Framework.');
+    } else {
+      if (phaseInFlight.current === 'reading') setPhaseOneStatus('Phase 1 stopped by operator.');
+      setStatus('Stopped');
+    }
+    phaseInFlight.current = 'idle';
+  }
+
   const runQuery = useCallback(async (lookup?: {
     query: string;
     days?: number;
@@ -128,6 +153,7 @@ export function IguanaConnectorPanel({ onSelect, searchQuery, onSearchChange, on
     phaseOne?: { detected: FrameworkDetection };
   }) => {
     if (active.current) return;
+    phaseInFlight.current = lookup?.phaseOne ? 'reading' : 'idle';
     active.current = true; setBusy(true);
     const controller = new AbortController(); abort.current = controller;
     const generation = ++lookupGeneration.current;
@@ -205,7 +231,8 @@ export function IguanaConnectorPanel({ onSelect, searchQuery, onSearchChange, on
             onCandidatesChange?.(detectionCandidates);
           }
           // Opening the local review does not approve, advance, copy, or write.
-          if (lookup.detection.singlePon && !lookup.phaseOne && matches.length === 1 && matching === 1 &&
+          if (lookup.detection.singlePon && !lookup.phaseOne && matches.length === 1 && detectionCandidates.length === 1 &&
+              !facilityConflict(lookup.detection.facilityCode, matches[0].facility) &&
               !matches[0].cancelled && !matches[0].cancelRxReceived && !matches[0].intakeHold &&
               !result.saturated && !result.channelMismatches && !schemaExtraCount && !intake.summary.quarantined &&
               !intake.events.some(event => event.warnings.length || event.kind.toLowerCase() !== 'newrx')) {
@@ -244,15 +271,16 @@ export function IguanaConnectorPanel({ onSelect, searchQuery, onSearchChange, on
       }
 
       if (lookup?.phaseOne && current()) {
-        const evaluation = evaluatePhaseOneAdvancement({
-          detected: lookup.phaseOne.detected,
+        const detected = lookup.phaseOne.detected;
+        const evaluate = () => evaluatePhaseOneAdvancement({
+          detected,
           receipt: result.receipt,
           saturated: result.saturated,
           schemaExtraCount,
           channelMismatchCount: result.channelMismatches,
           events: intake.events,
           intakeSummary: intake.summary,
-          orders: intake.orders,
+          orders: latestOrders.current,
           candidateIds: intake.candidateIds,
           edcs: latestEdcs.current,
           translate: order => translateClinicalSig({
@@ -267,6 +295,7 @@ export function IguanaConnectorPanel({ onSelect, searchQuery, onSearchChange, on
             traceId: `PHASE1_${order.iguana?.messageId ?? order.pon}`,
           }, { exclusions }),
         });
+        const evaluation = evaluate();
         if (!evaluation.eligible) {
           diagnostics.emit('warn', 'phase1.hold', evaluation.message, { reason: evaluation.reason });
           setPhaseOneStatus(evaluation.message);
@@ -281,6 +310,20 @@ export function IguanaConnectorPanel({ onSelect, searchQuery, onSearchChange, on
           setPhaseOneStatus(message);
           return;
         }
+        // Preflight crosses two network waits. A DocuTrack snapshot, order
+        // cancellation, source revision or policy change can land in between.
+        // Recheck immediately before dispatch, with no intervening await.
+        const final = evaluate();
+        if (!final.eligible || edcUnavailable.current || final.order !== evaluation.order ||
+            policyRevision !== latestPolicy.current ||
+            facilityConflict(detected.erxContext?.facilityCode, final.order.facility) ||
+            detected.erxContext?.ambiguous) {
+          const message = !final.eligible ? final.message : 'Phase 1 hold: order, policy, facility or DocuTrack evidence changed or is incomplete. Check before retrying.';
+          diagnostics.emit('warn', 'phase1.hold', message, { reason: final.eligible ? 'ORDER_INELIGIBLE' : final.reason });
+          setPhaseOneStatus(message);
+          return;
+        }
+        phaseInFlight.current = 'dispatched';
         setPhaseOneStatus('Phase 1: invoking Process Request once in Framework…');
         try {
           const advance = await frameworkDesktop('process-request', {
@@ -292,15 +335,16 @@ export function IguanaConnectorPanel({ onSelect, searchQuery, onSearchChange, on
             eligibleNewRx: true,
             receipt: evaluation.receipt,
             identity: preflight.identity,
-          });
+          }, controller.signal);
           if (!current()) return;
-          if (advance.ok && advance.verified && advance.page) {
+          if (advance.ok && advance.attempted === true && !advance.uncertain && advance.verified && advance.page &&
+              Object.prototype.hasOwnProperty.call(PHASE_ONE_DESTINATIONS, advance.page)) {
             const destination = phaseOneDestinationLabel(advance.page);
             if (lookup.detection) onDetectionMatches?.(lookup.detection.started, detectionCandidates, evaluation.order.id);
             else select.current(evaluation.order.id);
             diagnostics.emit('info', 'phase1.advanced', 'Process Request invoked once and destination verified', { page: advance.page });
             setPhaseOneStatus(`Phase 1 complete: Process Request invoked once; Framework advanced to ${destination}. Stopped for technician review.`);
-          } else if (advance.uncertain || advance.attempted) {
+          } else if (advance.uncertain || advance.attempted !== false || advance.ok) {
             const message = 'Phase 1 uncertain (CHECK_FRAMEWORK): Process Request may have been invoked. Inspect Framework before taking any action; Sig-Assist will not retry.';
             diagnostics.emit('error', 'phase1.uncertain', message, { code: advance.code });
             setPhaseOneStatus(message);
@@ -322,8 +366,8 @@ export function IguanaConnectorPanel({ onSelect, searchQuery, onSearchChange, on
         diagnostics.emit('error', 'query.failed', 'Intake fetch failed; queue is unchanged', { error: String(error), consecutiveFailures: failures.current });
         setStatus(error instanceof Error ? error.message : String(error));
       }
-    } finally { active.current = false; setBusy(false); }
-  }, [applyLogs, capture, config, diagnostics, exclusions, onSearchChange, onCandidatesChange, onDetectionMatches]);
+    } finally { phaseInFlight.current = 'idle'; active.current = false; setBusy(false); }
+  }, [applyLogs, capture, config, diagnostics, exclusions, policyRevision, onSearchChange, onCandidatesChange, onDetectionMatches]);
 
   useEffect(() => {
     if (!polling) return;
@@ -384,8 +428,10 @@ export function IguanaConnectorPanel({ onSelect, searchQuery, onSearchChange, on
     void runQuery({ detection, query: '', timeFallback: { ...win, messageReceived, facilityCode, halfWindowMinutes } });
   }
   return <>{renderQueueTools?.(pon => {
+    if (busy || desktopBusy || polling) return;
+    onDesktopDetected?.(undefined);
     onSearchChange(pon);
-    if (canLive && !busy && !desktopBusy && !polling && ready !== false) lookup(pon, undefined, true);
+    if (canLive && ready !== false) lookup(pon, undefined, true);
   }, verifyEdcs)}<section className="rounded-lg border border-primary/40 bg-card p-4" aria-label="Find E-Rx">
     <h3 className="font-semibold">Find E‑Rx</h3>
     <div className="mt-3 space-y-3">
@@ -395,11 +441,11 @@ export function IguanaConnectorPanel({ onSelect, searchQuery, onSearchChange, on
         onDesktopBusyChange={setDesktopBusy}
         desktopAbortRef={desktopAbort}
         phaseOneStatus={phaseOneStatus}
-        onStart={() => { detectStarted.current = performance.now(); clearCandidates(); setEmptyLookup(undefined); setCandidateView(true); onCandidatesChange?.([]); onSearchChange(''); onLookupStart(); setPhaseOneStatus(''); onDesktopDetected?.(undefined); }}
+        onStart={isPhaseOne => { phaseInFlight.current = isPhaseOne ? 'reading' : 'idle'; detectStarted.current = performance.now(); clearCandidates(); setEmptyLookup(undefined); setCandidateView(true); onCandidatesChange?.([]); onSearchChange(''); onLookupStart(); setPhaseOneStatus(''); onDesktopDetected?.(undefined); }}
         onDetected={(result, options) => {
           onDesktopDetected?.(result);
           const isPhaseOne = options?.autoProcess === true;
-          const detection = { started: detectStarted.current ?? performance.now(), hasPonList: Array.isArray(result.pons), singlePon: !receivedTimeFallbackHold(result.erxContext) && !!result.pon && result.pons?.length === 1 && result.pons[0] === result.pon };
+          const detection = { facilityCode: result.erxContext?.facilityCode, started: detectStarted.current ?? performance.now(), hasPonList: Array.isArray(result.pons), singlePon: !receivedTimeFallbackHold(result.erxContext) && !!result.pon && result.pons?.length === 1 && result.pons[0] === result.pon };
           if (result.pon) {
             onSearchChange(result.pon);
             if (isPhaseOne && result.queueReady !== true) {
@@ -444,7 +490,7 @@ export function IguanaConnectorPanel({ onSelect, searchQuery, onSearchChange, on
       </div>}
       <div className="flex gap-2 flex-wrap">
         <button className={reviewButtonClass} disabled={!canLive || busy || desktopBusy || polling || ready === false} onClick={() => { clearCandidates(); cursor.current = ''; setEmptyLookup(undefined); setPolling(true); }}>Start polling</button>
-        <button className={reviewButtonClass} disabled={!busy && !desktopBusy && !polling} onClick={() => { clearCandidates(); setPolling(false); abort.current?.abort(); desktopAbort.current?.abort(); if (autoProcess) setPhaseOneStatus('Phase 1 stopped by operator.'); setStatus('Stopped'); }}>Stop intake</button>
+        <button className={reviewButtonClass} disabled={!busy && !desktopBusy && !polling} onClick={stopIntake}>Stop intake</button>
       </div>
       {!canLive && <p className="text-sm">Search saved orders here, or launch Start-Iguana-Connector.bat to find live E‑Rx orders.</p>}
       <details><summary className="cursor-pointer text-sm">Capture import and diagnostics</summary>

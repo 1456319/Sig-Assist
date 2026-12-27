@@ -15,7 +15,7 @@ export function FrameworkDetect({
   phaseOneStatus,
 }: {
   disabled: boolean;
-  onStart: () => void;
+  onStart: (isPhaseOne: boolean) => void;
   onDetected: (result: FrameworkDetection, options?: { autoProcess: boolean }) => void;
   autoProcess?: boolean;
   onAutoProcessChange?: (enabled: boolean) => void;
@@ -38,11 +38,14 @@ export function FrameworkDetect({
     localAbort.current = controller;
     if (desktopAbortRef) desktopAbortRef.current = controller;
     const generation = ++detectGeneration.current;
-    const isPhaseOne = !inspect && autoProcess;
+    // Window selection is always passive. Consume opt-in on the click, even
+    // if the helper times out or the operator stops in the eight-second wait.
+    const isPhaseOne = autoProcess && !inspect && !chooseWindow;
+    if (autoProcess && !inspect) onAutoProcessChange?.(false);
     const effectiveChooseWindow = chooseWindow || isPhaseOne;
     setBusy(true); onDesktopBusyChange?.(true);
     setEvidence(undefined); setFound(undefined);
-    if (!inspect) onStart();
+    if (!inspect) onStart(isPhaseOne);
     setStatus(isPhaseOne
       ? 'Auto Process E-Rx (Phase 1): click inside the Framework Work Queue window within 8 seconds and keep it in front. Use Stop intake to cancel.'
       : effectiveChooseWindow
@@ -105,7 +108,7 @@ export function FrameworkDetect({
     </div>
     {onAutoProcessChange && <label className="flex items-start gap-2 text-xs">
       <input type="checkbox" role="switch" checked={autoProcess} disabled={disabled || busy} onChange={event => onAutoProcessChange(event.target.checked)} />
-      <span>Auto Process E-Rx (Phase 1): detect the foreground NewRx Work Queue screen, verify exact Iguana lookup and translation, invoke Process Request once, and stop at the next screen.</span>
+      <span>Auto Process E-Rx (Phase 1) · I verified this is a non-controlled NewRx. Detect and check the order, invoke Process Request once and stop at the next screen. Choose entry window only reads.</span>
     </label>}
     <p className="text-sm" role="status">{status}</p>
     {!!phaseOneStatus && <p className="text-sm font-medium rounded-md border border-primary/40 bg-primary/5 p-2" role="status">{phaseOneStatus}</p>}

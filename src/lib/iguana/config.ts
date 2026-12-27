@@ -1,12 +1,11 @@
-import siteProfile from '../../../config/iguana-site.json';
+import { serverUrl, channel } from '../../../config/iguana-site.json';
 import type { ConnectorConfig } from './types';
 
-// **do not remove** — Autofilled Iguana base URL, credentials, and channel from config/iguana-site.json.
-// Never clear these defaults (http://iguanabalt01v:6543/ | admin | password) when a workstation does not supply an overriding site profile.
-export const DEFAULT_IGUANA_SERVER_URL = siteProfile.serverUrl || 'http://iguanabalt01v:6543/';
-export const DEFAULT_IGUANA_USERNAME = siteProfile.fallbackCredentials?.username || 'admin';
-export const DEFAULT_IGUANA_PASSWORD = siteProfile.fallbackCredentials?.password || 'password';
-export const DEFAULT_IGUANA_CHANNEL = siteProfile.channel || 'MessageBroker';
+// Only the non-secret site defaults belong in the page. The bridge discovers
+// the login or uses an installed, server-matched private profile. In particular,
+// changing the URL and switching to manual auth must never reuse another site's login.
+export const DEFAULT_IGUANA_SERVER_URL = serverUrl.trim();
+export const DEFAULT_IGUANA_CHANNEL = channel.trim() || 'MessageBroker';
 
 /** Calendar arithmetic keeps midnight correct across month/year and DST changes. */
 export function yesterdayMidnight(now = new Date()): string {
@@ -24,8 +23,8 @@ export function daysAgoMidnight(days: number, now = new Date()): string {
 export function initialConnectorConfig(now = new Date()): ConnectorConfig {
   return {
     serverUrl: DEFAULT_IGUANA_SERVER_URL,
-    username: DEFAULT_IGUANA_USERNAME,
-    password: DEFAULT_IGUANA_PASSWORD,
+    username: '',
+    password: '',
     authMode: 'login-page',
     channel: DEFAULT_IGUANA_CHANNEL,
     after: yesterdayMidnight(now),

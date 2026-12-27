@@ -687,3 +687,18 @@ describe('local read-only bridge', () => {
     for (const port of [-1, 65536, 4190.5, NaN]) await expect(start({ port })).rejects.toThrow('SIG_ASSIST_CONNECTOR_PORT');
   });
 });
+
+it('issues Phase 1 receipts only for the configured server and channel', async () => {
+  const desktop = Object.assign(vi.fn(), { noteQuery: vi.fn(() => 'accepted') });
+  const siteProfile = { serverUrl: 'http://synthetic.invalid', channel: 'MessageBroker' };
+  const bridge = await listen(createBridge({ siteProfile, desktop, fetchImpl: async () => new Response('<export/>', { headers: { 'Content-Type': 'application/xml' } }) }));
+  const check = async (overrides: Record<string, string> = {}) => (await fetch(bridge + '/connector/query', {
+    method: 'POST', headers: { 'Content-Type': 'application/json', Origin: bridge, 'Sec-Fetch-Site': 'same-origin' },
+    body: JSON.stringify({ ...config, ...siteProfile, phaseToken: 'token', ...overrides }),
+  })).json();
+  expect(await check({ serverUrl: 'http://other.invalid' })).toMatchObject({ ok: true });
+  expect(await check({ channel: 'Other' })).toMatchObject({ ok: true });
+  expect(desktop.noteQuery).not.toHaveBeenCalled();
+  expect(await check()).toMatchObject({ receipt: 'accepted' });
+  expect(desktop.noteQuery).toHaveBeenCalledTimes(1);
+});
