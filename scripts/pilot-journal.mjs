@@ -151,7 +151,7 @@ export function createPilotJournal({ baseDir, baseDirs = baseDir ? [baseDir] : [
   return {
     status, pseudonym, observationKey: () => key?.toString('hex'),
     start: body => serialize(() => guarded(async () => {
-      if (session?.active) return status();
+      if (session?.active) return { ...status(), created: false };
       const sessionId = randomUUID(); const startedMs = now();
       if (!baseDirs.length) throw new Error('No recording destination configured.');
       const deidentified = body?.recordingMode === 'deidentified';
@@ -170,7 +170,7 @@ export function createPilotJournal({ baseDir, baseDirs = baseDir ? [baseDir] : [
       key = randomBytes(32); previous = new Map(); unsynced.clear(); fileErrorCode = undefined;
       session = { sessionId, directory, active: true, startedMs, startedTick: monotonic(), startedAt: new Date(startedMs).toISOString(), appVersion: version(body?.appVersion), observeDesktop: body?.observeDesktop !== false, automaticObservation: body?.observeDesktop !== false, recordingMode: deidentified ? 'deidentified' : 'private', rawClinicalText: !deidentified && body?.observeDesktop !== false, seq: 0, workflowEvents: 0, translationEvents: 0, droppedWorkflow: 0, droppedTranslation: 0, browserDroppedWorkflow: 0, browserDroppedTranslation: 0, browserDrops: new Map(), fileError: false, batches: new Set(), files: [], streams: { workflow: { part: 1, partBytes: 0 }, translation: { part: 1, partBytes: 0 } } };
       for (const field of ['appBuildId', 'bridgeBuildId', 'desktopBuildId']) if (/^[a-f0-9]{64}$/.test(body?.[field] || '')) session[field] = body[field];
-      await append('workflow', 'session.start', { appVersion: session.appVersion, nodeVersion: process.version, platform: process.platform, arch: process.arch, observeDesktop: session.observeDesktop }); await manifest(); return status();
+      await append('workflow', 'session.start', { appVersion: session.appVersion, nodeVersion: process.version, platform: process.platform, arch: process.arch, observeDesktop: session.observeDesktop }); await manifest(); return { ...status(), created: true };
     })),
     record: (code, fields = {}) => serialize(() => guarded(async () => {
       if (!session?.active) return;

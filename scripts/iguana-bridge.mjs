@@ -796,6 +796,45 @@ export function createBridge({ htmlPath = defaultHtmlPath(), fetchImpl = fetch, 
   const observer = createWorkflowObserver({ ...observerOptions, desktop, fallbackMs: observationIntervalMs,
     retainFrames: () => journal.status().recordingMode !== 'deidentified',
     onRecord: (frame, sessionId) => journal.workflow(frame, sessionId) });
+  // Journal serialization alone leaves a gap while observer.finish() drains
+  // pending frames. Order the entire lifecycle, including status reads, here.
+  // Frame writes stay on the journal's own queue so finish cannot deadlock.
+  let recorderTail = Promise.resolve();
+  function recorderTransition(operation) {
+    const result = recorderTail.then(operation);
+    recorderTail = result.catch(() => {});
+    return result;
+  }
+  async function stopRecorder(reason) {
+    clearInterval(observationTimer);
+    await observer.finish();
+    return journal.stop(reason);
+  }
+  async function recorderRequest(action, body) {
+    if (action === 'stop') return stopRecorder();
+    if (action === 'status') return journal.status();
+    if (action === 'observations') {
+      const status = journal.status();
+      if (!status.active) observer.stop();
+      // Never replay a previous clinical session's ring to a metadata-only session.
+      if (!status.observeDesktop) return { ok: true, active: false, sessionId: status.sessionId,
+        status: 'DESKTOP_OBSERVATION_OFF', eventSource: 'off', cursor: 0, gaps: 0, dropped: 0, frames: [] };
+      const updates = observer.updates(body.after, body.sessionId);
+      return { ok: true, ...updates, ...(status.recordingMode === 'deidentified' ? { frames: [], gaps: 0 } : {}) };
+    }
+    const page = body.recordingMode === 'deidentified' ? (await portablePage(htmlPath)).profile : undefined;
+    const status = await journal.start({ ...body,
+      ...(page ? { appVersion: page.appVersion, appBuildId: page.buildId } : {}),
+      bridgeBuildId, desktopBuildId: await desktopBuildId() });
+    clearInterval(observationTimer);
+    if (status.active && status.observeDesktop) observer.start(status.sessionId);
+    observationTimer = setInterval(() => {
+      if (!journal.status().active) { clearInterval(observationTimer); observer.stop(); return; }
+      journalRecord('recorder.heartbeat', {});
+    }, observationIntervalMs);
+    observationTimer.unref();
+    return { ...status, selectionRequired: status.observeDesktop && !desktop.observationBinding?.() };
+  }
   const record = (version, result) => {
     if (version === generation) connection = { state: result.ok ? 'connected' : 'unavailable', checkedAt: new Date().toISOString(), code: result.code, authSource: result.authSource };
   };
@@ -836,28 +875,10 @@ export function createBridge({ htmlPath = defaultHtmlPath(), fetchImpl = fetch, 
       try {
         const body = JSON.parse(await limitedText(request, 512 * 1024));
         const action = request.url.split('/').pop();
-        if (action === 'status') { send(200, journal.status()); return; }
-        if (action === 'observations') {
-          const status = journal.status();
-          if (!status.active) observer.stop();
-          // A metadata-only session must not replay a previous clinical session's ring.
-          if (!status.observeDesktop) { send(200, { ok: true, active: false, sessionId: status.sessionId, status: 'DESKTOP_OBSERVATION_OFF', eventSource: 'off', cursor: 0, gaps: 0, dropped: 0, frames: [] }); return; }
-          const updates = observer.updates(body.after, body.sessionId);
-          // The legacy browser dataset collector consumes this ring. Sanitized
-          // sessions only expose its status, keeping raw frame values in memory.
-          send(200, { ok: true, ...updates, ...(status.recordingMode === 'deidentified' ? { frames: [], gaps: 0 } : {}) }); return;
+        if (['start', 'stop', 'status', 'observations'].includes(action)) {
+          send(200, await recorderTransition(() => recorderRequest(action, body)));
+          return;
         }
-        if (action === 'start') {
-          const page = body.recordingMode === 'deidentified' ? (await portablePage(htmlPath)).profile : undefined;
-          const status = await journal.start({ ...body,
-            ...(page ? { appVersion: page.appVersion, appBuildId: page.buildId } : {}),
-            bridgeBuildId, desktopBuildId: await desktopBuildId() });
-          clearInterval(observationTimer);
-          if (status.active && status.observeDesktop) observer.start(status.sessionId);
-          observationTimer = setInterval(() => { if (!journal.status().active) observer.stop(); journalRecord('recorder.heartbeat', {}); }, observationIntervalMs); observationTimer.unref();
-          send(200, { ...status, selectionRequired: status.observeDesktop && !desktop.observationBinding?.() }); return;
-        }
-        if (action === 'stop') { clearInterval(observationTimer); await observer.finish(); send(200, await journal.stop()); return; }
         if (action === 'order-events') { send(200, await journal.orderEvents(body)); return; }
         if (action === 'events') { send(200, await journal.ingest(body)); return; }
         if (action === 'checkpoint') { await journal.record('checkpoint', body); observer.request(); send(200, journal.status()); return; }
@@ -1076,7 +1097,7 @@ export function createBridge({ htmlPath = defaultHtmlPath(), fetchImpl = fetch, 
     });
     return probe;
   };
-  server.on('close', () => { for (const id of fullAutoImages.keys()) dropImage(id); probeController?.abort(); clearInterval(observationTimer); void observer.finish().then(() => journal.stop('CONNECTOR_CLOSED')).catch(() => {}); });
+  server.on('close', () => { for (const id of fullAutoImages.keys()) dropImage(id); probeController?.abort(); void recorderTransition(() => stopRecorder('CONNECTOR_CLOSED')); });
   return server;
 }
 

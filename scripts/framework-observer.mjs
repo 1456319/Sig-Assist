@@ -61,8 +61,9 @@ export function createWorkflowObserver({ desktop, onRecord, subscribeNative = st
         if (queueDropped > reportedDrops) {
           const dropped = queueDropped - reportedDrops;
           const gap = { sessionId: frameSession, id: ++sequence, observedAt: iso(), kind: 'observation_gap', dropped, evidence: 'queue_overflow', outcome: 'unverified' };
-          if (await onRecord(gap, frameSession) === false) { status = 'LOCAL_WRITE_STOPPED'; stop(); return; }
+          const savedGap = await onRecord(gap, frameSession);
           if (version !== generation || !running) return;
+          if (savedGap === false) { status = 'LOCAL_WRITE_STOPPED'; stop(); return; }
           reportedDrops += dropped; if (retainFrames()) ring.push(gap);
         }
         const record = { ...frame, sessionId: frameSession, id: ++sequence, observedAt: frame.observedAt || iso() };
@@ -72,7 +73,7 @@ export function createWorkflowObserver({ desktop, onRecord, subscribeNative = st
         if (retainFrames()) ring.push(record);
         while (ring.length > ringLimit) { ring.shift(); ringDropped++; }
       } catch { if (version === generation) { status = 'LOCAL_WRITE_FAILED'; stop(); } }
-    }).finally(() => { queuedWrites--; });
+    }).finally(() => { if (version === generation) queuedWrites--; });
   }
   let queuedWrites = 0;
   function native(event, version) {
@@ -196,22 +197,29 @@ export function createWorkflowObserver({ desktop, onRecord, subscribeNative = st
     running = false; accepting = false; generation++; subscriptionGeneration++; clearTimeout(timer); clearInterval(fallback);
     unsubscribe?.(); unsubscribe = undefined; subscribing = false; previous = undefined; bindingKey = undefined; requested = false; expeditedBurst = false;
     lastPreviewState = undefined; lastReadablePreview = undefined; lastReadPhase = undefined;
-    if (!status.startsWith('LOCAL_WRITE')) status = 'STOPPED';
+    // A forced retirement cannot claim that overflow evidence was saved.
+    if (!status.startsWith('LOCAL_WRITE')) status = queueDropped > reportedDrops ? 'UNSAVED_GAP' : 'STOPPED';
   }
   return {
     start(id = randomUUID()) {
-      if (running && id === sessionId) return;
-      stop(); sessionId = id; running = true; accepting = true; sequence = 0; ring = []; ringDropped = 0; queueDropped = 0; reportedDrops = 0; status = 'STARTING';
+      if (running && accepting && id === sessionId) return;
+      stop(); queuedWrites = 0; sessionId = id; running = true; accepting = true; sequence = 0; ring = []; ringDropped = 0; queueDropped = 0; reportedDrops = 0; status = 'STARTING';
       lastReadAt = -Infinity; firstRequestAt = 0; resumeAt = 0; failures = 0; lastCode = undefined; refreshBinding();
       request(); fallback = setInterval(() => { refreshBinding(); request(); }, fallbackMs); fallback.unref?.();
     },
     stop, request, refreshSelection, active, drain: () => writeChain,
-    async finish() { accepting = false; clearTimeout(timer); clearInterval(fallback); unsubscribe?.(); unsubscribe = undefined; subscriptionGeneration++; await writeChain; stop(); },
+    async finish() {
+      const retiring = generation;
+      accepting = false; clearTimeout(timer); clearInterval(fallback);
+      unsubscribe?.(); unsubscribe = undefined; subscriptionGeneration++;
+      await writeChain;
+      if (retiring === generation) stop();
+    },
     updates(after = 0, expectedSession) {
       const cursor = expectedSession === sessionId && Number.isSafeInteger(after) && after >= 0 ? after : 0;
       const oldest = ring[0]?.id ?? sequence + 1;
       return { active: running, sessionId, status, eventSource, cursor: ring.at(-1)?.id ?? 0,
-        gaps: cursor < oldest - 1 ? oldest - 1 - cursor : 0, dropped: queueDropped, retiredFrames: ringDropped, frames: ring.filter(row => row.id > cursor) };
+        gaps: cursor < oldest - 1 ? oldest - 1 - cursor : 0, dropped: queueDropped, unreportedDrops: queueDropped - reportedDrops, retiredFrames: ringDropped, frames: ring.filter(row => row.id > cursor) };
     },
   };
 }
