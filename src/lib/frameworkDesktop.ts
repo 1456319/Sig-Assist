@@ -13,6 +13,7 @@ export interface FrameworkDetection {
   token?: string;
   expiresAt?: number;
   queueReady?: boolean;
+  queueHold?: string;
   attempted?: boolean;
   destinationEvidence?: 'source_matched' | 'page_only';
   page?: string;

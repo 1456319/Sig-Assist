@@ -48,9 +48,11 @@ try {
   assert.equal(queueOnly.openErxWindows, 0); assert.deepEqual(queueOnly.pons, [], summary(queueOnly));
   // The fixture uses nested WPF captions and no automation ID on the three
   // wizard buttons, as in the installed provider. No production app is used.
-  for (const mode of ['phase-denial', 'phase-disabled', 'phase-control', 'phase-overlay', 'phase-late', 'phase-indexed', 'phase-shell', 'phase-wrong', 'phase-directions', 'phase-duplicate', 'phase-advance', 'phase-stuck']) {
+  for (const mode of ['phase-folder', 'phase-denial', 'phase-disabled', 'phase-control', 'phase-overlay', 'phase-late', 'phase-indexed', 'phase-shell', 'phase-wrong', 'phase-directions', 'phase-duplicate', 'phase-advance', 'phase-stuck']) {
     const fixture = await launch(mode, 'open', mode);
-    const detected = await run({ action: 'detect', armQueue: true });
+    const passive = await run({ action: 'detect' });
+    const detected = await run({ action: 'queue-window', entryWindow: passive.entryWindow });
+    if (mode === 'phase-folder') assert.equal(detected.queueHold, 'QUEUE_FOLDER');
     assert.equal(detected.entryWindow.pid, fixture.app.pid);
     assert.equal(detected.pon, 'SYNTHETIC-OPEN');
     const clicks = () => readFile(path.join(fixture.dir, 'invocations'), 'utf8');

@@ -398,7 +398,7 @@ public static class FrameworkDesktop {
                 try {
                     fallback = QueueField(active, "MessageReceivedTextbox").Length > 0 &&
                         QueueField(active, "MessageTypeTextbox") == "New Prescription Request" &&
-                        Regex.IsMatch(QueueField(active, "CurrentFolder"), @"^(?:Inbound|Process(?:\s*-\s*[A-Za-z0-9]+)?)$", RegexOptions.IgnoreCase);
+                        Regex.IsMatch(QueueField(active, "CurrentFolder"), @"^(?:Inbound|Process(?:\s*-\s*[A-Za-z0-9]+)?|Sweep\s*-\s*[A-Za-z0-9]{1,12})$", RegexOptions.IgnoreCase);
                 } catch (InvalidOperationException) { /* missing or conflicting header */ }
                 catch (FormatException) { /* unsupported timestamp */ }
             }
@@ -963,24 +963,31 @@ public static class FrameworkDesktop {
                 (Trim(row.title) == "Sender ID" && Trim(row.value) != expected.sender) ||
                 (expected.facility != null && Trim(row.title) == "Facility ID" && Trim(row.value) != expected.facility));
     }
-    static QueueBinding BindQueue(DesktopSnapshot snapshot, string pon, string testProcess, out ControlInfo process) {
+    static QueueBinding BindQueue(DesktopSnapshot snapshot, string pon, string testProcess, out ControlInfo process, out string hold) {
         process = null;
+        hold = "FOCUS_REQUIRED";
         try {
             var entry = snapshot.entryWindow;
             if (!ValidPon(pon) || snapshot.entryUnavailable || !QueueUnobstructed(entry, testProcess)) return null;
+            hold = "WINDOW_CHANGED";
             var window = snapshot.windows.Single();
             if (!window.openErx || window.incomplete || window.id != entry.id || window.handle != entry.handle || window.pid != entry.pid) return null;
+            hold = "QUEUE_LAYOUT";
             var active = ActiveControls(window);
             var nodes = active.ToDictionary(c => c.id);
             var wizard = active.Single(QueueWizard);
             var page = active.Single(c => WorkflowPage(c.automationId, c.name, c.className) != "");
             if (!wizard.enabled || !page.enabled || page.parentId != wizard.id || page.className != "ERxWorkQueueView" ||
                 page.automationId != "WorkQueueView" || !WorkflowWithin(wizard.element, entry.id, entry)) return null;
+            hold = "QUEUE_WARNING";
             if (QueueBlocked(window)) return null;
+            hold = "QUEUE_FOLDER";
             var fields = active.Where(c => QueueChild(c, page.id, nodes)).ToArray();
             string folder = QueueField(fields, "CurrentFolder");
-            if (!Regex.IsMatch(folder, @"^Process\s*-\s*[A-Za-z0-9]{1,12}$") ||
-                QueueField(fields, "MessageTypeTextbox") != "New Prescription Request") return null;
+            if (!Regex.IsMatch(folder, @"^(?:Process|Sweep)\s*-\s*[A-Za-z0-9]{1,12}$")) return null;
+            hold = "NOT_NEWRX";
+            if (QueueField(fields, "MessageTypeTextbox") != "New Prescription Request") return null;
+            hold = "QUEUE_BUTTONS";
             var buttons = active.Where(c => c.type == "ControlType.Button" && c.parentId == wizard.id).ToArray();
             if (buttons.Length != 3) return null;
             var back = buttons.Single(c => c.name == "BackButton");
@@ -989,16 +996,19 @@ public static class FrameworkDesktop {
                 !QueueCaption(buttons.Single(c => c.name == "CancelButton"), "CancelButton", "Quit", entry, wizard.id)) return null;
             object pattern;
             if (!back.element.TryGetCurrentPattern(InvokePattern.Pattern, out pattern) || !(pattern is InvokePattern)) return null;
+            hold = "QUEUE_GRID";
             var grid = window.grids.Single();
             if (grid.columnCount != 2 || grid.rowCount <= 0 || grid.rowCount > 512 ||
                 grid.accessibility.cleanup == "restore-failed" || grid.accessibility.cleanup == "guardian-pending") return null;
             var table = fields.Single(c => c.enabled && c.id == grid.id && c.automationId == "ERxGrid" && c.type == "ControlType.DataGrid");
             if (!WorkflowWithin(table.element, page.id, entry)) return null;
+            hold = "QUEUE_IDENTITY";
             var number = grid.rows.Single(r => PonTitle(r.title));
             var message = grid.rows.Single(r => Trim(r.title) == "Message ID");
             var sender = grid.rows.Single(r => Trim(r.title) == "Sender ID");
             if (Trim(number.value) != pon || Trim(message.value) == "" || Trim(sender.value) == "" ||
                 active.Any(c => Pon(c) != "" && Pon(c) != pon)) return null;
+            hold = "QUEUE_HEADER";
             process = back;
             return new QueueBinding { wizard = wizard.id, page = page.id, grid = table.id, button = back.id, folder = folder,
                 received = QueueField(fields, "MessageReceivedTextbox"), pon = pon, ponRow = number.index, messageRow = message.index,
@@ -1122,7 +1132,8 @@ public static class FrameworkDesktop {
                 AddRow(grid, row.index, row.title, row.value);
             }
             ControlInfo process;
-            var fresh = BindQueue(snapshot, expected.pon, testProcess, out process);
+            string hold;
+            var fresh = BindQueue(snapshot, expected.pon, testProcess, out process, out hold);
             if (fresh == null || fresh.facility != null && expected.facility != null && expected.facility != fresh.facility) return held;
             // Facility is often above the scrolled viewport. All three stable
             // identifiers, their indices, the wizard, controls and header must match.
@@ -1185,8 +1196,9 @@ public static class FrameworkDesktop {
             if (controls.Length == 1) fields[field] = FieldInfo(controls[0].window, controls[0].control, chosenField == field);
         }
         ControlInfo process;
-        var queueBinding = armQueue && pons.Length == 1 ? BindQueue(snapshot, pons[0], testProcess, out process) : null;
-        return new { ok = true, queueBinding, pon = pons.Length == 1 ? pons[0] : null, pons = pons, fields = fields, warnings = warnings,
+        string hold = "PON_UNAVAILABLE";
+        var queueBinding = armQueue && pons.Length == 1 ? BindQueue(snapshot, pons[0], testProcess, out process, out hold) : null;
+        return new { ok = true, queueBinding, queueHold = armQueue && queueBinding == null ? hold : null, pon = pons.Length == 1 ? pons[0] : null, pons = pons, fields = fields, warnings = warnings,
             instances = snapshot.windows.Select(w => w.pid).Distinct().Count(), openErxWindows = open.Length, viewportStatus = viewportStatus,
             entryWindow = snapshot.entryWindow, scanMode = snapshot.scanMode, diagnostics = snapshot };
     }
@@ -1209,7 +1221,47 @@ public static class FrameworkDesktop {
         }
         throw new Exception("The focused Framework window could not be identified. Choose it again.");
     }
-    static object ChooseEntryWindow(string testProcess, bool positionReview, bool armQueue) {
+    // Full Auto never accepts a browser-supplied handle or waits for a click.
+    // Revalidate a server selection, or require a single visible Framework root.
+    // Do not use ordinary Detect's first-in-Z-order fallback for an action.
+    static object AutoQueueWindow(string testProcess, EntryWindow entry) {
+        if (entry == null) {
+            var pids = new List<int>();
+            foreach (var process in Process.GetProcesses()) {
+                using (process) {
+                    try { if (FrameworkProcess(process, testProcess)) pids.Add(process.Id); } catch { }
+                }
+            }
+            foreach (int pid in pids) {
+                using (var process = Process.GetProcessById(pid)) {
+                    var roots = AutomationElement.RootElement.FindAll(TreeScope.Children,
+                        new PropertyCondition(AutomationElement.ProcessIdProperty, pid));
+                    foreach (AutomationElement root in roots) {
+                        if (root.Current.IsOffscreen || root.Current.NativeWindowHandle == 0) continue;
+                        if (entry != null) throw new Exception("Multiple Framework windows are visible. Use Choose entry window to select one.");
+                        entry = new EntryWindow { pid = pid, handle = root.Current.NativeWindowHandle, id = Id(root),
+                            title = root.Current.Name, started = process.StartTime.ToUniversalTime().Ticks.ToString() };
+                    }
+                }
+            }
+        }
+        if (entry == null) throw new Exception("Open a Framework Work Queue in this Windows session first.");
+        var target = RememberedRoot(entry, testProcess);
+        var handle = new IntPtr(entry.handle);
+        if (!target.Current.IsEnabled || NotResponding(entry, testProcess))
+            throw new Exception("Framework is blocked or not responding. No click attempted.");
+        if (GetForegroundWindow() != handle) {
+            SetForegroundWindow(handle);
+            var wait = Stopwatch.StartNew();
+            while (GetForegroundWindow() != handle && wait.ElapsedMilliseconds < 600) Pause(wait, 600, 40);
+        }
+        if (!QueueUnobstructed(entry, testProcess))
+            throw new Exception("Framework could not come to the foreground or has a dialog open. No click attempted.");
+        var snapshot = Scan(testProcess, true, false, entry, false, true, true);
+        snapshot.scanMode = "auto-queue";
+        return Detect(snapshot, null, null, true, testProcess);
+    }
+    static object ChooseEntryWindow(string testProcess, bool positionReview) {
         var watch = Stopwatch.StartNew();
         EntryWindow entry = null;
         while (watch.ElapsedMilliseconds < 8000) {
@@ -1220,8 +1272,8 @@ public static class FrameworkDesktop {
             Pause(watch, 8000, 120);
         }
         if (entry == null) throw new Exception("Click inside the Framework entry window and choose it again.");
-        var snapshot = Scan(testProcess, true, positionReview, entry, false, armQueue, true); snapshot.scanMode = "chosen-entry";
-        return Detect(snapshot, null, null, armQueue, testProcess);
+        var snapshot = Scan(testProcess, true, positionReview, entry, false, false, true); snapshot.scanMode = "chosen-entry";
+        return Detect(snapshot);
     }
     static object ChooseTarget(string field, string testProcess) {
         if (field != "sig" && field != "times") throw new Exception("Unknown destination field.");
@@ -2667,8 +2719,9 @@ public static class FrameworkDesktop {
             if (action == "docutrack") { Console.WriteLine(Serialize(DocuTrackQueue(testProcess))); return 0; }
             if (action == "target") { Console.WriteLine(Serialize(ChooseTarget(Text(input["field"]), testProcess))); return 0; }
             bool positionReview = input.ContainsKey("positionReview") && Object.Equals(input["positionReview"], true);
-            if (action == "window") { Console.WriteLine(Serialize(ChooseEntryWindow(testProcess, positionReview, input.ContainsKey("armQueue") && Object.Equals(input["armQueue"], true)))); return 0; }
+            if (action == "window") { Console.WriteLine(Serialize(ChooseEntryWindow(testProcess, positionReview))); return 0; }
             var entry = input.ContainsKey("entryWindow") ? InputWindow(input["entryWindow"]) : null;
+            if (action == "queue-window") { Console.WriteLine(Serialize(AutoQueueWindow(testProcess, entry))); return 0; }
             if (action == "process-request") { Console.WriteLine(Serialize(ProcessQueueOnce(input, entry, testProcess))); return 0; }
             if (action == "watch") return WatchEvents(entry, testProcess, input.ContainsKey("parentPid") ? Convert.ToInt32(input["parentPid"]) : 0,
                 testProcess != null && input.ContainsKey("testUiaUnavailable") && Object.Equals(input["testUiaUnavailable"], true));

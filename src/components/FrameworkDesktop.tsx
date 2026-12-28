@@ -8,8 +8,7 @@ export function FrameworkDetect({
   disabled,
   onStart,
   onDetected,
-  autoProcess = false,
-  onAutoProcessChange,
+  onAutoFailure,
   onDesktopBusyChange,
   desktopAbortRef,
   phaseOneStatus,
@@ -17,8 +16,7 @@ export function FrameworkDetect({
   disabled: boolean;
   onStart: (isPhaseOne: boolean) => void;
   onDetected: (result: FrameworkDetection, options?: { autoProcess: boolean }) => void;
-  autoProcess?: boolean;
-  onAutoProcessChange?: (enabled: boolean) => void;
+  onAutoFailure?: () => void;
   onDesktopBusyChange?: (busy: boolean) => void;
   desktopAbortRef?: { current?: AbortController };
   phaseOneStatus?: string;
@@ -33,37 +31,36 @@ export function FrameworkDetect({
 
   useEffect(() => () => { localAbort.current?.abort(); }, []);
 
-  async function detect(inspect = false, chooseWindow = false) {
+  async function detect(mode: 'detect' | 'inspect' | 'choose' | 'auto' = 'detect') {
+    if (localAbort.current || disabled) return;
+    const inspect = mode === 'inspect';
+    const chooseWindow = mode === 'choose';
+    const isPhaseOne = mode === 'auto';
     const controller = new AbortController();
     localAbort.current = controller;
     if (desktopAbortRef) desktopAbortRef.current = controller;
     const generation = ++detectGeneration.current;
-    // Window selection is always passive. Consume opt-in on the click, even
-    // if the helper times out or the operator stops in the eight-second wait.
-    const isPhaseOne = autoProcess && !inspect && !chooseWindow;
-    if (autoProcess && !inspect) onAutoProcessChange?.(false);
-    const effectiveChooseWindow = chooseWindow || isPhaseOne;
     setBusy(true); onDesktopBusyChange?.(true);
     setEvidence(undefined); setFound(undefined);
     if (!inspect) onStart(isPhaseOne);
     setStatus(isPhaseOne
-      ? 'Auto Process E-Rx (Phase 1): click inside the Framework Work Queue window within 8 seconds and keep it in front. Use Stop intake to cancel.'
-      : effectiveChooseWindow
+      ? 'Full Auto is locating the Framework Work Queue and reading the open order… Use Stop intake to cancel.'
+      : chooseWindow
         ? 'Click inside the Framework window you use for E-Rx entry within 8 seconds, then keep it in front until reading finishes. Sig-Assist will remember that window.'
         : 'Reading the E-Rx entry window… Framework may come forward if its grid needs a direct accessibility read.');
     try {
       const payload = inspect
         ? {}
         : isPhaseOne
-          ? { positionReview: false, chooseWindow: true, processOnce: true }
-          : { positionReview, ...(effectiveChooseWindow ? { chooseWindow: true } : {}) };
+          ? { positionReview: false, autoWindow: true, processOnce: true }
+          : { positionReview, ...(chooseWindow ? { chooseWindow: true } : {}) };
       const result = await frameworkDesktop(inspect ? 'inspect' : 'detect', payload, controller.signal);
       if (controller.signal.aborted || generation !== detectGeneration.current) {
         setStatus('Stopped');
         return;
       }
       setEvidence(result.diagnostics);
-      if (!result.ok) { setStatus(result.error || 'Framework could not be detected.'); return; }
+      if (!result.ok) { if (isPhaseOne) onAutoFailure?.(); setStatus(result.error || 'Framework could not be detected.'); return; }
       if (inspect) { downloadDesktopDiagnostics(result.diagnostics); setStatus('Desktop diagnostics saved. They contain order information.'); }
       else {
         setFound(result);
@@ -84,13 +81,14 @@ export function FrameworkDetect({
         } else if (result.openErxWindows) {
           message = 'The open E-Rx was found, but its PON could not be read. Export desktop diagnostics or use the search below; sending remains available after review.';
         }
-        setStatus(instances + message);
+        setStatus(isPhaseOne ? '' : instances + message);
       }
     } catch (error) {
       if (controller.signal.aborted || generation !== detectGeneration.current) {
         setStatus('Stopped');
         return;
       }
+      if (isPhaseOne) onAutoFailure?.();
       setStatus(error instanceof Error ? error.message : String(error));
     } finally {
       if (localAbort.current === controller) localAbort.current = undefined;
@@ -102,15 +100,13 @@ export function FrameworkDetect({
   }
   return <div className="rounded-md border border-primary/40 p-3 space-y-2">
     <div className="flex flex-wrap items-center gap-2">
-      <button type="button" className={`${reviewButtonClass} bg-primary text-primary-foreground`} disabled={disabled || busy} onClick={() => void detect()}>{autoProcess ? 'Auto Process E-Rx' : 'Detect open E-Rx'}</button>
-      <button type="button" className={reviewButtonClass} disabled={disabled || busy} onClick={() => void detect(false, true)}>Choose entry window</button>
+      <button type="button" className={`${reviewButtonClass} bg-primary text-primary-foreground`} disabled={disabled || busy} onClick={() => void detect()}>Detect open E-Rx</button>
+      <button type="button" className={reviewButtonClass} disabled={disabled || busy} onClick={() => void detect('auto')}>Full Auto</button>
+      <button type="button" className={reviewButtonClass} disabled={disabled || busy} onClick={() => void detect('choose')}>Choose entry window</button>
       <span className="text-xs text-muted-foreground">Windows desktop integration · pilot</span>
     </div>
-    {onAutoProcessChange && <label className="flex items-start gap-2 text-xs">
-      <input type="checkbox" role="switch" checked={autoProcess} disabled={disabled || busy} onChange={event => onAutoProcessChange(event.target.checked)} />
-      <span>Auto Process E-Rx (Phase 1) · I verified this is a non-controlled NewRx. Detect and check the order, invoke Process Request once and stop at the next screen. Choose entry window only reads.</span>
-    </label>}
-    <p className="text-sm" role="status">{status}</p>
+    <p className="text-xs text-muted-foreground">Full Auto checks one open NewRx and invokes Process Request once if eligible. This build stops at the next screen. Detect and Choose only read.</p>
+    {status && <p className="text-sm" role="status">{status}</p>}
     {!!phaseOneStatus && <p className="text-sm font-medium rounded-md border border-primary/40 bg-primary/5 p-2" role="status">{phaseOneStatus}</p>}
     {!!evidence && !found?.pon && <button type="button" className={reviewButtonClass} disabled={busy} onClick={() => downloadDesktopDiagnostics(evidence)}>Download PON detection report</button>}
     {found?.entryWindow && <p className="text-xs text-muted-foreground">Entry window: {found.entryWindow.title}. Other Framework windows are ignored.</p>}
@@ -120,7 +116,7 @@ export function FrameworkDetect({
     <details><summary className="text-xs cursor-pointer">Framework detection help</summary>
       <p className="text-xs text-muted-foreground my-2">Run the connector inside the same Windows/Citrix session as Framework. On the first detection, bring your E-Rx entry window forward before returning here. Sig-Assist remembers the first entry window it finds while the connector stays open. Subsequent detections and diagnostics read only that window, even when other Framework instances have E-Rxs open. Choose entry window lets you select or switch it explicitly. Detection stops at the PON; Iguana supplies the directions and administration times. If the PON cannot be read, export desktop diagnostics. The export includes order text.</p>
       <label className="flex gap-2 text-xs my-2"><input type="checkbox" checked={positionReview} disabled={disabled || busy} onChange={event => setPositionReview(event.target.checked)} />Also position Framework at the SIG/admin-times section (slower). It looks for RxFill Indicator / All Fill Statuses, otherwise leaves the details at the bottom.</label>
-      <button type="button" className={reviewButtonClass} disabled={disabled || busy} onClick={() => void detect(true)}>Export desktop diagnostics</button>
+      <button type="button" className={reviewButtonClass} disabled={disabled || busy} onClick={() => void detect('inspect')}>Export desktop diagnostics</button>
     </details>
   </div>;
 }

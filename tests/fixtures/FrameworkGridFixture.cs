@@ -242,7 +242,7 @@ public static class Fixture {
                 AutomationProperties.SetAutomationId(page, "WorkQueueView");
                 page.Children.Add(TextField("MessageReceivedTextbox", "12/14/2026 14:51:16"));
                 page.Children.Add(TextField("MessageTypeTextbox", "New Prescription Request"));
-                page.Children.Add(TextField("CurrentFolder", "Process - 69B"));
+                page.Children.Add(TextField("CurrentFolder", mode == "phase-advance" ? "Sweep - 02" : mode == "phase-folder" ? "Pending - 02" : "Process - 69B"));
                 if (mode == "phase-control") page.Children.Add(TextField("EPCSMessageTextbox", "Warning"));
                 Action overlay = delegate {
                     var sibling = new View { ProviderClass = "ERxSelectFolderModalView" };

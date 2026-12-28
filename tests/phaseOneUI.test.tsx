@@ -39,10 +39,6 @@ function healthResponse() {
   });
 }
 
-function enablePhaseOne() {
-  fireEvent.click(screen.getByRole('switch', { name: /Auto Process E-Rx \(Phase 1\)/i }));
-}
-
 beforeEach(() => { localStorage.clear(); });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
@@ -66,11 +62,10 @@ describe('Phase 1 Auto Process E-Rx UI and automatic holds', () => {
     vi.stubGlobal('fetch', fetcher);
 
     render(<Harness />);
-    enablePhaseOne();
-    fireEvent.click(screen.getByRole('button', { name: 'Auto Process E-Rx' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Full Auto' }));
 
     await screen.findByText(/Phase 1 complete: Process Request invoked once; Framework advanced to Patient Selection/i, { selector: '[role="status"]' });
-    expect(JSON.parse(String(fetcher.mock.calls[0][1]?.body))).toEqual({ positionReview: false, chooseWindow: true, processOnce: true });
+    expect(JSON.parse(String(fetcher.mock.calls[0][1]?.body))).toEqual({ positionReview: false, autoWindow: true, processOnce: true });
     expect(JSON.parse(String(fetcher.mock.calls[1][1]?.body))).toMatchObject({ filter: pon, phaseToken: 'phase1-token', before: '' });
     const processCalls = fetcher.mock.calls.filter(([url]) => url === '/connector/desktop/process-request');
     expect(processCalls).toHaveLength(1);
@@ -106,8 +101,7 @@ describe('Phase 1 Auto Process E-Rx UI and automatic holds', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Show E-DC PONs' }));
     await screen.findByText(/1 E-DC documents with a PON/);
 
-    enablePhaseOne();
-    fireEvent.click(screen.getByRole('button', { name: 'Auto Process E-Rx' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Full Auto' }));
 
     await screen.findByText(/Phase 1 hold: a DocuTrack E-DC discontinuation warning/i, { selector: '[role="status"]' });
     expect(fetcher.mock.calls.some(([url]) => url === '/connector/desktop/process-request')).toBe(false);
@@ -134,14 +128,13 @@ describe('Phase 1 Auto Process E-Rx UI and automatic holds', () => {
     vi.stubGlobal('fetch', fetcher);
 
     render(<Harness />);
-    enablePhaseOne();
-    fireEvent.click(screen.getByRole('button', { name: 'Auto Process E-Rx' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Full Auto' }));
 
     await screen.findByText(/Phase 1 hold:/i, { selector: '[role="status"]' });
     expect(fetcher.mock.calls.some(([url]) => url === '/connector/desktop/process-request')).toBe(false);
   });
 
-  it('enables Stop intake during the initial 8-second window selection and cancels late responses', async () => {
+  it('enables Stop intake during the automatic window discovery and cancels late responses', async () => {
     let resolveDetect!: (response: Response) => void;
     let detectSignal: AbortSignal | undefined;
     const fetcher = vi.fn<(url: string, init?: RequestInit) => Promise<Response>>().mockImplementation(async (url, init) => {
@@ -154,13 +147,12 @@ describe('Phase 1 Auto Process E-Rx UI and automatic holds', () => {
     vi.stubGlobal('fetch', fetcher);
 
     render(<Harness />);
-    enablePhaseOne();
     const stopButton = screen.getByRole('button', { name: 'Stop intake' }) as HTMLButtonElement;
     expect(stopButton.disabled).toBe(true);
 
-    fireEvent.click(screen.getByRole('button', { name: 'Auto Process E-Rx' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Full Auto' }));
     await waitFor(() => expect(stopButton.disabled).toBe(false));
-    expect(screen.getByText(/click inside the Framework Work Queue window within 8 seconds/i)).toBeTruthy();
+    expect(screen.getByText(/locating the Framework Work Queue/i)).toBeTruthy();
 
     fireEvent.click(stopButton);
     expect(detectSignal?.aborted).toBe(true);
@@ -192,8 +184,7 @@ describe('Phase 1 Auto Process E-Rx UI and automatic holds', () => {
     vi.stubGlobal('fetch', fetcher);
 
     render(<Harness />);
-    enablePhaseOne();
-    fireEvent.click(screen.getByRole('button', { name: 'Auto Process E-Rx' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Full Auto' }));
 
     await screen.findByText(/Phase 1 uncertain \(CHECK_FRAMEWORK\)/i, { selector: '[role="status"]' });
     expect(fetcher.mock.calls.filter(([url]) => url === '/connector/desktop/process-request')).toHaveLength(1);
@@ -222,11 +213,10 @@ describe('Phase 1 intent and changes during verification', () => {
     });
     vi.stubGlobal('fetch', fetcher);
     render(<Harness />);
-    enablePhaseOne();
     return fetcher;
   }
-  function run() { fireEvent.click(screen.getByRole('button', { name: 'Auto Process E-Rx' })); }
-  it('never arms Process Request through Choose entry window, even with the switch on', async () => {
+  function run() { fireEvent.click(screen.getByRole('button', { name: 'Full Auto' })); }
+  it('never arms Process Request through Choose entry window', async () => {
     const fetcher = start();
     fireEvent.click(screen.getByRole('button', { name: 'Choose entry window' }));
     await screen.findByText(/Search complete:/i);
@@ -297,7 +287,7 @@ describe('Phase 1 intent and changes during verification', () => {
     await act(async () => { release(json(done)); });
     expect(fetcher.mock.calls.filter(([url]) => url === advance)).toHaveLength(1);
     expect(screen.getByText(/CHECK_FRAMEWORK/, { selector: '[role="status"]' })).toBeTruthy();
-    expect((screen.getByRole('switch', { name: /Auto Process/ }) as HTMLInputElement).checked).toBe(false);
+    expect(screen.queryByRole('switch', { name: /Auto Process/ })).toBeNull();
   });
   it.each([
     ['unverified nebulizer vial', newRx({ pon, directions: 'Inhale 2 ml via nebulizer twice daily' }).replace('Example 0.5 MG Tablet', 'EXAMPLE NEB SOLUTION').replace(/<Instruction>.*?<\/Instruction>/, '')],

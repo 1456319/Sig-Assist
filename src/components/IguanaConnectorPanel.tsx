@@ -64,7 +64,6 @@ export function IguanaConnectorPanel({ onSelect, searchQuery, onSearchChange, on
   const [polling, setPolling] = useState(false);
   const [busy, setBusy] = useState(false);
   const [desktopBusy, setDesktopBusy] = useState(false);
-  const [autoProcess, setAutoProcess] = useState(false);
   const [phaseOneStatus, setPhaseOneStatus] = useState('');
   const [status, setStatus] = useState('Enter a PON and find the E‑Rx, or load recent orders. Choose the correct order below.');
   // Detected and DocuTrack PONs identify one order; retain that mode on retry.
@@ -385,6 +384,10 @@ export function IguanaConnectorPanel({ onSelect, searchQuery, onSearchChange, on
     } catch (error) {
       if (controller.signal.aborted || generation !== lookupGeneration.current) return;
       else {
+        if (lookup?.phaseOne) {
+          setPhaseOneStatus('Full Auto stopped before dispatch. The order lookup or eligibility check failed.');
+          diagnostics.emit('warn', 'phase1.hold', 'Lookup or eligibility check failed', { reason: 'LOOKUP_FAILED' });
+        }
         failures.current++;
         diagnostics.emit('error', 'query.failed', 'Intake fetch failed; queue is unchanged', { error: String(error), consecutiveFailures: failures.current });
         setStatus(error instanceof Error ? error.message : String(error));
@@ -459,12 +462,16 @@ export function IguanaConnectorPanel({ onSelect, searchQuery, onSearchChange, on
     <h3 className="font-semibold">Find E‑Rx</h3>
     <div className="mt-3 space-y-3">
       <FrameworkDetect disabled={!canLive || busy || polling || ready === false}
-        autoProcess={autoProcess}
-        onAutoProcessChange={enabled => { setAutoProcess(enabled); setPhaseOneStatus(''); }}
+        onAutoFailure={() => {
+          phaseInFlight.current = 'idle';
+          diagnostics.emit('warn', 'phase1.hold', 'Full Auto could not acquire Framework', { reason: 'WINDOW_UNAVAILABLE' });
+        }}
         onDesktopBusyChange={setDesktopBusy}
         desktopAbortRef={desktopAbort}
         phaseOneStatus={phaseOneStatus}
-        onStart={isPhaseOne => { phaseInFlight.current = isPhaseOne ? 'reading' : 'idle'; detectStarted.current = performance.now(); clearCandidates(); setEmptyLookup(undefined); setCandidateView(true); onCandidatesChange?.([]); onSearchChange(''); onLookupStart(); setPhaseOneStatus(''); onDesktopDetected?.(undefined); }}
+        onStart={isPhaseOne => {
+          if (isPhaseOne) diagnostics.emit('info', 'phase1.begin', 'Locating the active Work Queue');
+          phaseInFlight.current = isPhaseOne ? 'reading' : 'idle'; detectStarted.current = performance.now(); clearCandidates(); setEmptyLookup(undefined); setCandidateView(true); onCandidatesChange?.([]); onSearchChange(''); onLookupStart(); setPhaseOneStatus(''); onDesktopDetected?.(undefined); }}
         onDetected={(result, options) => {
           onDesktopDetected?.(result);
           const isPhaseOne = options?.autoProcess === true;
@@ -472,13 +479,18 @@ export function IguanaConnectorPanel({ onSelect, searchQuery, onSearchChange, on
           if (result.pon) {
             onSearchChange(result.pon);
             if (isPhaseOne && result.queueReady !== true) {
-              setPhaseOneStatus('Phase 1 hold: Framework Work Queue is not armed for automatic Process Request (verify active NewRx window, single PON, and no blocking warnings).');
+              const reason = result.queueHold || 'QUEUE_NOT_ARMED';
+              diagnostics.emit('warn', 'phase1.hold', 'Work Queue verification stopped before dispatch', { reason });
+              setPhaseOneStatus(`Phase 1 hold (${reason}): Framework Work Queue is not armed for automatic Process Request. No click attempted. Checking Iguana for manual review.`);
               lookup(result.pon, undefined, true, undefined, { ...detection, singlePon: false });
             } else {
+              if (isPhaseOne) setPhaseOneStatus('Full Auto is matching the order in Iguana and checking the translation…');
               lookup(result.pon, undefined, true, isPhaseOne ? { detected: result } : undefined, detection);
             }
           } else {
             if (isPhaseOne) {
+              phaseInFlight.current = 'idle';
+              diagnostics.emit('warn', 'phase1.hold', 'Single PON unavailable', { reason: result.queueHold || 'PON_UNAVAILABLE' });
               setPhaseOneStatus('Phase 1 hold: verified single PON was not readable from Framework. Ambiguous or time-only matches stay with the technician.');
             }
             if (!result.pons?.length && result.erxContext?.messageReceived && !receivedTimeFallbackHold(result.erxContext)) {

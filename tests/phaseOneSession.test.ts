@@ -5,7 +5,7 @@ import { createDesktopSession } from '../scripts/framework-desktop.mjs';
 const entryWindow = { pid: 42, id: 'root', handle: 151, started: 'start' };
 const queueBinding = { pon: 'SYN-1', messageId: 'SYN-A', sender: 'SYN-B', facility: 'SITE' };
 const detect = { ok: true, entryWindow, queueBinding, pon: queueBinding.pon, pons: [queueBinding.pon] };
-const arm = { processOnce: true, chooseWindow: true };
+const arm = { processOnce: true, autoWindow: true };
 const body = { ...queueBinding, eligibleNewRx: true, receipt: 'query', identity: { advancementHelperId: 'artifact' } };
 const success = { ok: true, attempted: true, verified: true, page: 'patient_selection' };
 function harness(outcome: () => Promise<unknown> = async () => success) {
@@ -18,12 +18,20 @@ function harness(outcome: () => Promise<unknown> = async () => success) {
 }
 
 describe('one foreground queue transition', () => {
+  it('never arms passive selection or a legacy checkbox request and ignores client handles', async () => {
+    const { desktop, run } = harness();
+    const passive = await desktop('detect', { ...arm, chooseWindow: true });
+    expect(passive.queueReady).toBeUndefined();
+    expect(desktop.noteQuery(passive.token, body.pon, 'invalid')).toBeUndefined();
+    await desktop('detect', { ...arm, entryWindow: { pid: 999 } });
+    expect(run.mock.calls[1][0]).toEqual({ action: 'queue-window', positionReview: false, entryWindow });
+  });
   it('uses the server binding exactly once, ignores supplied UI controls and never returns selectors', async () => {
     const { desktop, run, advance } = harness();
     const initial = await desktop('detect', arm);
     expect(initial.queueReady).toBe(true);
     expect(initial.queueBinding).toBeUndefined();
-    expect(run.mock.calls[0][0]).toEqual({ action: 'window', armQueue: true, positionReview: false });
+    expect(run.mock.calls[0][0]).toEqual({ action: 'queue-window', positionReview: false });
     expect(desktop.noteQuery(initial.token, body.pon, 'query')).toBe('query');
     expect(await advance(initial.token, { entryWindow: { pid: 9 }, button: 'NextButton' })).toMatchObject(success);
     expect(run.mock.calls[1][0]).toEqual({ action: 'process-request', queueBinding, entryWindow, helperId: 'artifact' });
