@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { translateFreeTextSig } from './sigEngine';
+import { translateFreeTextSig } from '../../src/lib/sigEngine';
 
 describe('structured SIG engine', () => {
   it('calculates a volume from a concentration', () => {

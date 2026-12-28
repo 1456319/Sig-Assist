@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { compareSig } from './sigComparison';
-import { sigRegressionFixtures } from './sigRegressionFixtures';
-import { translateFreeTextSig } from './sigEngine';
+import { compareSig } from '../../src/lib/sigComparison';
+import { sigRegressionFixtures } from '../../src/lib/sigRegressionFixtures';
+import { translateFreeTextSig } from '../../src/lib/sigEngine';
 
 describe('SIG regression fixtures', () => {
   for (const fixture of sigRegressionFixtures.filter((fixture) => fixture.name !== 'site synonym variants')) {

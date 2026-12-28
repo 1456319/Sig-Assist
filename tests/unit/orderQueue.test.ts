@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { cancelOrder, editDraft, orderKey, saveOrder, sourceStamp, type OrderSource, type QueueOrder } from './orderQueue';
+import { cancelOrder, editDraft, orderKey, saveOrder, sourceStamp, type OrderSource, type QueueOrder } from '../../src/lib/orderQueue';
 
 describe('orderKey', () => {
   it('combines facility, patient reference, and PON', () => {

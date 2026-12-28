@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { createTranslationDiagnostic, redactDirections, SessionDiagnosticSink, toGitHubIssueDraft } from './translationDiagnostics';
-import { translateFreeTextSig } from './sigEngine';
+import { createTranslationDiagnostic, redactDirections, SessionDiagnosticSink, toGitHubIssueDraft } from '../../src/lib/translationDiagnostics';
+import { translateFreeTextSig } from '../../src/lib/sigEngine';
 
 describe('translation diagnostics', () => {
   it('redacts long identifiers and dates by default', () => {

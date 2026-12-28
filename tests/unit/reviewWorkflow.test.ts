@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { cancelOrder, editDraft, orderKey, saveOrder, sourceStamp, type OrderSource } from './orderQueue';
-import { copyBlockReason, excludedMatches, finalSig, reviewStamp, type SigExclusion } from './reviewPolicy';
-import { extractHl7DirectionsField, runParser } from './parser';
-import { translateFreeTextSig } from './sigEngine';
+import { cancelOrder, editDraft, orderKey, saveOrder, sourceStamp, type OrderSource } from '../../src/lib/orderQueue';
+import { copyBlockReason, excludedMatches, finalSig, reviewStamp, type SigExclusion } from '../../src/lib/reviewPolicy';
+import { extractHl7DirectionsField, runParser } from '../../src/lib/parser';
+import { translateFreeTextSig } from '../../src/lib/sigEngine';
 
 const source: OrderSource = { facility: 'DEMO', patientRef: 'PERSON-A', pon: 'PON-1', drug: 'Example tablets', directions: 'Take 1 tablet by mouth twice daily.\nKeep this line unchanged.' };
 
