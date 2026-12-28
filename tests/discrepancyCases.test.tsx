@@ -19,6 +19,21 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+it('does not pull focus from Notes back into the corrected SIG after opening', () => {
+  vi.useFakeTimers();
+  try {
+    render(<DiscrepancyPanel pon="SYN" drugName="Synthetic" rawProse="Source" generatedSig="DRAFT" currentDraft="DRAFT" onDiscrepancySaved={vi.fn()} />);
+    fireEvent.click(screen.getByRole('button', { name: /Flag Discrepancy/ }));
+    const notes = screen.getByLabelText('Notes / Rationale:');
+    notes.focus();
+    vi.advanceTimersByTime(100);
+    expect(document.activeElement === notes).toBe(true);
+    expect((screen.getByLabelText('Technician Preferred / Corrected SIG:') as HTMLTextAreaElement).value).toBe('DRAFT');
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 it('captures the original and edited Queue SIG separately, persists after reload, and exports all cases without changing review', async () => {
   const ui = <ReviewSession><OrderQueueView /></ReviewSession>;
   let host = render(ui);

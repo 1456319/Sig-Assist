@@ -1,8 +1,8 @@
 # Full Auto startup and repository handoff
 
-Runtime checkpoint `3c3905d395786f786211dc8de78d668aac7d22a9` on
-`fix/fullauto-launch-and-recovery` contains the regenerated 0.1.47 download
-(build `182042a443b0`). Target branch is `Prototype-FullAuto`.
+Launcher checkpoint `3c3905d395786f786211dc8de78d668aac7d22a9` on
+`fix/fullauto-launch-and-recovery` is included in [PR 61](https://github.com/1456319/Sig-Assist/pull/61).
+Use the updated 0.1.47 download (build `b9c2da6f4fba`). Target branch is `Prototype-FullAuto`.
 
 ## Where to work
 
@@ -51,3 +51,11 @@ A page name alone is insufficient. Save and final submission remain manual.
 - The first full run after incorporating PR 60 exposed one changed parser
   expectation. Its corrected suite passed 13/13. See the combined PR checks
   for the full rerun and final Windows results. No live processing was tested.
+
+- Corrected checkpoint `d053911` passed 1,927 local tests with the extended
+  timeout and Ubuntu CI. Windows passed first-use discovery and launcher
+  checks. An earlier Windows run exposed a delayed focus change that could
+  insert report notes into the corrected SIG. The new regression reproduced
+  it before the fix. All ten discrepancy tests passed after focusing only on
+  mount. Rebuilt and verified the ZIP. Use the latest PR checks for results
+  including the added focus regression.
