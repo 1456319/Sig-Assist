@@ -90,6 +90,26 @@ try {
   assert.equal((await readFile(cachedNode)).equals(bytes), true);
   console.log('PASS: cached runtime reused without downloading again.');
 
+  // A nested checkout can contain leftover files from a ZIP extraction.
+  // Exercise both shortcuts with a competing bridge and a cached runtime.
+  const checkout = path.join(temp, 'source ! & (test)');
+  for (const dir of ['windows', 'windows-demo', 'scripts']) await mkdir(path.join(checkout, dir), { recursive: true });
+  const shortcuts = ['start-iguana-connector.bat', 'windows-demo/Start-Iguana-Connector.bat', 'windows/Start-Sig-Assist-LAN.cmd'];
+  for (const file of [...shortcuts, 'windows/launch-connector.cmd']) await cp(path.join(root, file), path.join(checkout, file));
+  await writeFile(path.join(checkout, 'scripts/build-identity.mjs'), 'console.log("checked local source")');
+  await writeFile(path.join(checkout, 'windows-demo/iguana-bridge.mjs'), 'console.log("wrong bridge")');
+  await writeFile(path.join(checkout, 'scripts/iguana-bridge.mjs'), 'console.log("source bridge", process.argv[2])');
+  for (const shortcut of shortcuts) {
+    const attempt = run(path.join(checkout, shortcut), '--probe', { ...env, SIG_ASSIST_BACKGROUND: '1' });
+    attempt.child.stdin.end('\r\n');
+    const { code, output } = await attempt.done;
+    assert.equal(code, 0, output);
+    assert.match(output, /checked local source/);
+    assert.match(output, /source bridge --probe/);
+    assert.doesNotMatch(output, /wrong bridge/);
+  }
+  console.log('PASS: root, nested and LAN launchers select the same checkout bridge.');
+
   // Existing PATH Node is selected even with no writable user profile.
   const installed = await check(launcher, { ...env, PATH: `${path.dirname(process.execPath)};${env.PATH}`, LOCALAPPDATA: '' });
   assert.doesNotMatch(installed, /Downloading|Setting up/);

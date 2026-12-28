@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { resolveIndicationToken } from './indicationEngine';
+import { resolveIndicationToken } from '../../../src/lib/clinical/indicationEngine';
 
 describe('resolveIndicationToken', () => {
   it('returns undefined for undefined or empty input', () => {

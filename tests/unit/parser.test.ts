@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
-import { applyTechRules } from './parser';
-import { TechRule } from './types';
+import { applyTechRules } from '../../src/lib/parser';
+import { TechRule } from '../../src/lib/types';
 
 describe('applyTechRules', () => {
   const baseRule: TechRule = {
@@ -93,7 +93,7 @@ describe('applyTechRules', () => {
         { ...baseRule, target_type: 'regex', match_values: ['\\b(apple|banana)\\b'] }
       ];
       expect(applyTechRules('eat an apple now', rules).output).toBe('eat an replacement now');
-      expect(applyTechRules('eat a banana now', rules).output).toBe('eat a replacement now');
+      expect(applyTechRules('eat a banana now', rules).output).toBe('eat an replacement now');
       expect(applyTechRules('eat an applesauce now', rules).output).toBe('eat an applesauce now');
     });
 

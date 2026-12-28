@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { convertMedicationAmount, doseForSolidQuantity, doseForVolume, volumeForDose } from './sigMath';
+import { convertMedicationAmount, doseForSolidQuantity, doseForVolume, volumeForDose } from '../../src/lib/sigMath';
 
 describe('SIG dose math', () => {
   it('converts compatible mass units without converting units to mass', () => {

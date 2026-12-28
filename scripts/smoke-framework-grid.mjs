@@ -42,7 +42,17 @@ try {
     }); child.stdin.end(JSON.stringify(input));
   });
   const summary = found => JSON.stringify({ ...found, diagnostics: found.diagnostics?.windows.map(w => ({ pid: w.pid, openErx: w.openErx, incomplete: w.incomplete, grids: w.grids, controls: w.controls.length })) });
+  // First use must discover one visible root without any remembered handle.
+  const single = await launch('auto-discovery', 'open', 'phase-advance');
+  const auto = await run({ action: 'queue-window' });
+  assert.equal(auto.entryWindow?.pid, single.app.pid, summary(auto));
+  assert.equal(auto.queueBinding?.folder, 'Sweep - 02', summary(auto));
+  await assert.rejects(readFile(path.join(single.dir, 'invocations')));
+  await stop(single.app);
   const idle = await launch('idle1', 'idle'); await launch('idle2', 'idle'); await launch('idle3', 'idle');
+  const ambiguous = await run({ action: 'queue-window' });
+  assert.equal(ambiguous.ok, false);
+  assert.match(ambiguous.error, /Multiple Framework windows/);
   const triage = await launch('triage', 'triage');
   const queueOnly = await run({ action: 'detect' });
   assert.equal(queueOnly.openErxWindows, 0); assert.deepEqual(queueOnly.pons, [], summary(queueOnly));

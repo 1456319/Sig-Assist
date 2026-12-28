@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { isUnknownElementalCandidate, resolveFormulationEquivalent } from './formulationEquivalences';
+import { isUnknownElementalCandidate, resolveFormulationEquivalent } from '../../src/lib/formulationEquivalences';
 
 describe('formulation equivalences', () => {
   it('calculates known named formulations', () => {

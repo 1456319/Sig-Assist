@@ -2,6 +2,22 @@ import { describe, expect, it } from 'vitest';
 import { translateRecognizedPhrases } from '../src/lib/clinical/partialTranslation';
 
 describe('translateRecognizedPhrases', () => {
+  it.each([
+    ['  inject 1 unit per sliding scale before meals  ', 'INJECT 1 UNIT PER SLIDING SCALE BEFORE MEALS'],
+    ['SLIDING SCALE if 150-200 give 2 units', 'SLIDING SCALE IF 150-200 GIVE 2 UNITS'],
+    ['take 1 tablet orally', 'TAKE 1 TABLET PO'],
+    ['via PEG tube', 'PEGT'],
+    ['through J-TUBE', 'JT'],
+    ['inhale via a nebulizer', 'INHALE NEB'],
+    ['take 1 tablet every 8 hours', 'TAKE 1 TABLET Q8H'],
+    ['take 1 tablet for 2 weeks', 'TAKE 1 TABLET X2WK'],
+    ['take 1 tablet for 1 month', 'TAKE 1 TABLET X1M'],
+    ['take 1 tablet for 12345 days', 'TAKE 1 TABLET FOR 12345 DAYS'],
+    ['take 1 tablet for pain', 'TAKE 1 TABLET FPAIN'],
+  ])('preserves the original phrase regression for %s', (input, expected) => {
+    expect(translateRecognizedPhrases(input)).toBe(expected);
+  });
+
   describe('sliding scale bypass', () => {
     it('bypasses translation for sliding scale insulin directions', () => {
       const input = 'Inject as per sliding scale: if 181 - 200 = 1 unit, subcutaneously before meals for DM';
@@ -106,6 +122,8 @@ describe('translateRecognizedPhrases', () => {
       expect(translateRecognizedPhrases('Take 1 tablet every 12 hours')).toBe('TAKE 1 TABLET Q12H');
       // Interval not in SIG_CODE_REFERENCE (e.g. 5 hours) formats with standard expansion
       expect(translateRecognizedPhrases('Take 1 tablet every 5 hours')).toBe('TAKE 1 TABLET Q5H');
+      // Word-number normalization before hourly schedule mapping
+      expect(translateRecognizedPhrases('take 1 tablet every twenty-four hrs')).toBe('TAKE 1 TABLET Q24H');
       // Every 0 hours is invalid and preserved
       expect(translateRecognizedPhrases('Take 1 tablet every 0 hours')).toBe('TAKE 1 TABLET EVERY 0 HOURS');
     });
@@ -113,6 +131,8 @@ describe('translateRecognizedPhrases', () => {
 
   describe('duration translations', () => {
     it('translates valid duration codes present in SIG_CODE_REFERENCE', () => {
+      expect(translateRecognizedPhrases('take 1 tablet for 5 days')).toBe('TAKE 1 TABLET X5D');
+      expect(translateRecognizedPhrases('take 1 tablet for five days')).toBe('TAKE 1 TABLET X5D');
       expect(translateRecognizedPhrases('Take 1 tablet daily for 7 days')).toBe('TAKE 1 TABLET QD X7D');
       expect(translateRecognizedPhrases('Take 1 tablet daily for 10 days')).toBe('TAKE 1 TABLET QD X10D');
       expect(translateRecognizedPhrases('Take 1 tablet daily for 14 days')).toBe('TAKE 1 TABLET QD X14D');
@@ -144,6 +164,10 @@ describe('translateRecognizedPhrases', () => {
     it('translates text before and after indication span correctly', () => {
       expect(translateRecognizedPhrases('Take 1 tablet by mouth for pain as needed')).toBe('TAKE 1 TABLET PO FPAIN PRN');
       expect(translateRecognizedPhrases('Take 1 tablet by mouth for GERD in the evening')).toBe('TAKE 1 TABLET PO FGERD QPM');
+      expect(translateRecognizedPhrases('take 1 tablet for type 2 diabetes')).toBe('TAKE 1 TABLET FDM2');
+      expect(translateRecognizedPhrases('take 1 tablet related to HTN')).toBe('TAKE 1 TABLET FHTN');
+      expect(translateRecognizedPhrases('take 1 tablet related to cough as needed')).toBe('TAKE 1 TABLET FCOU PRN');
+      expect(translateRecognizedPhrases('take 1 tablet for pain every 8 hours')).toBe('TAKE 1 TABLET FPAIN Q8H');
     });
   });
 

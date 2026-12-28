@@ -1,5 +1,6 @@
 @echo off
 setlocal EnableExtensions DisableDelayedExpansion
+if /i not "%SIG_VITE_MODE%"=="preview" set "SIG_VITE_MODE=dev"
 set "sig_assist_dir=%~dp0..\"
 pushd "%sig_assist_dir%" >nul
 if errorlevel 1 goto missing_directory
