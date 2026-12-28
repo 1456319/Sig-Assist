@@ -320,8 +320,12 @@ describe('Received-time lookup scope', () => {
     const win = { openErx: true, title: 'Synthetic (ROUTE)', grids: [grid], controls: [control('MessageReceivedTextbox', firstReceived)] };
     const result = { diagnostics: { windows: [win] } };
     expect(extractErxContext(result)?.facilityCode).toBe('SITE-A');
+    expect(extractErxContext({ ...result, pon: 'SYN' })?.facilityCode).toBe('SITE-A');
     grid.rows.push({ title: 'facility id', value: 'SITE-B' });
     expect(extractErxContext(result)).toEqual({ messageReceived: firstReceived });
+    expect(extractErxContext({ ...result, pon: 'SYN' })).toEqual({ ambiguous: true });
+    expect(extractErxContext({ ...result, pons: ['SYN'], diagnostics: { windows: [{ ...win, grids: [] }] } }))
+      .toEqual({ messageReceived: firstReceived });
     win.title = 'Synthetic';
     grid.rows.pop();
     grid.expanded = false;
@@ -358,7 +362,7 @@ describe('Hidden grid recovery with many possible orders', () => {
     const fetcher = vi.fn<(url: string, init?: RequestInit) => Promise<Response>>(async (url) => new Response(JSON.stringify(
       url.endsWith('/detect')
         ? { ok: true, pon: null, pons: [], openErxWindows: 1,
-            erxContext: { messageReceived: '12/02/2026 04:20:01', messageType: 'New Prescription Request', currentFolder: 'Process - 03', facilityCode } }
+            erxContext: { messageReceived: '12/02/2026 04:20:01', messageType: 'New Prescription Request', currentFolder: 'Sweep - 03', facilityCode } }
         : { ok: true, status: 200, body: await bodies.shift() ?? '<export/>' },
     ), { headers: { 'content-type': 'application/json' } }));
     vi.stubGlobal('fetch', fetcher);

@@ -22,6 +22,7 @@ if args.site_profile:
     files.extend(["README.txt", "IGUANA-CONNECTOR.md", "FRAMEWORK-DESKTOP.md", "DOCUTRACK-EDC.md",
                   "DESKTOP-RECOVERY-2026-10-04.md", "TRANSLATOR-2026-10-04.md", "TRANSLATOR-2026-11-09.md"])
 sources = {
+    "Start-Iguana-Connector.bat": demo.parent / "windows" / "launch-connector.cmd",
     "framework-observer.mjs": demo.parent / "scripts" / "framework-observer.mjs",
     "SIG-DATASET.md": demo.parent / "docs" / "SIG-DATASET.md",
     "TEMPORARY-INTENSIFIED-LOGGING.md": demo.parent / "docs" / "TEMPORARY-INTENSIFIED-LOGGING.md",
@@ -75,6 +76,7 @@ else:
         f"Build: {identity['buildId']}\r\n"
         "Extract the ZIP and run Start-Sig-Assist.bat for the offline demo.\r\n"
         "For desktop access run Start-Iguana-Connector.bat in the same Windows session.\r\n"
+        "Full Auto checks one open NewRx and can invoke Process Request once. It stops at the next screen.\r\n"
         "Enter your Iguana server URL in Live connection settings if you use live lookup.\r\n"
     ).encode("utf-8")
 if args.pilot_log_location:

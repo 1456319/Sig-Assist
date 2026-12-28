@@ -209,6 +209,7 @@ try {
     if (input.action === 'queue-window') {
       return { ok: true, queueBinding, pon: queueBinding.pon, pons: [queueBinding.pon], openErxWindows: 1,
         entryWindow: { pid: 2, id: 'fixture', started: '100', handle: 101 },
+        diagnostics: { windows: [{ openErx: true, title: 'Synthetic (ALIAS)', controls: [], grids: [] }] },
         erxContext: { messageReceived: '12/14/2026 14:51:16', currentFolder: 'Sweep - 02', messageType: 'New Prescription Request' } };
     }
     assert.equal(input.action, 'process-request');

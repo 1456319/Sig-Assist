@@ -15,7 +15,7 @@ const temp = await mkdtemp(path.join(tmpdir(), 'sig-node-bootstrap-'));
 const folder = path.join(temp, 'launcher folder ! & (test)');
 const profile = path.join(temp, 'user profile ! & (test)');
 const launcher = path.join(folder, 'Start-Iguana-Connector.bat');
-const source = await readFile(path.join(root, 'windows-demo/Start-Iguana-Connector.bat'), 'utf8');
+const source = await readFile(path.join(root, 'windows/launch-connector.cmd'), 'utf8');
 const version = source.match(/set "SIG_VERSION=([\d.]+)"/)[1];
 const expectedHash = source.match(/if "%SIG_ARCH%"=="x64" set "SIG_SHA=([a-f0-9]{64})"/)[1];
 const siteProfile = { serverUrl: 'http://127.0.0.1:1', channel: 'BootstrapDemo' };
@@ -180,6 +180,19 @@ try {
   assert.ok(retainedPage === servedPage, live.output());
   await stopTree(live); live = undefined;
   console.log('PASS: the online updater retains the newer local ZIP.');
+  // Equal versions can come from different review branches. Prefer the local artifact.
+  publishedVersion = JSON.parse(await readFile(path.join(folder, 'BUILD.json'), 'utf8')).version;
+  live = run(launcher, '--no-browser', updateEnv);
+  let equalPage;
+  for (let i = 0; i < 100; i++) {
+    try {
+      equalPage = await (await fetch(`http://127.0.0.1:${port}/`, { signal: AbortSignal.timeout(1000) })).text();
+      break;
+    } catch { await new Promise(resolve => setTimeout(resolve, 100)); }
+  }
+  assert.equal(downloadCount, 0, 'An equal-version remote build must not replace the extracted ZIP.');
+  assert.ok(equalPage === servedPage, live.output());
+  await stopTree(live); live = undefined;
   publishedVersion = '9.9.9';
   live = run(launcher, '--no-browser', updateEnv);
   let updatedReady = false;

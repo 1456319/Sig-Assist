@@ -41,3 +41,16 @@ findings. Record the remote commit, completed checks, pending checks and concret
 next steps in the repository handoff, and report any preservation failure plainly.
 Local working trees, local commits, stashes and agent transcripts are not the
 remote backup.
+
+## Source ownership
+
+- Edit connector startup in `windows/launch-connector.cmd`. Both checkout BAT
+  shortcuts forward arguments and exit codes. The flat ZIP installs the CMD
+  as `Start-Iguana-Connector.bat` through `scripts/package-demo.py`.
+- Edit browser controls in `src/components/FrameworkDesktop.tsx` and the
+  workflow in `src/components/IguanaConnectorPanel.tsx`. The connector session
+  lives in `scripts/framework-desktop.mjs` and native UIA in `windows/FrameworkDesktop.cs`.
+- Generate the portable page, manifest and ZIP together. Never edit bundled
+  HTML, unpack helpers into windows-demo, or commit TypeScript cache files.
+- Keep executable regression cases in `tests/` and `tests/fixtures/`. Link
+  from docs. Regenerate SIG codes from the one document in `docs/`.

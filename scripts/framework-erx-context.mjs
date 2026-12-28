@@ -69,7 +69,7 @@ function visibleValues(controls, targetName) {
   });
 }
 
-export function extractErxContext({ erxContext, diagnostics, entryWindow } = {}) {
+export function extractErxContext({ erxContext, diagnostics, entryWindow, pon, pons } = {}) {
   const openWindows = Array.isArray(diagnostics?.windows) ? diagnostics.windows.filter(window => window?.openErx) : [];
   if (erxContext?.ambiguous === true || openWindows.length > 1) return { ambiguous: true };
   const window = openWindows[0];
@@ -97,8 +97,14 @@ export function extractErxContext({ erxContext, diagnostics, entryWindow } = {})
     .map(row => cleanValue(row.value)).filter(value => value && /^[A-Za-z0-9_-]+$/.test(value));
   const reported = cleanValue(erxContext?.facilityCode);
   if (reported) ids.push(reported);
-  const facilityCode = new Set(ids.map(textKey)).size > 1 ? undefined
-    : ids[0] ?? (window ? facilityFromTitle(window.title ?? entryWindow?.title) : undefined);
+  // The window caption may show a site mnemonic in a different namespace
+  // from SCRIPT FacilityID. Use it for Received searches only. Never turn it
+  // into an order identifier when binding or verifying an exact PON.
+  const conflict = new Set(ids.map(textKey)).size > 1;
+  const identified = !!pon || !!pons?.length;
+  if (conflict && identified) return { ambiguous: true };
+  const facilityCode = conflict ? undefined
+    : ids[0] ?? (!identified && window ? facilityFromTitle(window.title ?? entryWindow?.title) : undefined);
   if (facilityCode) context.facilityCode = facilityCode;
   return Object.keys(context).length ? context : undefined;
 }
@@ -111,7 +117,7 @@ export function receivedTimeFallbackHold(context) {
   if (messageType && !['newrx', 'newrxrequest', 'newprescription', 'newprescriptionrequest'].includes(messageType)) {
     return 'The open message is not a new prescription. Use Find E-Rx to search manually.';
   }
-  if (context.currentFolder && !/^(?:inbound|process(?:\s*-\s*[a-z0-9]+)?)$/i.test(context.currentFolder)) {
+  if (context.currentFolder && !/^(?:inbound|process(?:\s*-\s*[a-z0-9]+)?|sweep\s*-\s*[a-z0-9]{1,12})$/i.test(context.currentFolder)) {
     return 'The Framework folder is outside the received-time lookup scope. Use Find E-Rx to search manually.';
   }
   return undefined;

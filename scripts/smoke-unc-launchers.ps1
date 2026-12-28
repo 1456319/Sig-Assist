@@ -41,6 +41,7 @@ try {
     foreach ($filename in @('Start-Sig-Assist.bat', 'Start-Iguana-Connector.bat', 'Serve-Demo.ps1', 'index.html')) {
         Copy-Item (Join-Path $root "windows-demo/$filename") $demo
     }
+    Copy-Item (Join-Path $root 'windows/launch-connector.cmd'), (Join-Path $root 'windows/launch-vite.cmd') (Join-Path $source 'windows')
     # Provide an offline executable beside the connector; PATH still has no Node.
     Copy-Item (Get-Command node.exe).Source (Join-Path $demo 'node.exe')
     Copy-Item (Join-Path $root 'windows/Start-Sig-Assist.cmd') (Join-Path $source 'windows')

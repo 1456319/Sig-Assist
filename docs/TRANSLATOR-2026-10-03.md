@@ -17,7 +17,7 @@ patient, PON, prescriber and Iguana context are excluded.
   fractions remain visible for review.
 - Explicit sublingual, rectal, vaginal and ear routes are recognized before
   generic product-name assumptions. Suppositories, lozenges and ear drops use
-  matching codes compiled from the root reference.
+  matching codes compiled from the reference in docs/.
 - Alternate days, meals and empty-stomach wording are preserved. A repeated oral
   solid direction is consolidated only when its quantity, route and interval
   agree; additional morning timing and maximum dose counts are retained.
@@ -55,5 +55,5 @@ indication codes. Diagnosis qualifiers such as **neck pain** remain written out.
 - [Magnesium hydroxide regular concentration](https://dailymed.nlm.nih.gov/dailymed/drugInfo.cfm?setid=dfede6bd-df37-4f0f-9944-49dc13c967de)
 - [Magnesium hydroxide concentrated presentation](https://dailymed.nlm.nih.gov/dailymed/drugInfo.cfm?setid=2a99a1a8-a830-429f-9cfd-3f29c3d3547c)
 
-Code expansions are generated from `Sig Codes (searchable) (1).docx`; run
+Code expansions are generated from `docs/Sig Codes (searchable).docx`; run
 `python scripts/generate-clinical-code-reference.py --check` to verify them.
