@@ -23,10 +23,18 @@ function builtFixture() {
 }
 
 describe('prototype source/package identity', () => {
+  it('keeps both connector shortcuts as forwarding scripts with one implementation', () => {
+    for (const [file, prefix] of [['start-iguana-connector.bat', ''], ['windows-demo/Start-Iguana-Connector.bat', '..\\']]) {
+      expect(readFileSync(file, 'utf8').trim().split(/\r?\n/)).toEqual([
+        '@echo off', 'setlocal EnableExtensions DisableDelayedExpansion',
+        'call "%~dp0' + prefix + 'windows\\launch-connector.cmd" %*', 'exit /b %errorlevel%',
+      ]);
+    }
+  });
   it('accepts the matching portable build without needing a Git checkout', () => {
     const { root, identity } = builtFixture(); expect(verifyPortableBuild(root)).toEqual(identity);
   });
-  it.each(['src/App.tsx', 'scripts/iguana-bridge.mjs', 'windows/FrameworkDesktop.cs', 'package.json'])('rejects stale packaging after %s changes', file => {
+  it.each(['start-iguana-connector.bat', 'windows/launch-connector.cmd', 'windows-demo/Start-Iguana-Connector.bat', 'src/App.tsx', 'scripts/iguana-bridge.mjs', 'windows/FrameworkDesktop.cs', 'package.json'])('rejects stale packaging after %s changes', file => {
     const { root, identity } = builtFixture(); const target = path.join(root, file);
     if (file === 'package.json') {
       const pkg = JSON.parse(readFileSync(target, 'utf8')); pkg.version = '99.0.0'; writeFileSync(target, JSON.stringify(pkg));

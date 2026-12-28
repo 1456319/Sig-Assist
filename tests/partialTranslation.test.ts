@@ -2,6 +2,22 @@ import { describe, expect, it } from 'vitest';
 import { translateRecognizedPhrases } from '../src/lib/clinical/partialTranslation';
 
 describe('translateRecognizedPhrases', () => {
+  it.each([
+    ['  inject 1 unit per sliding scale before meals  ', 'INJECT 1 UNIT PER SLIDING SCALE BEFORE MEALS'],
+    ['SLIDING SCALE if 150-200 give 2 units', 'SLIDING SCALE IF 150-200 GIVE 2 UNITS'],
+    ['take 1 tablet orally', 'TAKE 1 TABLET PO'],
+    ['via PEG tube', 'PEGT'],
+    ['through J-TUBE', 'JT'],
+    ['inhale via a nebulizer', 'INHALE NEB'],
+    ['take 1 tablet every 8 hours', 'TAKE 1 TABLET Q8H'],
+    ['take 1 tablet for 2 weeks', 'TAKE 1 TABLET X2WK'],
+    ['take 1 tablet for 1 month', 'TAKE 1 TABLET X1M'],
+    ['take 1 tablet for 12345 days', 'TAKE 1 TABLET FOR 12345 DAYS'],
+    ['take 1 tablet for pain', 'TAKE 1 TABLET FPAIN'],
+  ])('preserves the original phrase regression for %s', (input, expected) => {
+    expect(translateRecognizedPhrases(input)).toBe(expected);
+  });
+
   describe('sliding scale bypass', () => {
     it('bypasses translation for sliding scale insulin directions', () => {
       const input = 'Inject as per sliding scale: if 181 - 200 = 1 unit, subcutaneously before meals for DM';

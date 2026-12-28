@@ -2,7 +2,15 @@
 
 **Prototype · Richmond E-DC pilot and SIG assistance.** The app header shows its current version and build ID. Open the Richmond Process folder in DocuTrack and choose **Show E-DC PONs** in Order Queue. See the [technician workflow](docs/DOCUTRACK-EDC.md).
 
-The prototype branch includes the compiled page and demo ZIP. After every push passes Windows/Linux checks, CI refreshes these files on the branch automatically. Wait for **MVP checks → publish-prototype** to finish before downloading a source-only update; a failed check leaves the previous package in place. Release versions identify feature batches; the build ID distinguishes source changes within a version. `windows-demo/BUILD.json` records the packaged identity. Developers can rebuild and verify both downloads with `npm run prototype:package`.
+## Full Auto on Windows
+
+Download [the Prototype-FullAuto ZIP](https://github.com/1456319/Sig-Assist/raw/refs/heads/Prototype-FullAuto/windows-demo/Sig-Assist-Windows-Demo.zip), extract it and start **Start-Iguana-Connector.bat** inside the Framework session. For a checkout, run **start-iguana-connector.bat** from the root. Check the displayed build against [BUILD.json](windows-demo/BUILD.json).
+
+Open a NewRx in a Process or Sweep work queue and click **Full Auto** once. It checks the order and translation, invokes **Process Request** once if eligible and stops on the next screen. Later wizard screens and final review remain manual. See [the workflow and holds](docs/FRAMEWORK-DESKTOP.md).
+
+Both checkout shortcuts call [windows/launch-connector.cmd](windows/launch-connector.cmd). This is the only connector launcher to edit. The ZIP installs that implementation directly. Checkouts use the local build. Extracted copies can update to newer release versions.
+
+The Prototype-FullAuto branch includes the compiled page and demo ZIP. After every push passes Windows/Linux checks, CI refreshes these files on the branch automatically. Wait for **MVP checks → publish-prototype** to finish before downloading a source-only update; a failed check leaves the previous package in place. Release versions identify feature batches; the build ID distinguishes source changes within a version. `windows-demo/BUILD.json` records the packaged identity. Developers can rebuild and verify both downloads with `npm run prototype:package`.
 
 **v0.1.13:** insulin sliding scales use the [technician-specified CBS/frequency/SS template and ordered concessions](docs/SLIDING-SCALE-FORMAT.md). The review shows typed length and the estimated expanded 199-character budget shared across entered parts. See the [November 19 handoff](docs/SLIDING-SCALE-HANDOFF-2026-11-19.md) for the worked example, regression evidence and remaining site-preview check.
 
@@ -10,7 +18,7 @@ The prototype branch includes the compiled page and demo ZIP. After every push p
 ## Try the local review MVP
 
 ### On Windows
-1. **Prototype download:** Download [Sig-Assist-Windows-Demo.zip](https://github.com/1456319/Sig-Assist/raw/refs/heads/prototype/windows-demo/Sig-Assist-Windows-Demo.zip), extract all files, then double-click **Start-Sig-Assist.bat**. The launcher opens the prebuilt `index.html` in your browser, then exits. You can also open `index.html` directly in Edge/Chrome. This prebuilt version requires no PowerShell, Node.js, dependency installation, local server, internet connection, or admin rights.
+1. **Offline demo** · Download the same ZIP, extract all files, then double-click **Start-Sig-Assist.bat**. The launcher opens the prebuilt `index.html` in your browser, then exits. You can also open `index.html` directly in Edge/Chrome. This prebuilt version requires no PowerShell, Node.js, dependency installation, local server, internet connection, or admin rights.
 2. Click **Load demo queue**. Review DEMO-001, edit its uppercase SIG, acknowledge review, then copy. DEMO-002 demonstrates split cards; DEMO-003 a taper; DEMO-004 PRN; DEMO-005 multiline hold parameters. **Revise source**, **Cancel order**, exclusions, and **Trace Logs** demonstrate the review and diagnostics workflow. Use **Flag Discrepancy** and **Export discrepancy cases** to collect local mistranslation cases for later fixes; see [evaluation steps](docs/WINDOWS-DEMO.md#collect-mistranslations-during-an-evaluation).
 3. **Development:** Node.js 22.12+ is required. `start-windows.bat` installs locked dependencies and launches Vite. `preview-windows.bat` builds and serves the production version. Edge/Chrome supports optional folder persistence in Settings.
 

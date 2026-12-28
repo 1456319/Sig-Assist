@@ -22,3 +22,5 @@ The `.test.ts.txt` files here preserve candidates as evidence only.
 
 No external turn remains pending. Clinical and engineering reported exhausted
 credits; QA finished its requested checks. No purchase or upgrade was made.
+
+The accepted test from `clinical-integration-candidate.test.ts.txt` lives in [nov27IntegrationScope.test.ts](../../../tests/nov27IntegrationScope.test.ts).

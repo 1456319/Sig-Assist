@@ -4,7 +4,7 @@ The 09:31:43.647Z export is preserved unchanged in `tests/fixtures/reported-disc
 
 ## Root SIG reference
 
-`scripts/generate-clinical-code-reference.py` compiles 194 relevant indication, duration and administration codes from the root `Sig Codes (searchable) (1).docx` into an offline lookup. The generated source records the document SHA256 (`f7016a5c61d08efd4d478500621501c5caf5566cbdd14538ca18b3a478d69dd2`). CI checks that it matches the document on Linux and Windows.
+`scripts/generate-clinical-code-reference.py` compiles 194 relevant indication, duration and administration codes from `docs/Sig Codes (searchable).docx` into an offline lookup. The generated source records the document SHA256 (`f7016a5c61d08efd4d478500621501c5caf5566cbdd14538ca18b3a478d69dd2`). CI checks that it matches the document on Linux and Windows.
 
 Complete matching indications now use verified codes such as FNEU, FAFIB, FSP, FDE and FPRO. Conjunctions remain present: GERD and prophylaxis becomes `FGERD AND FPRO`. Unmatched qualifiers remain spelled out, including neck pain and severe pain rated 7–10. Recognizable ICD-10 codes are omitted; other clinical wording remains. FBM2–FBM5 condition intervals are protected so they do not become treatment durations. Duration codes are used only when present in the reference; unsupported, conflicting or unmarked course intervals retain the original directions for review.
 

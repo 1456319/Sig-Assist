@@ -1,9 +1,11 @@
-v0.1.5 — For the Richmond E-DC list, run the Windows connector and see DOCUTRACK-EDC.md.
+See BUILD.json for the release version and build. For the Richmond E-DC list, run the Windows connector and see DOCUTRACK-EDC.md.
 
 SIG-ASSIST BROWSER DEMO
 
 FRAMEWORK DESKTOP PILOT
 Run Start-Iguana-Connector.bat in the same Windows/Citrix session as Framework.
+Full Auto checks one open NewRx and can invoke Process Request once. It stops
+on the next screen. No checkbox is required to start it.
 Detect open E-Rx fills the search when Framework exposes its PON. Select the
 matching order, review the SIG and administration times, and approve it.
 Direct Send requires one matching PON. Use reviewed Copy for manual entry if the

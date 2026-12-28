@@ -32,7 +32,7 @@ Numeric hourly codes are checked against their actual root expansions: literal 3
 - Sliding scales are parsed as complete instructions, including later dose actions. The reported scale preserves `<70` hypoglycemia **and** MD notification, all four bands, inclusive `350+=10U&CALL MD`, `ACHS`, `SQ` and `FDM1`. Unrecognized conditions, notification recipients or schedules retain the complete source scale instead of suggesting an incomplete scale.
 - `UNTIL FINISHED` remains in antibiotic instructions. An explicit daily 4000 mg acetaminophen ceiling uses the verified `NTE4`; it is not added as a new default. The existing 3000 mg caution behavior remains.
 
-The reference is generated from `Sig Codes (searchable) (1).docx`; `python scripts/generate-clinical-code-reference.py --check` verifies that the shipped subset matches it. Submitted corrections are reviewed against original directions, rather than automatically treated as correct: for example, the G-tube order remains `GT` despite `PO` in the submitted correction.
+The reference is generated from `docs/Sig Codes (searchable).docx`; `python scripts/generate-clinical-code-reference.py --check` verifies that the shipped subset matches it. Submitted corrections are reviewed against original directions, rather than automatically treated as correct: for example, the G-tube order remains `GT` despite `PO` in the submitted correction.
 
 ## Start a fresh discrepancy list
 

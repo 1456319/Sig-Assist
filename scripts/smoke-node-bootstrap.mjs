@@ -15,7 +15,7 @@ const temp = await mkdtemp(path.join(tmpdir(), 'sig-node-bootstrap-'));
 const folder = path.join(temp, 'launcher folder ! & (test)');
 const profile = path.join(temp, 'user profile ! & (test)');
 const launcher = path.join(folder, 'Start-Iguana-Connector.bat');
-const source = await readFile(path.join(root, 'windows-demo/Start-Iguana-Connector.bat'), 'utf8');
+const source = await readFile(path.join(root, 'windows/launch-connector.cmd'), 'utf8');
 const version = source.match(/set "SIG_VERSION=([\d.]+)"/)[1];
 const expectedHash = source.match(/if "%SIG_ARCH%"=="x64" set "SIG_SHA=([a-f0-9]{64})"/)[1];
 const siteProfile = { serverUrl: 'http://127.0.0.1:1', channel: 'BootstrapDemo' };
@@ -89,6 +89,26 @@ try {
   assert.doesNotMatch(reused, /Downloading|Setting up/);
   assert.equal((await readFile(cachedNode)).equals(bytes), true);
   console.log('PASS: cached runtime reused without downloading again.');
+
+  // A nested checkout can contain leftover files from a ZIP extraction.
+  // Exercise both shortcuts with a competing bridge and a cached runtime.
+  const checkout = path.join(temp, 'source ! & (test)');
+  for (const dir of ['windows', 'windows-demo', 'scripts']) await mkdir(path.join(checkout, dir), { recursive: true });
+  const shortcuts = ['start-iguana-connector.bat', 'windows-demo/Start-Iguana-Connector.bat', 'windows/Start-Sig-Assist-LAN.cmd'];
+  for (const file of [...shortcuts, 'windows/launch-connector.cmd']) await cp(path.join(root, file), path.join(checkout, file));
+  await writeFile(path.join(checkout, 'scripts/build-identity.mjs'), 'console.log("checked local source")');
+  await writeFile(path.join(checkout, 'windows-demo/iguana-bridge.mjs'), 'console.log("wrong bridge")');
+  await writeFile(path.join(checkout, 'scripts/iguana-bridge.mjs'), 'console.log("source bridge", process.argv[2])');
+  for (const shortcut of shortcuts) {
+    const attempt = run(path.join(checkout, shortcut), '--probe', { ...env, SIG_ASSIST_BACKGROUND: '1' });
+    attempt.child.stdin.end('\r\n');
+    const { code, output } = await attempt.done;
+    assert.equal(code, 0, output);
+    assert.match(output, /checked local source/);
+    assert.match(output, /source bridge --probe/);
+    assert.doesNotMatch(output, /wrong bridge/);
+  }
+  console.log('PASS: root, nested and LAN launchers select the same checkout bridge.');
 
   // Existing PATH Node is selected even with no writable user profile.
   const installed = await check(launcher, { ...env, PATH: `${path.dirname(process.execPath)};${env.PATH}`, LOCALAPPDATA: '' });
@@ -180,6 +200,19 @@ try {
   assert.ok(retainedPage === servedPage, live.output());
   await stopTree(live); live = undefined;
   console.log('PASS: the online updater retains the newer local ZIP.');
+  // Equal versions can come from different review branches. Prefer the local artifact.
+  publishedVersion = JSON.parse(await readFile(path.join(folder, 'BUILD.json'), 'utf8')).version;
+  live = run(launcher, '--no-browser', updateEnv);
+  let equalPage;
+  for (let i = 0; i < 100; i++) {
+    try {
+      equalPage = await (await fetch(`http://127.0.0.1:${port}/`, { signal: AbortSignal.timeout(1000) })).text();
+      break;
+    } catch { await new Promise(resolve => setTimeout(resolve, 100)); }
+  }
+  assert.equal(downloadCount, 0, 'An equal-version remote build must not replace the extracted ZIP.');
+  assert.ok(equalPage === servedPage, live.output());
+  await stopTree(live); live = undefined;
   publishedVersion = '9.9.9';
   live = run(launcher, '--no-browser', updateEnv);
   let updatedReady = false;

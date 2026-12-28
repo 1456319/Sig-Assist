@@ -1,15 +1,18 @@
 param(
     [int]$Port = 4173,
-    [switch]$NoBrowser
+    [switch]$NoBrowser,
+    [switch]$PreferApp
 )
 $ErrorActionPreference = 'Stop'
 
 $appRoot = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot 'app'))
 $appIndex = Join-Path $appRoot 'index.html'
 $singleIndex = Join-Path $PSScriptRoot 'index.html'
-$useAppDir = Test-Path -LiteralPath $appIndex -PathType Leaf
+# A stale legacy app folder must never shadow a freshly packaged page.
+$hasSingleIndex = Test-Path -LiteralPath $singleIndex -PathType Leaf
+$useAppDir = ($PreferApp -or -not $hasSingleIndex) -and (Test-Path -LiteralPath $appIndex -PathType Leaf)
 
-if (-not $useAppDir -and -not (Test-Path -LiteralPath $singleIndex -PathType Leaf)) {
+if (-not $useAppDir -and -not $hasSingleIndex) {
     throw 'The prebuilt app (app/index.html or index.html) is missing. Extract the complete Windows demo ZIP first.'
 }
 

@@ -38,7 +38,6 @@ export const DiscrepancyPanel: React.FC<DiscrepancyPanelProps> = ({
   const [downloadNotice, setDownloadNotice] = useState('');
   const draftIdentity = useRef<{ source: string; id: string; timestamp: string }>();
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const inputRef = useRef<HTMLTextAreaElement | null>(null);
   const fieldId = useId();
 
   const toggleOpen = () => {
@@ -59,13 +58,6 @@ export const DiscrepancyPanel: React.FC<DiscrepancyPanelProps> = ({
     };
   }, []);
 
-  useEffect(() => {
-    if (isOpen) {
-      setTimeout(() => {
-        inputRef.current?.focus();
-      }, 50);
-    }
-  }, [isOpen]);
   const currentReport = (): DiscrepancyReport => {
     const source = JSON.stringify([pon, drugName, rawProse, generatedSig]);
     if (draftIdentity.current?.source !== source) draftIdentity.current = {
@@ -148,7 +140,7 @@ export const DiscrepancyPanel: React.FC<DiscrepancyPanelProps> = ({
             </label>
             <textarea
               id={`${fieldId}-sig`}
-              ref={inputRef}
+              autoFocus
               value={techSig}
               onChange={(e) => setTechSig(e.target.value.toUpperCase())}
               placeholder="e.g. COU PO QHS"

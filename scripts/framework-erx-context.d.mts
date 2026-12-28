@@ -8,6 +8,8 @@ export interface ErxContext {
 
 export function parseFrameworkTimestamp(value: string | undefined): Date | undefined;
 export function extractErxContext(result: {
+  pon?: string | null;
+  pons?: string[];
   erxContext?: ErxContext;
   diagnostics?: unknown;
   entryWindow?: { title?: string };

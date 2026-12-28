@@ -153,7 +153,7 @@ export async function runDesktopHelper(input, { getExecutable = helperExecutable
     return { ok: false, attempted: false, code: 'HELPER_CHANGED' };
   }
   let output;
-  try { output = await execute(exe, [], JSON.stringify(input), ['observe', 'dataset-snapshot', 'workflow-snapshot'].includes(input.action) ? 8000 : input.action === 'window' ? 55000 : ['detect', 'inspect', 'docutrack', 'entry-fields', 'fill'].includes(input.action) ? 45000 : 20000); }
+  try { output = await execute(exe, [], JSON.stringify(input), ['observe', 'dataset-snapshot', 'workflow-snapshot'].includes(input.action) ? 8000 : input.action === 'window' ? 55000 : ['queue-window', 'detect', 'inspect', 'docutrack', 'entry-fields', 'fill'].includes(input.action) ? 45000 : 20000); }
   catch (error) { throw helperFailure(error?.message || 'Desktop helper could not run.', error?.failureReason, error?.helperDurationMs ?? performance.now() - started); }
   try {
     const result = JSON.parse(output);
@@ -259,14 +259,17 @@ export function createDesktopSession({ run = runDesktopHelper, now = Date.now } 
       entryWindow = { ...result.entryWindow };
     }
     const token = randomUUID(); const expiresAt = now() + (armed ? 60000 : 5 * 60 * 1000);
-    // Only a dedicated foreground selection can arm the queue action. Neither
+    // Only the dedicated automatic foreground check can arm the queue action. Neither
     // the UI nor a previous Detect supplies a handle, button or row index.
     const queue = armed && result.queueBinding && exactSendPon(result, result.queueBinding.pon)
       ? result.queueBinding : undefined;
     bindings.set(token, { detected: result, expiresAt, queue, queueExpires: expiresAt });
     for (const [key, item] of bindings) if (item.expiresAt < now() || bindings.size > 20) bindings.delete(key);
+    const queueHold = ['FOCUS_REQUIRED', 'WINDOW_CHANGED', 'QUEUE_LAYOUT', 'QUEUE_WARNING', 'QUEUE_FOLDER',
+      'NOT_NEWRX', 'QUEUE_BUTTONS', 'QUEUE_GRID', 'QUEUE_IDENTITY', 'QUEUE_HEADER', 'PON_UNAVAILABLE'].includes(result.queueHold)
+      ? result.queueHold : 'QUEUE_NOT_ARMED';
     const erxContext = extractErxContext(result);
-    return { ok: true, token, expiresAt, ...(armed ? { queueReady: !!queue } : {}), pon: result.pon, pons: result.pons ?? [], warnings: result.warnings ?? [],
+    return { ok: true, token, expiresAt, ...(armed ? { queueReady: !!queue, ...(!queue ? { queueHold } : {}) } : {}), pon: result.pon, pons: result.pons ?? [], warnings: result.warnings ?? [],
       instances: result.instances, openErxWindows: result.openErxWindows, viewportStatus: result.viewportStatus,
       ...(erxContext ? { erxContext } : {}),
       entryWindow: entryWindow ? { title: entryWindow.title, pid: entryWindow.pid } : undefined, scanMode: result.scanMode,
@@ -354,10 +357,10 @@ export function createDesktopSession({ run = runDesktopHelper, now = Date.now } 
       if (action === 'docutrack') return await run({ action: 'docutrack' });
       if (action === 'detect') {
         bindings.clear();
-        const armed = body.processOnce === true && body.chooseWindow === true;
-        const input = { action: body.chooseWindow === true ? 'window' : 'detect', positionReview: !armed && body.positionReview === true,
-          ...(armed ? { armQueue: true } : {}) };
-        if (input.action === 'detect' && entryWindow) input.entryWindow = entryWindow;
+        const armed = body.processOnce === true && body.autoWindow === true && body.chooseWindow !== true;
+        const input = { action: armed ? 'queue-window' : body.chooseWindow === true ? 'window' : 'detect',
+          positionReview: !armed && body.positionReview === true };
+        if (input.action !== 'window' && entryWindow) input.entryWindow = entryWindow;
         return remember(await run(input), true, armed);
       }
       if (action === 'target') {

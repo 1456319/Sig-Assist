@@ -50,7 +50,7 @@ Rendered band/schedule: CBS ACHS SS ...;350+=5U SQ ...
 | Drug-specific codes | `LOR0.5MG`/`LOR1MG` require lorazepam and the matching concentration; the haloperidol/generic-liquid mislabeling is removed. |
 | Frequency/indications | Adds reported breakfast/food/with-meals conventions, STAT, every shift, afternoon and weekday single-dose handling, plus reported diagnosis aliases and code separators. |
 
-The generated subset now contains 388 codes verified against `Sig Codes (searchable) (1).docx`. Minute codes are checked by expansion: `Q5M` means five minutes, but `Q2M` means two months and must not encode a two-minute instruction. Existing packaging exclusions still run after assembly and on every split card.
+The generated subset now contains 388 codes verified against `docs/Sig Codes (searchable).docx`. Minute codes are checked by expansion: `Q5M` means five minutes, but `Q2M` means two months and must not encode a two-minute instruction. Existing packaging exclusions still run after assembly and on every split card.
 
 ## Items still needing technician or product information
 

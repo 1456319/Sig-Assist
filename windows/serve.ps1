@@ -11,4 +11,4 @@ if (-not (Test-Path -LiteralPath $canonical -PathType Leaf)) {
 if (-not (Test-Path -LiteralPath $canonical -PathType Leaf)) {
     throw 'The canonical server script (Serve-Demo.ps1) is missing. Extract the complete Windows demo ZIP first.'
 }
-& $canonical @PSBoundParameters
+& $canonical -PreferApp @PSBoundParameters

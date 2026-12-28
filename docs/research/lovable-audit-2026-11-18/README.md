@@ -86,3 +86,9 @@ All four Lovable requests are complete as agent turns, and every returned report
 A diagnostic export supplied during final validation was reviewed locally afterward. See [the aggregate diagnostic triage](DIAGNOSTIC-TRIAGE.md): it contains trace outputs, not discrepancy source/correction pairs. Two retained-output scale replays still need manual review in the current build; this audit does not claim all sliding-scale grammar solved. Next obtain **Export discrepancy cases** (and archived reports if applicable), preserve the original/corrected pair, and prioritize independently scoped basal/correction components and malformed threshold spans. The actual workstation binding check remains separate from synthetic Windows validation.
 
 Keep incremental source and package commits on prototype. Preserve original user exclusions, local dictionary work and temporary logging removal markers. No FWDirect or controlled-order automation was added; no purchase, schema deployment or external clinical-data upload was performed.
+
+The accepted test from `qa-integration-auditFe0281Enrichment.test.tsx.txt` lives in [auditFe0281Enrichment.test.tsx](../../../tests/auditFe0281Enrichment.test.tsx).
+
+The accepted test from `qa-auditNov18Dataset.test.tsx.txt` lives in [auditNov18Dataset.test.tsx](../../../tests/auditNov18Dataset.test.tsx).
+
+The accepted test from `qa-auditNov18Dictionary.test.tsx.txt` lives in [auditNov18Dictionary.test.tsx](../../../tests/auditNov18Dictionary.test.tsx).
