@@ -12,6 +12,7 @@ export function translateRecognizedPhrases(rawProse: string): string {
     .replace(/\bFOR(?:\s+FOR)+\s+/g, 'FOR ');
   const span = indicationSpan(prose);
   const translate = (text: string) => text
+    .replace(/^(?:GIVE|USE|ADMINISTER) ([12]) SPRAYS? (?=BY MOUTH\b)/, '$1SP ')
     .replace(/\bBY\s+MOUTH\b|\bORALLY\b/g, 'PO')
     .replace(/\b(?:VIA|PER|THROUGH)\s+(PEG|G|J|NG)[ -]?TUBE\b/g, (_, tube: string) => ({ PEG: 'PEGT', G: 'GT', J: 'JT', NG: 'NG' })[tube]!)
     .replace(/\b(?:AT\s+BEDTIME|BEDTIME)\b/g, 'QHS')

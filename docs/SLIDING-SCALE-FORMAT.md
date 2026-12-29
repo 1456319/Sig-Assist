@@ -13,7 +13,9 @@ Keep the incoming directions unchanged in the review and discrepancy report. The
 
 The app uses a provisional **230-character** budget for sliding scales. The technician confirmed that a scale estimated here at 229 expanded characters fits on the label. Above the earlier 199-character estimate, check the preview. Other order types retain their own limits.
 
-Measure both typed and estimated expanded text across all entered parts, including separators. Count each part once. Apply spacing and diagnosis rules before shortening `CALL MD/NP` to `CALL MD`, then try literal `S.S.` and `C.B.S.` only if necessary. Do not apply shortening concessions to an unparsed source. Preserve the entire draft if it still exceeds the budget. Copy and transfer require the edited group to fit and be reviewed again.
+Two independently scheduled scales appear together with `**SPLIT**`. Each order has its own budget, editable draft and review. The technician may preview and apply shorter wording on an over-budget card without changing its companion.
+
+For a shared regimen, including a fixed dose and its correction scale, measure both typed and estimated expanded text across the entered parts, including separators. Count each part once. Apply spacing and diagnosis rules before shortening `CALL MD/NP` to `CALL MD`, then try literal `S.S.` and `C.B.S.` only if necessary. Do not apply shortening concessions to an unparsed source. Preserve the entire draft if it still exceeds the budget. Copy and transfer require the edited group to fit and be reviewed again.
 
 ## Regression coverage
 

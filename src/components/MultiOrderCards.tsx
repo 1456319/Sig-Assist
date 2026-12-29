@@ -4,7 +4,8 @@ import { AbnormalityBanner } from './AbnormalityBanner';
 import { Copy, Check } from 'lucide-react';
 import { toast } from 'sonner';
 import { useReviewSession } from '../hooks/use-review-session';
-import { copyBlockReason, currentScaleBudget, reviewStamp } from '../lib/reviewPolicy';
+import { fitSlidingScaleBudget } from '../lib/clinical/slidingScaleBudget';
+import { budgetForPart, copyBlockReason, currentScaleBudget, reviewStamp } from '../lib/reviewPolicy';
 import { traceLogger } from '../lib/diagnostics/traceLogger';
 import { TranslationRating, captureFeedbackCorrection } from './TranslationRating';
 import type { TranslationFeedbackSnapshot } from '../lib/translationFeedbackModel';
@@ -110,7 +111,7 @@ export const MultiOrderCards: React.FC<MultiOrderCardsProps> = ({
     const approvedStamp = approvals[subOrder.id];
     if (!approvedStamp || !draftSig.trim()) return;
 
-    const blockReason = copyBlockReason(subOrder.suggestedSig, draftSig, exclusions, approvedStamp, unavailable, policyRevision, budget);
+    const blockReason = copyBlockReason(subOrder.suggestedSig, draftSig, exclusions, approvedStamp, unavailable, policyRevision, budgetForPart(budget, subOrders.indexOf(subOrder)));
     if (blockReason) {
       traceLogger.warn('ui', 'MultiOrderCards', 'Clipboard copy blocked by review policy', { subOrderId: subOrder.id, blockReason }, undefined, traceId);
       toast.error(blockReason);
@@ -166,7 +167,7 @@ export const MultiOrderCards: React.FC<MultiOrderCardsProps> = ({
         </div>
       )}
 
-      {budget ? <div className="rounded-md border border-amber-400 p-3 text-sm" role={budget.overLimit ? 'alert' : 'status'}>
+      {budget?.orders ? <p className="text-sm font-semibold">Separate sliding scales. Review each order against its own label preview.</p> : budget ? <div className="rounded-md border border-amber-400 p-3 text-sm" role={budget.overLimit ? 'alert' : 'status'}>
         <strong>Shared sliding-scale SIG budget: {budget.estimatedExpandedLength} / {budget.limit} estimated expanded characters ({budget.rawLength} typed).</strong>
         <p>All entered SIG parts count together. The unified preview is not counted twice. {budget.overLimit ? 'The current group exceeds the budget. Condense the editable parts without losing instructions, then review again.' : 'Review every part together in Framework Preview Sig before entry.'}</p>
       </div> : <div className="rounded-md border border-amber-200 bg-amber-50/50 p-3 text-xs text-amber-900 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-200">
@@ -175,10 +176,14 @@ export const MultiOrderCards: React.FC<MultiOrderCardsProps> = ({
         </p>
       </div>}
 
-      {subOrders.map((subOrder) => {
+      {subOrders.map((subOrder, index) => {
         const draftSig = drafts[subOrder.id] ?? subOrder.suggestedSig;
         const approved = approvals[subOrder.id];
-        const blockReason = copyBlockReason(subOrder.suggestedSig, draftSig, exclusions, approved, unavailable, policyRevision, budget);
+        const partBudget = budgetForPart(budget, index);
+        const separate = budget?.orders?.[index];
+        const shorter = separate?.overLimit && draftSig === subOrder.suggestedSig
+          ? fitSlidingScaleBudget([draftSig]).parts[0] : undefined;
+        const blockReason = copyBlockReason(subOrder.suggestedSig, draftSig, exclusions, approved, unavailable, policyRevision, partBudget);
         const isReviewed = Boolean(approved && !blockReason);
         const isCopied = copiedId === subOrder.id;
 
@@ -219,7 +224,18 @@ export const MultiOrderCards: React.FC<MultiOrderCardsProps> = ({
                 value={draftSig}
                 onChange={(e) => handleDraftChange(subOrder.id, e.target.value)}
               />
-              <p className={`mt-1 text-xs ${draftSig.length > (budget?.limit ?? 199) ? 'text-destructive font-semibold' : 'text-muted-foreground'}`}>{draftSig.length} / {budget?.limit ?? 199} characters{draftSig.length > (budget?.limit ?? 199) ? ' · over the Framework SIG limit; edit before sending' : ''}</p>
+              {separate ? <>
+                <p role={separate.overLimit ? 'alert' : 'status'} className="mt-1 text-xs">
+                  {separate.rawLength} typed · {separate.estimatedExpandedLength} / {separate.limit} estimated expanded characters
+                  {separate.overLimit ? ' · shorten this order before transfer' : separate.estimatedExpandedLength > 199 ? ' · verify the complete label in Framework Preview Sig' : ''}
+                </p>
+                {shorter && shorter !== draftSig && <details className="mt-2 text-xs">
+                  <summary className="cursor-pointer">Preview shorter wording</summary>
+                  <p className="font-mono break-words">{shorter}</p>
+                  <button type="button" disabled={unavailable} className="mt-1 rounded border px-2 py-1" onClick={() => handleDraftChange(subOrder.id, shorter)}>Use shorter wording for this order</button>
+                </details>}
+              </> : <p className="mt-1 text-xs text-muted-foreground">{draftSig.length} / {budget?.limit ?? 199} characters
+                {draftSig.length > (budget?.limit ?? 199) && <strong className="text-destructive"> · over the SIG limit, edit before sending</strong>}</p>}
               {ratingSource && <TranslationRating input={{ ...ratingSource, partId: subOrder.id, presentedSig: subOrder.suggestedSig, currentDraft: draftSig }} disabled={unavailable} />}
               <button type="button" className="mt-1 text-xs underline disabled:opacity-40" disabled={unavailable || !draftSig.trim()} onClick={() => selectDraft(subOrder.id)}>Select final SIG ({subOrder.label})</button>
             </div>
@@ -229,7 +245,7 @@ export const MultiOrderCards: React.FC<MultiOrderCardsProps> = ({
                 type="checkbox"
                 id={`review-check-${subOrder.id}`}
                 checked={isReviewed && !unavailable}
-                disabled={unavailable || budget?.overLimit}
+                disabled={unavailable || partBudget?.overLimit}
                 onChange={(e) => handleReviewToggle(subOrder.id, e.target.checked)}
                 className="rounded border-border disabled:opacity-50 disabled:cursor-not-allowed"
               />

@@ -12,7 +12,7 @@ import { applyOutputCodePolicy } from './outputCodePolicy';
 import { resolveTreatmentOrder } from './treatmentOrderEngine';
 import { resolveLidocainePatch } from './lidocainePatch';
 import { isInsulinProduct, looksLikeSlidingScale, splitScaleRegimens } from './slidingScale';
-import { fitSlidingScaleBudget, scaleBudgetFindings } from './slidingScaleBudget';
+import { compactScaleSpacing, fitSlidingScaleBudget, scaleBudgetFindings, separateScaleOrders } from './slidingScaleBudget';
 import { evaluateStructuredSplit } from './structuredSplit';
 
 function sameStandaloneApapLimit(supplemental: string | undefined, code: string | undefined, drugName: string): boolean {
@@ -620,6 +620,13 @@ export function translateClinicalSig(inbound: InboundOrder, preferences?: Partia
     // Only entered parts count. The unified read-only preview duplicates them.
     const parts = subOrders.length > 1 ? subOrders.map(sub => sub.suggestedSig) : [primary.sig];
     const untranslated = result.abnormalities.some(a => ['incomplete_sliding_scale', 'unverified_scheduled_scale_regimens'].includes(a.id));
+    if (!untranslated && separateScaleOrders(parts)) {
+      // Each complete scale is a separate label. Present both full drafts
+      // before offering any optional shortening on the individual card.
+      const separate = subOrders.map(sub => ({ ...sub, suggestedSig: compactScaleSpacing(sub.suggestedSig) }));
+      return { ...result, primarySig: separate.map(sub => sub.suggestedSig).join(' **SPLIT** '),
+        subOrders: separate, abnormalities: [...result.abnormalities, ...primary.findings] };
+    }
     const budget = fitSlidingScaleBudget(parts, undefined, { untranslated });
     const findings = scaleBudgetFindings(budget);
     return { ...result, primarySig: budget.parts.join(subOrders.length > 1 ? ' **SPLIT** ' : ''),

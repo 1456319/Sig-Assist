@@ -1,4 +1,5 @@
 import { expect, it } from 'vitest';
+import { copyBlockReason, reviewStamp } from '../src/lib/reviewPolicy';
 import { translateClinicalSig } from '../src/lib/clinical/clinicalEngine';
 import { translateFreeTextSig } from '../src/lib/sigEngine';
 import { fitSlidingScaleBudget, measureSlidingScaleBudget } from '../src/lib/clinical/slidingScaleBudget';
@@ -57,7 +58,7 @@ it('respects structured AND evidence for two explicit tables and keeps conflicti
     rawProse: 'Sliding scale SQ AC: 90-150=0 units;151+=2 units AND inject per sliding scale SQ QHS: 90-150=0 units;151+=1 unit' };
   const structuredSig = { instructionCount: 2, relationship: 'AND' as const };
   const result = translateClinicalSig({ ...input, structuredSig });
-  expect(result.primarySig).toBe('CBS AC S.S. 90-150=0U;151+=2U **SPLIT** CBS QHS S.S. 90-150=0U;151+=1U');
+  expect(result.primarySig).toBe('CBS AC SS 90-150=0U;151+=2U **SPLIT** CBS QHS SS 90-150=0U;151+=1U');
   for (const evidence of [{ ...structuredSig, instructionCount: 3 }, { ...structuredSig, relationship: 'OR' as const },
     { ...structuredSig, relationship: 'THEN' as const }, { instructionCount: 1, relationship: 'single' as const }]) {
     expect(translateClinicalSig({ ...input, structuredSig: evidence }).abnormalities[0].id).toBe('structured_sig_split_review');
@@ -70,4 +71,23 @@ it('only uses an explicitly written dose when a broken repetition has the identi
   expect(result.primarySig).toBe('CBS TID SS 110-159=1U;160+=3U');
   expect(result.abnormalities).toContainEqual(expect.objectContaining({ id: 'unresolved_scale_echo', tier: 'uncorrected_gap', trigger: '160 AND HIGHER GIVE ^ UNITS' }));
   expect(run(raw.replace('160 and', '170 and')).abnormalities.map(a => a.id)).toContain('incomplete_sliding_scale');
+});
+
+it('retains clear cells but blocks an unverified comparator even with a matching approval stamp', () => {
+  const raw = 'Sliding scale SQ TID: 130-179=1 unit 65 < call MD and follow protocol130 < 0;180-229=2 units;230+=4 units';
+  const result = run(raw);
+  expect(result.primarySig).toBe('CBS TID SS [VERIFY THRESHOLD] 130-179=1U;180-229=2U;230+=4U');
+  expect(result.abnormalities).toContainEqual(expect.objectContaining({ id: 'unresolved_scale_threshold', trigger: '65 < CALL MD AND FOLLOW PROTOCOL130 < 0' }));
+  expect(copyBlockReason(raw, result.primarySig, [], reviewStamp(raw, result.primarySig, []))).toContain('incomplete glucose comparison');
+});
+
+it('keeps the stricter call condition without a second copy of an overlapping high dose', () => {
+  const result = run('Sliding scale SQ TID: 100-179=1 unit;180+=2 units over 180 give 2 units and call provider');
+  expect(result.primarySig).toBe('CBS TID SS 100-179=1U;180+=2U;>180=CALL MD');
+  expect(result.abnormalities.map(a => a.id)).toContain('sliding_scale_overlap');
+});
+
+it('retains a decimal dose and never drops a course as a diagnosis concession', () => {
+  expect(run('Sliding scale SQ TID: 100-179=.5 units;180+=1 unit').primarySig).toBe('CBS TID SS 100-179=0.5U;180+=1U');
+  expect(fitSlidingScaleBudget(['CBS TID SS 100-179=0.5U;180+=1U X7D'], 20).parts[0]).toContain(' X7D');
 });

@@ -52,12 +52,19 @@ function tokenPattern(code: string, hard = false, replace = false): RegExp {
   }
   return replace ? cached.replace : cached.test;
 }
+// Some older profiles ask to wrap this exact qualifier in parentheses.
+// The wrapped result satisfies that rule, even though it contains the words.
+const selfAdministration = 'UNSUPERVISED SELF-ADMINISTRATION';
+const selfAdministrationRule = (code: string, replacement: string) =>
+  code === selfAdministration && replacement === `(${selfAdministration})`;
+
 // Manual draft validation must agree with generation. Otherwise a correctly
 // retained oral volume still blocks approval and copying.
 export function matchesOutputExclusion(sig: string, item: SigExclusionPreference): boolean {
   const code = normalized(item.value);
   if (!code) return false;
   if (item.kind === 'sig') return code === sig;
+  if (selfAdministrationRule(code, normalized(item.replacement ?? ''))) sig = sig.split(`(${code})`).join(' ');
   return !requiresDoseContext(code, normalized(item.replacement ?? '')) && tokenPattern(code).test(sig);
 }
 
@@ -95,6 +102,22 @@ export function applyOutputCodePolicy(sig: string, exclusions: readonly SigExclu
     const code = normalized(e.value);
     if (!code || code in REJECTED_OUTPUT_CODES) continue;
 
+    // Remove a redundant trailing diagnosis qualifier only. An unspecified
+    // dose, site or frequency must remain unresolved.
+    if (code === 'UNSPECIFIED' && !e.replacement) {
+      output = output.replace(/\b([A-Z][A-Z0-9]+), UNSPECIFIED$/, (whole, token: string) => {
+        if (!SIG_CODE_REFERENCE[token]?.startsWith('FOR ')) return whole;
+        changes.add('Omitted trailing unspecified diagnosis qualifier');
+        return token;
+      });
+    }
+    if (selfAdministrationRule(code, normalized(e.replacement ?? ''))) {
+      const prior = output;
+      output = output.replace(/\bUNSUPERVISED SELF-ADMINISTRATION (AS DIRECTED BY PRODUCT PACKAGING)\b/g, '$1 (UNSUPERVISED SELF-ADMINISTRATION)')
+        .replace(/(?<!\()\bUNSUPERVISED SELF-ADMINISTRATION\b(?!\))/g, '(UNSUPERVISED SELF-ADMINISTRATION)');
+      if (output !== prior) changes.add('Parenthesized self-administration instruction');
+      continue;
+    }
     if (e.replacement && requiresDoseContext(code, normalized(e.replacement))) continue;
     if (e.replacement) {
       rules.push({ code, replacement: normalized(e.replacement), hard: false });
@@ -177,5 +200,8 @@ export function applyOutputCodePolicy(sig: string, exclusions: readonly SigExclu
   }
 
   for (const rule of rules) if (tokenPattern(rule.code, rule.hard).test(output)) unresolved.add(rule.code);
+  for (const e of exclusions) {
+    if (e.kind === 'code' && selfAdministrationRule(normalized(e.value), normalized(e.replacement ?? '')) && matchesOutputExclusion(output, e)) unresolved.add(e.value);
+  }
   return { sig: unresolved.size ? '' : output, changes: [...changes], unresolved: [...unresolved] };
 }

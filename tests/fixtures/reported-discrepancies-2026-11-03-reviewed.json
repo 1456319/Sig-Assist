@@ -1567,12 +1567,12 @@
     ],
     "drugName": "Insulin Lispro Injection Solution 100 UNIT/ML",
     "rawProse": "Inject as per sliding scale: if 150 - 199 = 1 unit 70 < call MD and follow hypoglycemic protocol150 < 0; 200 - 249 = 2 unites; 250 - 299 = 4 units; 300 - 349 = 5 units; 350+ = 6 unites Call MD., subcutaneously four times a day for diabetes",
-    "expected": "CBS QID SS INJECT AS PER SLIDING SCALE: IF 150-199=1 UNIT 70<CALL MD AND FOLLOW HYPOGLYCEMIC PROTOCOL150<0;200-249=2 UNITES;250-299=4 UNITS;300-349=5 UNITS;350+=6 UNITES CALL MD., SUBCUTANEOUSLY 4 TIMES A DAY FOR DIABETES",
+    "expected": "CBS QID SS [VERIFY THRESHOLD] 150-199=1U;200-249=2U;250-299=4U;300-349=5U;350+=6U&CALL MD",
     "subOrders": [
-      "CBS QID SS INJECT AS PER SLIDING SCALE: IF 150-199=1 UNIT 70<CALL MD AND FOLLOW HYPOGLYCEMIC PROTOCOL150<0;200-249=2 UNITES;250-299=4 UNITS;300-349=5 UNITS;350+=6 UNITES CALL MD., SUBCUTANEOUSLY 4 TIMES A DAY FOR DIABETES"
+      "CBS QID SS [VERIFY THRESHOLD] 150-199=1U;200-249=2U;250-299=4U;300-349=5U;350+=6U&CALL MD"
     ],
     "status": "source-review",
-    "reviewNote": "Reversed/malformed threshold syntax and unresolved 150 < 0. Keep complete source."
+    "reviewNote": "Flag the malformed comparison, retain the source for review and block transfer of the placeholder."
   },
   {
     "case": 85,

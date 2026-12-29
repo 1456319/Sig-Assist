@@ -155,3 +155,24 @@ it('shows a preview reminder without rejecting a technician-confirmed 229-charac
   expect(screen.queryByRole('alert')).toBeNull();
   expect((screen.getByRole('checkbox') as HTMLInputElement).disabled).toBe(false);
 });
+
+it('keeps independent scales editable and shortens only the card the technician selects', () => {
+  const first = 'CBS AC SS 110-159=1U;160+=2U ' + 'X'.repeat(135);
+  const second = 'CBS QHS SS 110-159=0U;160+=1U';
+  const subOrders = [first, second].map((suggestedSig, i) => ({ id: String(i), label: 'Scale ' + i, suggestedSig, abnormalities: [] }));
+  const onDraftChange = vi.fn();
+  render(<ReviewContext.Provider value={session}><MultiOrderCards primarySig={first + ' **SPLIT** ' + second}
+    onDraftChange={onDraftChange} subOrders={subOrders} /></ReviewContext.Provider>);
+  expect(screen.getByText(/Separate sliding scales/)).toBeTruthy();
+  const boxes = screen.getAllByRole('checkbox') as HTMLInputElement[];
+  expect(boxes.map(box => box.disabled)).toEqual([true, false]);
+  fireEvent.click(screen.getByText('Preview shorter wording'));
+  expect(onDraftChange).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByText('Use shorter wording for this order'));
+  expect(onDraftChange).toHaveBeenCalledWith('0', first.replace(' SS ', ' S.S. '));
+  expect(boxes.map(box => box.disabled)).toEqual([false, false]);
+  const fields = screen.getAllByRole('textbox') as HTMLTextAreaElement[];
+  fireEvent.change(fields[0], { target: { value: 'X'.repeat(231) } });
+  expect(boxes.map(box => box.disabled)).toEqual([true, false]);
+  expect(fields[1].value).toBe(second);
+});

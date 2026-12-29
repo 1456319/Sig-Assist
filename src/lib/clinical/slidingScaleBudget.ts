@@ -27,6 +27,12 @@ export interface ScaleSigBudget extends ScaleSigMeasurement {
 }
 export const isSlidingScaleSig = (sig: string) => /^(?:CBS|C\.B\.S\.)\s+.+?\s+(?:SS|S\.S\.)(?:\s|(?=[<>\d]))/i.test(sig.trim());
 
+// Determine independence from the original rendered cards. Editing a prefix
+// must never merge the counters or grant extra space to a shared regimen.
+export function separateScaleOrders(parts: readonly string[]): boolean {
+  return parts.length > 1 && parts.every(isSlidingScaleSig);
+}
+
 export function estimateScaleExpansion(sig: string): string {
   return expandScaleSig(sig.toUpperCase());
 }
@@ -50,7 +56,7 @@ export function compactScaleSpacing(sig: string): string {
     .replace(/\b(SS|S\.S\.)(?=[<>\d])/g, '$1 ');
 }
 
-const diagnosisCodes = new Set(Object.entries(SIG_CODE_REFERENCE).filter(([, text]) => text.startsWith('FOR ')).map(([code]) => code));
+const diagnosisCodes = new Set(Object.entries(SIG_CODE_REFERENCE).filter(([, text]) => text.startsWith('FOR ') && !/^FOR \d/.test(text)).map(([code]) => code));
 function omitDiagnosis(sig: string): string {
   return sig.replace(/\b[A-Z][A-Z0-9/]*\b/g, token => diagnosisCodes.has(token) ? '' : token)
     .replace(/\bFOR (?:(?:TYPE [12] )?DIABETES(?: MELLITUS)?(?: TYPE [12])?|DM[12]?)\b/g, '').replace(/\s+/g, ' ').trim();
