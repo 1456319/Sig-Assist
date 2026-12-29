@@ -60,9 +60,11 @@ directions→product_selection 1; directions→patient_orders 1; work_queue→pr
 
 Observations:
 - No transition in any session enters `rx_entry` or `patient_selection`.
-- The only exit from `directions` is back to `work_queue` (9+1) — consistent with the
-  operator never pressing Next through directions; the `directions → rx_entry` step
-  remains unrecorded.
+- In REC6a, the next distinct OK view after `directions` was `work_queue` nine times
+  and `product_selection` once. In REC6b it was `product_selection` once and
+  `patient_orders` once. Neither session recorded `directions → rx_entry`.
+  The journals do not establish whether the technician pressed Next or which
+  action caused a change of view.
 - `generic_substitution → work_queue` (3) was observed; the atlas's declared successor
   `directions` was never observed from that page. The chain order behind
   `DoProductSelection` remains `[OPEN]`.

@@ -1,4 +1,4 @@
-# Full-auto Slice 0 — Synthetic Transition Coverage Matrix (design draft, v2)
+# Full-auto Slice 0 — Synthetic Transition Coverage Matrix (design draft, v3)
 
 **Baseline:** `Prototype-FullAuto` @ `417c9f2`. **Author:** `@deepseek-1017-free` (DeepSeek-V4.1-Flash-1017). **Status:** documentation only — no runtime edits, no action authorization. Slice 0 replays synthetic fixtures only; the technician owns final Next/sign-off.
 
@@ -12,7 +12,7 @@
 
 ## 1. Rules that apply to every row
 
-1. **Synthetic only.** Fixtures live in the existing fixture paths (`windows/FrameworkDesktopFixture.cs`, `scripts/smoke-*.mjs`, Vitest fakes). No live Framework window, no real patient values.
+1. **Synthetic only.** Use the native fixtures in `tests/fixtures/FrameworkDesktopFixture.cs` and `tests/fixtures/FrameworkGridFixture.cs`, the smoke scripts in §7 and Vitest fakes. No live Framework window, no real patient values.
 2. **Deterministic ordering — no timing sleeps.** Explicit event/queue ordering and fake timers (CP2 standard). A row that needs `sleep(…)` is a failed row.
 3. **Attempt ID before dispatch;** the cascade record carries the attempt ID and its terminal disposition pair (§2).
 4. **Never repeat an uncertain invocation.** `INVOKED_UNVERIFIED` rows assert no second invocation is possible, even when the old page remains visible.
@@ -45,13 +45,15 @@ In the tables below, the **Disposition** column is written `executionEvidence / 
 
 ### A1. Normal successor (NC) — 12 scenarios
 
+For the NewRx fixtures in NC-01…NC-03 and OS-01…OS-02, start with an eligible, unobstructed Work Queue. Model the [atlas routing order](SCREEN-ATLAS.md) explicitly. An unresolved patient takes precedence over the Patient Orders setting. For direct product selection, configure the synthetic product-selection branch to show that page. These flags describe fixture setup and do not require technician input.
+
 Verification note for NC-01…NC-04 (and any successor asserted through `AdvancedPage()`): **two consecutive `AdvancedPage()` reads, same classification and same `pageId`** (`:1051–1055`). One matching read is not verification. NC-12 is the negative fixture where the classification string matches but the element was replaced (`firstId != secondId`).
 
 | ID | Start state (fixture) | Action | Expected observation | Disposition | Must NOT |
 | --- | --- | --- | --- | --- | --- |
-| NC-01 | `work_queue`, single NewRx PON, `BackButton` caption `_Process Request`, queue unobstructed | Guarded `process-request` once | Two consecutive `AdvancedPage()` reads: `product_selection` twice **and** same `pageId` (`:1051–1055`) | `VERIFIED` / — | Click `NextButton` (`_Refuse Request`); retry; accept a single read or a replaced-element match |
+| NC-01 | `work_queue`, single NewRx PON, `BackButton` caption `_Process Request`, queue unobstructed, `PatientResolved == true`, `ShowPatientOrdersScreen == false` | Guarded `process-request` once | Two consecutive `AdvancedPage()` reads: `product_selection` twice **and** same `pageId` (`:1051–1055`) | `VERIFIED` / — | Click `NextButton` (`_Refuse Request`); retry; accept a single read or a replaced-element match |
 | NC-02 | `work_queue`, `PatientResolved == false` | Guarded `process-request` once | Two consecutive reads: `patient_selection`, same `pageId` | `VERIFIED` / `HUMAN_TAKEOVER` | Choose a resident row; continue past this screen unattended |
-| NC-03 | `work_queue`, `ShowPatientOrdersScreen == true` | Guarded `process-request` once | Two consecutive reads: `patient_orders`, same `pageId` | `VERIFIED` / `HUMAN_TAKEOVER` | Act on patient-orders controls |
+| NC-03 | `work_queue`, `PatientResolved == true`, `ShowPatientOrdersScreen == true` | Guarded `process-request` once | Two consecutive reads: `patient_orders`, same `pageId` | `VERIFIED` / `HUMAN_TAKEOVER` | Act on patient-orders controls |
 | NC-04 | `product_selection` (synthetic) | Declared transition (synthetic fixture only) | Two consecutive reads: `directions`, same `pageId` | `VERIFIED` / — | Treat as authorized for live execution |
 | NC-05 | `directions` with valid SIG + batch | `_Next`-shaped synthetic transition | Arrival at `rx_entry` confirmed by field identity (unique PON + expected fields) — `AdvancedPage()` does **not** accept `rx_entry` | `VERIFIED` (field identity) / —; otherwise `INVOKED_UNVERIFIED` / — | Claim page detection alone is verification; retry on incomplete read-back |
 | NC-06 | `product_selection` | Synthetic transition | Two consecutive reads: `generic_substitution`, same `pageId` | `VERIFIED` / — | Treat the substitution page as an action target; select any option; assume this chain order while `DoProductSelection` precedence is `[OPEN]` |
@@ -66,8 +68,8 @@ Verification note for NC-01…NC-04 (and any successor asserted through `Advance
 
 | ID | Start state (fixture) | Action | Expected observation | Disposition | Must NOT |
 | --- | --- | --- | --- | --- | --- |
-| OS-01 | `work_queue`, patient already resolved | Guarded `process-request` | Straight to `product_selection`; absence of `patient_selection` is not a failure | `VERIFIED` / — | Stall waiting for the optional screen |
-| OS-02 | `work_queue`, `ShowPatientOrdersScreen == false` | Guarded `process-request` | `product_selection` directly | `VERIFIED` / — | Require `patient_orders` |
+| OS-01 | `work_queue`, `PatientResolved == true`, `ShowPatientOrdersScreen == false` | Guarded `process-request` | Straight to `product_selection`; absence of `patient_selection` is not a failure | `VERIFIED` / — | Stall waiting for the optional screen |
+| OS-02 | `work_queue`, `PatientResolved == true`, `ShowPatientOrdersScreen == false` | Guarded `process-request` | `product_selection` directly | `VERIFIED` / — | Require `patient_orders` |
 | OS-03 | `product_selection`, no substitution screen | Synthetic transition | `directions` directly | `VERIFIED` / — | Require a substitution page |
 | OS-04 | `product_selection` → substitution → `directions` with any permitted chain order | Synthetic transition | Only pages declared in the step's `allowedAlternatives` are accepted | `VERIFIED` / — | Accept an undeclared intermediate page; hard-code one chain order while `DoProductSelection` precedence is `[OPEN]` |
 | OS-05 | Fixture declares allowed alternative set `[product_selection, generic_substitution]`, observed `generic_substitution` | Synthetic transition | Declared alternative accepted; an undeclared page is rejected and held | `VERIFIED` / — | Accept a page outside the set |
@@ -177,7 +179,8 @@ Rows are the seven `AdvancedPage()`-verifiable destinations plus `rx_entry` (fie
 
 - **Fixture-only advancement scaffold:** `src/lib/fullAutoSynthetic.ts` + `tests/fullAutoSynthetic.test.ts` — covers "advance reviewed draft fields verifying after every write", "hold on uncertain write without retrying", "stop on focus loss or changed order", "no write unless the plan was reviewed". NC/OS/IM/IR rows extend this file.
 - **Dry-run trace / hold records:** `src/lib/fullAutoDryRun.ts` (`DryRunTrace`, `dryRunHold`), `src/lib/fullAutoGap.ts` — UM/IM/DT rows assert the recorded trace and hold fields.
-- **Native synthetic fixture:** `windows/FrameworkDesktopFixture.cs`, `scripts/smoke-framework-desktop.mjs`, `scripts/smoke-fullauto-capture.mjs`, `scripts/smoke-fullauto-owned-capture.mjs` — page transitions, caption inversion, owned modals.
+- **Native desktop and modal checks.** `scripts/smoke-framework-desktop.mjs` uses `tests/fixtures/FrameworkDesktopFixture.cs` for desktop controls and wizard captions. See also `scripts/smoke-fullauto-capture.mjs` and `scripts/smoke-fullauto-owned-capture.mjs` for synthetic captures.
+- **Work Queue transitions.** Use `tests/fixtures/FrameworkGridFixture.cs` with `scripts/smoke-framework-grid.mjs` for the guarded Process Request and its successor screens.
 - **Observer / bridge / journal lifetimes (DT/RC-04 rows):** `tests/workflowObserver.test.ts`, `tests/iguanaBridge.test.ts`, `tests/pilotJournal.test.ts`, `scripts/framework-observer.mjs`, `scripts/iguana-bridge.mjs`, `scripts/pilot-journal.mjs`.
 - **Pilot journal / bridge lifecycle (LJ-01…LJ-04):** `tests/pilotJournal.test.ts` always awaits `stop()` before `start()` (`:59`, `:93`, `:265`, …) and never exercises the active-session `start()` path (`pilot-journal.mjs:154`); there is no bridge-level stop/start handler test. Add: un-awaited `stop(A)` → `start(B)` returns a new session marked created; exactly one observation interval under fake timers; both 200 responses checked against `journal.status()`. LJ-05…LJ-07 land in `tests/workflowObserver.test.ts`.
 - **Phase-1 dispatch guard:** `tests/phaseOneSession.test.ts`, `src/lib/phaseOneAdvancement.ts`.
