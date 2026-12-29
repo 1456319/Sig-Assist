@@ -11,7 +11,7 @@ const server = await createServer({ root, server: { middlewareMode: true, hmr: f
 const seen = new Map();
 const sources = new Set();
 const summary = { reports: 0, duplicates: 0, drafts: 0, exactTechnicianText: 0, missingComments: 0, errors: 0,
-  scales: { reports: 0, uniqueDirections: 0, draftsWithBands: 0, unresolvedThreshold: 0, overBudget: 0 } };
+  scales: { reports: 0, uniqueDirections: 0, draftsWithBands: 0, unresolvedThreshold: 0, noiseRemoved: 0, overBudget: 0 } };
 try {
   const { translateClinicalSig } = await server.ssrLoadModule('/src/lib/clinical/clinicalEngine.ts');
   const { looksLikeSlidingScale } = await server.ssrLoadModule('/src/lib/clinical/slidingScale.ts');
@@ -48,6 +48,7 @@ try {
         summary.scales.reports++;
         if (/\d(?:\+|-\d+)?=\d+(?:\.\d+)?U\b/.test(result.primarySig)) summary.scales.draftsWithBands++;
         if (result.abnormalities.some(a => a.id === 'unresolved_scale_threshold')) summary.scales.unresolvedThreshold++;
+        if (result.abnormalities.some(a => a.id === 'sliding_scale_noise_removed')) summary.scales.noiseRemoved++;
         if (currentScaleBudget(rawProse, drugName, parts, parts)?.overLimit) summary.scales.overBudget++;
       } catch { summary.errors++; }
       finally { Object.assign(console, saved); }
