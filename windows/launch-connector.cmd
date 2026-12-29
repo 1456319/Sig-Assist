@@ -82,7 +82,8 @@ if not defined SIG_ASSIST_PILOT_LOG_LOCATION if exist "%SIG_HOME%pilot-log-locat
 if not defined SIG_ASSIST_PILOT_LOG_LOCATION if exist "%SIG_HOME%..\config\pilot-log-location.json" set "SIG_ASSIST_PILOT_LOG_LOCATION=%SIG_HOME%..\config\pilot-log-location.json"
 set "SIG_ASSIST_HTML_PATH=%SIG_HOME%index.html"
 set "SIG_UPDATED="
-set "SIG_FORCE_UPDATE="
+set "SIG_RECOVERY="
+set "SIG_SOURCE_PACKAGE="
 if defined SIG_SOURCE goto source_build
 set "SIG_BRIDGE=%SIG_HOME%iguana-bridge.mjs"
 if not "%SIG_ASSIST_NO_UPDATE%"=="1" call :sync_app_update
@@ -90,38 +91,38 @@ if not defined SIG_UPDATED if not exist "%SIG_HOME%index.html" if exist "%SIG_HO
 goto launch
 
 :source_build
+set "SIG_SOURCE_PACKAGE=%SIG_HOME%..\package.json"
 set "SIG_BRIDGE=%SIG_HOME%..\scripts\iguana-bridge.mjs"
 if not "%SIG_ASSIST_NO_UPDATE%"=="1" call :sync_app_update
 if defined SIG_UPDATED goto launch
 call :ensure_source_build
 "%SIG_NODE%" "%SIG_HOME%..\scripts\build-identity.mjs"
 if not errorlevel 1 goto launch
-if not "%SIG_ASSIST_NO_UPDATE%"=="1" call :sync_source_fallback
-if defined SIG_UPDATED goto launch
-if not exist "%SIG_HOME%index.html" if exist "%SIG_HOME%Sig-Assist-Windows-Demo.zip" call :restore_local_index
-if exist "%SIG_HOME%index.html" (
-    echo [WARN] Local checkout differs from packaged page and npm is unavailable; launching prebuilt page.
-    goto launch
-)
+rem Never combine an unverified page with checkout helpers or force a downgrade.
+rem Local recovery does not contact the network, even when updates are enabled.
+if not defined TEMP goto no_matching_page
+set "SIG_RECOVERY=%TEMP%\sig-assist-recovery-%RANDOM%-%RANDOM%"
+"%SIG_NODE%" "%SIG_HOME%..\scripts\build-identity.mjs" --extract-checkout "%SIG_RECOVERY%"
+if errorlevel 1 goto no_matching_page
+if not exist "%SIG_RECOVERY%\iguana-bridge.mjs" goto no_matching_page
+set "SIG_ASSIST_HTML_PATH=%SIG_RECOVERY%\index.html"
+set "SIG_BRIDGE=%SIG_RECOVERY%\iguana-bridge.mjs"
+echo [WARN] Checkout differs from prebuilt files. Using the complete local ZIP for this session.
+goto launch
+:no_matching_page
 echo [ERROR] This checkout has no matching page. Run npm run prototype:package from its root.
 goto failed
 :launch
 if not exist "%SIG_BRIDGE%" goto missing_bridge
 "%SIG_NODE%" "%SIG_BRIDGE%" %*
 set "SIG_EXIT=%ERRORLEVEL%"
+if defined SIG_RECOVERY rmdir /s /q "%SIG_RECOVERY%" >nul 2>nul
 popd
 echo.
 if "%SIG_ASSIST_BACKGROUND%"=="1" if "%SIG_EXIT%"=="0" exit /b 0
 echo Connector command finished. See the address or error above.
 pause
 exit /b %SIG_EXIT%
-
-:sync_source_fallback
-echo Local checkout differs from packaged page. Checking latest published Prototype-FullAuto build...
-set "SIG_FORCE_UPDATE=1"
-call :sync_app_update
-set "SIG_FORCE_UPDATE="
-exit /b 0
 
 :sync_app_update
 if "%LOCALAPPDATA%"=="" exit /b 0
@@ -147,7 +148,7 @@ set "SIG_REMOTE_BUILD="
 set "SIG_REMOTE_VER="
 "%SIG_UPD_CURL%" --fail --location --proto "%SIG_UPDATE_PROTO%" --proto-redir "%SIG_UPDATE_PROTO%" --connect-timeout 4 --max-time 8 --silent --output "%SIG_REMOTE_MANIFEST%" "%SIG_UPDATE_BASE%/BUILD.json" >nul 2>nul
 if errorlevel 1 goto sync_offline
-"%SIG_NODE%" -e "const fs=require('fs');const d=JSON.parse(fs.readFileSync(process.env.SIG_REMOTE_MANIFEST,'utf8'));if(!/^[a-f0-9]{64}$/i.test(d.buildId||'')||!/^\d+\.\d+\.\d+$/.test(d.version||''))process.exit(1);if(!process.env.SIG_FORCE_UPDATE&&fs.existsSync(process.env.SIG_LOCAL_MANIFEST)){const local=JSON.parse(fs.readFileSync(process.env.SIG_LOCAL_MANIFEST,'utf8')).version.split('.').map(Number);const diff=d.version.split('.').map((v,i)=>Number(v)-local[i]).find(n=>n!==0);if(!(diff>0))process.exit(1);}fs.writeFileSync(process.env.SIG_REMOTE_BUILD_FILE,d.buildId.toLowerCase());fs.writeFileSync(process.env.SIG_REMOTE_VER_FILE,d.version);" >nul 2>nul
+"%SIG_NODE%" -e "const fs=require('fs');const d=JSON.parse(fs.readFileSync(process.env.SIG_REMOTE_MANIFEST,'utf8'));if(!/^[a-f0-9]{64}$/i.test(d.buildId||'')||!/^\d+\.\d+\.\d+$/.test(d.version||''))process.exit(1);for(const f of [process.env.SIG_LOCAL_MANIFEST,process.env.SIG_SOURCE_PACKAGE].filter(Boolean)){if(!fs.existsSync(f))continue;const local=JSON.parse(fs.readFileSync(f,'utf8')).version.split('.').map(Number);const diff=d.version.split('.').map((v,i)=>Number(v)-local[i]).find(n=>n!==0);if(!(diff>0))process.exit(1);}fs.writeFileSync(process.env.SIG_REMOTE_BUILD_FILE,d.buildId.toLowerCase());fs.writeFileSync(process.env.SIG_REMOTE_VER_FILE,d.version);" >nul 2>nul
 if errorlevel 1 goto sync_offline
 set /p SIG_REMOTE_BUILD=<"%SIG_REMOTE_BUILD_FILE%"
 set /p SIG_REMOTE_VER=<"%SIG_REMOTE_VER_FILE%"
@@ -163,7 +164,7 @@ if errorlevel 1 goto sync_download_failed
 mkdir "%SIG_STAGE_DIR%" >nul 2>nul
 "%SIG_UPD_TAR%" -xf "%SIG_ZIP_DL%" -C "%SIG_STAGE_DIR%" >nul 2>nul
 if errorlevel 1 goto sync_download_failed
-"%SIG_NODE%" -e "const fs=require('fs'),p=require('path'),dir=process.env.SIG_STAGE_DIR,exp=process.env.SIG_REMOTE_BUILD,q=String.fromCharCode(34);const m=JSON.parse(fs.readFileSync(p.join(dir,'BUILD.json'),'utf8'));const h=fs.readFileSync(p.join(dir,'index.html'),'utf8');fs.accessSync(p.join(dir,'iguana-bridge.mjs'));if((m.buildId||'').toLowerCase()!==exp)process.exit(1);if(!h.includes('content='+q+exp+q))process.exit(1);" >nul 2>nul
+call :validate_bundle "%SIG_STAGE_DIR%" "%SIG_REMOTE_BUILD%" "%SIG_REMOTE_VER%"
 if errorlevel 1 goto sync_download_failed
 move "%SIG_STAGE_DIR%" "%SIG_TARGET_DIR%" >nul 2>nul
 del "%SIG_ZIP_DL%" >nul 2>nul
@@ -177,7 +178,16 @@ if exist "%SIG_STAGE_DIR%" rmdir /s /q "%SIG_STAGE_DIR%" >nul 2>nul
 echo Update download unavailable. Continuing with cached or local version.
 goto sync_offline
 
+:validate_bundle
+set "SIG_VALIDATE_DIR=%~1"
+set "SIG_VALIDATE_BUILD=%~2"
+set "SIG_VALIDATE_VERSION=%~3"
+"%SIG_NODE%" -e "const fs=require('fs'),p=require('path'),dir=process.env.SIG_VALIDATE_DIR,exp=process.env.SIG_VALIDATE_BUILD,q=String.fromCharCode(34);const m=JSON.parse(fs.readFileSync(p.join(dir,'BUILD.json'),'utf8'));const h=fs.readFileSync(p.join(dir,'index.html'),'utf8');for(const f of ['iguana-bridge.mjs','framework-desktop.mjs','framework-erx-context.mjs','pilot-journal.mjs','pilot-deidentification.mjs','framework-observer.mjs','FrameworkDesktop.cs'])fs.accessSync(p.join(dir,f));if((m.buildId||'').toLowerCase()!==exp)process.exit(1);if((process.env.SIG_VALIDATE_VERSION&&m.version!==process.env.SIG_VALIDATE_VERSION)||!h.includes('name='+q+'sig-assist-build'+q+' content='+q+exp+q)||!h.includes('name='+q+'sig-assist-version'+q+' content='+q+m.version+q))process.exit(1);" >nul 2>nul
+exit /b %ERRORLEVEL%
+
 :sync_activate
+call :validate_bundle "%SIG_TARGET_DIR%" "%SIG_REMOTE_BUILD%" "%SIG_REMOTE_VER%"
+if errorlevel 1 goto sync_offline
 "%SIG_NODE%" -e "const fs=require('fs'),p=require('path'),root=process.env.SIG_APP_CACHE,cur=process.env.SIG_REMOTE_BUILD;fs.writeFileSync(p.join(root,'current.txt'),cur);const dirs=fs.readdirSync(root,{withFileTypes:true}).filter(e=>e.isDirectory()&&/^[a-f0-9]{64}$/.test(e.name)&&e.name!==cur).map(e=>({name:e.name,t:fs.statSync(p.join(root,e.name)).mtimeMs})).sort((a,b)=>b.t-a.t);for(const old of dirs.slice(2)){try{fs.rmSync(p.join(root,old.name),{recursive:true,force:true});}catch{}}" >nul 2>nul
 set "SIG_ASSIST_HTML_PATH=%SIG_TARGET_DIR%\index.html"
 set "SIG_BRIDGE=%SIG_TARGET_DIR%\iguana-bridge.mjs"
@@ -194,7 +204,9 @@ if not defined SIG_CACHED_BUILD exit /b 0
 set "SIG_CACHED_DIR=%SIG_APP_CACHE%\%SIG_CACHED_BUILD%"
 if not exist "%SIG_CACHED_DIR%\iguana-bridge.mjs" exit /b 0
 if not exist "%SIG_CACHED_DIR%\index.html" exit /b 0
-"%SIG_NODE%" -e "const fs=require('fs'),p=require('path');if(!/^[a-f0-9]{64}$/.test(process.env.SIG_CACHED_BUILD||''))process.exit(1);const c=JSON.parse(fs.readFileSync(p.join(process.env.SIG_CACHED_DIR,'BUILD.json'),'utf8'));const sv=v=>String(v||'0.0.0').split('.').map(Number);const cmp=(a,b)=>{for(let i=0;i<3;i++)if((a[i]||0)!==(b[i]||0))return(a[i]||0)-(b[i]||0);return 0;};if(!process.env.SIG_FORCE_UPDATE){try{const l=JSON.parse(fs.readFileSync(process.env.SIG_LOCAL_MANIFEST,'utf8'));if(cmp(sv(c.version),sv(l.version))<=0)process.exit(1);}catch{}}" >nul 2>nul
+"%SIG_NODE%" -e "const fs=require('fs'),p=require('path');if(!/^[a-f0-9]{64}$/.test(process.env.SIG_CACHED_BUILD||''))process.exit(1);const c=JSON.parse(fs.readFileSync(p.join(process.env.SIG_CACHED_DIR,'BUILD.json'),'utf8'));const sv=v=>String(v||'0.0.0').split('.').map(Number);const cmp=(a,b)=>{for(let i=0;i<3;i++)if((a[i]||0)!==(b[i]||0))return(a[i]||0)-(b[i]||0);return 0;};if(c.buildId!==process.env.SIG_CACHED_BUILD||!/^\d+\.\d+\.\d+$/.test(c.version))process.exit(1);for(const f of [process.env.SIG_LOCAL_MANIFEST,process.env.SIG_SOURCE_PACKAGE].filter(Boolean)){if(!fs.existsSync(f))continue;const l=JSON.parse(fs.readFileSync(f,'utf8'));if(cmp(sv(c.version),sv(l.version))<=0)process.exit(1);}" >nul 2>nul
+if errorlevel 1 exit /b 0
+call :validate_bundle "%SIG_CACHED_DIR%" "%SIG_CACHED_BUILD%" ""
 if errorlevel 1 exit /b 0
 set "SIG_ASSIST_HTML_PATH=%SIG_CACHED_DIR%\index.html"
 set "SIG_BRIDGE=%SIG_CACHED_DIR%\iguana-bridge.mjs"

@@ -63,20 +63,18 @@ export function looksLikeSlidingScale(raw: string, drugName = ''): boolean {
 
 export function splitScaleRegimens(raw: string, drug: string): string[] {
   if (!looksLikeSlidingScale(raw, drug)) return [raw];
-  const dual = raw.match(/^(?:.*?\b)?(BEFORE\s+MEALS?|WITH\s+MEALS?|AC|TIDAC)\s*:\s*(.+?)[.;]\s*(AT\s+BEDTIME|BEDTIME|QHS|HS)\s*:\s*(.+)$/i);
+  const dual = raw.trim().match(/^([\s\S]*?)\b(BEFORE\s+MEALS?|WITH\s+MEALS?|AC|TIDAC)\s*:\s*([\s\S]+?)[.;]\s*(?:AT\s+BEDTIME|BEDTIME|QHS|HS)\s*:\s*([\s\S]+)$/i);
   if (dual) {
-    const [, mealFreq, mealBody, hsFreq, hsRest] = dual;
-    const sharedCall = hsRest.match(/^(.*?)[.;]\s*((?:CALL|NOTIFY)\s+.+)$/i);
-    if (sharedCall && !/\d+\s*-\s*\d+/.test(sharedCall[2])) {
-      return [
-        `Inject SQ ${mealFreq} per sliding scale: ${mealBody.trim()}; ${sharedCall[2].trim()}`,
-        `Inject SQ ${hsFreq} per sliding scale: ${sharedCall[1].trim()}; ${sharedCall[2].trim()}`,
-      ];
-    }
-    return [
-      `Inject SQ ${mealFreq} per sliding scale: ${mealBody.trim()}`,
-      `Inject SQ ${hsFreq} per sliding scale: ${hsRest.trim()}`,
-    ];
+    const [, prefix, mealFreq, mealBody, hsRest] = dual;
+    // The site uses a final paired low/high notification for both tables.
+    // A single condition, recheck, or qualified call stays with bedtime.
+    const shared = hsRest.match(/[.;]\s*((?:CALL|NOTIFY)\s+MD(?:\s*\/\s*NP)?\s+IF\s+(?:(?:BS|BG|CBS|BLOOD SUGAR|BLOOD GLUCOSE)\s+)?<=?\s*\d+\s+OR\s+>=?\s*\d+\.?)$/i);
+    const meal = 'Inject SQ ' + mealFreq + ' per sliding scale: ' + mealBody.trim() + (shared ? '; ' + shared[1] : '');
+    const bedtime = 'Inject SQ QHS per sliding scale: ' + hsRest.trim();
+    // Keep a substantive prefix as a third part. The two-regimen verifier
+    // will retain the full source for review instead of losing a dose/hold.
+    const boilerplate = /^(?:(?:INJECT|ADMINISTER|GIVE|INSULIN|SQ|SC|SUBQ|SUBCUTANEOUSLY|AS|PER|THE|SLIDING|CORRECTION|SCALE)\b|[\s,:.])*$/i;
+    return boilerplate.test(prefix) ? [meal, bedtime] : [prefix.trim(), meal, bedtime];
   }
   return raw.split(/\s+AND\s+(?=(?:(?:(?:INJECT|GIVE|ADMINISTER)\s+(?:AS\s+PER\s+|PER\s+)?(?:THE\s+)?)?(?:SLIDING|CORRECTION)\s+SCALE|INJECT\s+\d+(?:\.\d+)?\s+UNITS?\s+(?:SUBCUTANEOUS(?:LY)?|SQ|SC|SUBQ))\b)/i);
 }
@@ -208,7 +206,7 @@ function parseLegacySlidingScale(raw: string): ParsedSlidingScale {
     const range = c.text.match(/^(\d+(?:\.\d+)?)-(\d+(?:\.\d+)?)$/);
     if (range && Number(range[1]) > Number(range[2])) return fail('A scale range is reversed. Original directions were retained.');
     let action = body.slice(marker.index! + marker[0].length, markers[i + 1]?.index ?? body.length)
-      .replace(/^[\s,;:=./]+|[\s,;:./]+$/g, '')
+      .replace(/^(?:[\s,;:=/]|\.(?!\d))+|[\s,;:./]+$/g, '')
       .replace(/(?:[/;,\s]+)\b(?:BS|BG|CBS|BLOOD\s+(?:SUGAR|GLUCOSE))(?:\s+IS)?\s*$/g, '')
       .replace(/[\s,;:./]+$/g, '').trim();
     // "HOLD IF BS <70": the action precedes its own condition. It belongs to
@@ -325,7 +323,7 @@ function parseLegacySlidingScale(raw: string): ParsedSlidingScale {
 export function parseSlidingScale(raw: string): ParsedSlidingScale {
   const rawWithNte = raw.toUpperCase()
     // A cosmetic punctuation trim must never promote .5 units to 5 units.
-    .replace(/(?<![^\s=:])(\.\d+)(?=\s*(?:U|UNITS?)\b|\s*(?:;|$))/g, '0$1')
+    .replace(/(?<![\d.])(\.\d+)(?=\s*(?:U|UNITS?|UNITES|UNIS)\b|\s*(?:[;,/]|$))/g, '0$1')
     .replace(/\bMDD\s*[:=]?\s*(\d+(?:\.\d+)?)\s*(?:UNITS?|U)\b/g, 'NTE $1U/DAY');
   const notified = rawWithNte
     .replace(/\bCALLD\s*\/\s*NP\b/g, 'CALL MD')
@@ -342,7 +340,7 @@ export function parseSlidingScale(raw: string): ParsedSlidingScale {
     .replace(/(\b(\d+)\s*\+\s*=\s*\d+(?:\.\d+)?\s*(?:UNITS?|U)\b)\s+(\2 AND (?:HIGHER|ABOVE) GIVE \^ UNITS?)(?=\s*[,;.]|$)/g,
       (_whole, cell: string, _threshold: string, fragment: string) => {
         unresolved.push({ id: 'unresolved_scale_echo', tier: 'uncorrected_gap', title: 'Verify Repeated Scale Dose',
-          message: 'Only the explicitly numbered dose was used. Verify the unreadable repetition against the source.', trigger: fragment });
+          message: 'Best-effort translation. Suspected noise was removed from a repeated instruction. Only the explicit dose was used. Verify against the source.', trigger: fragment });
         return cell;
       })
     .replace(/\b(\d+(?:\.\d+)?)\s*\+\s+GREATER THAN OR EQUALS?(?: TO)?\s+\1\b\.?/g, '$1+')
@@ -373,15 +371,14 @@ export function parseSlidingScale(raw: string): ParsedSlidingScale {
         const op = recovered[2];
         const actionText = recovered[3].trim();
         const noiseNum = recovered[4] !== undefined ? Number(recovered[4]) : undefined;
-        const leftover = actionText
-          .replace(/\b(?:(?:FOLLOW|INITIATE|START)\s+(?:THE\s+)?)?HYPOGLYCEMI[AC]\s+PROTOCOL\b/g, '')
-          .replace(new RegExp(`\\b(?:NOTIFY|NOTIFIED|CALL)\\s+(?:${recipient})\\b`, 'g'), '')
-          .replace(/\bHOLD(?:\s+INSULIN)?\b/g, '')
-          .replace(/\b(?:AND|OR|FOR|IF|BS|BG|CBS|BLOOD SUGAR|BLOOD GLUCOSE)\b/g, '')
-          .replace(/[\s,;:.&/-]/g, '');
+        // Accept complete actions, never a bag of recognized words.
+        // In particular, OR and IF change the meaning of a rescue clause.
+        const actions = actionText.split(/\s*(?:\bAND\b|&|,)\s*/);
+        const recognized = actions.every(action =>
+          /^(?:CALL MD(?:\/NP)?|HOLD(?: INSULIN)?|(?:(?:FOLLOW|INITIATE|START) (?:THE )?)?HYPOGLYCEMI[AC] PROTOCOL)$/.test(action));
         const validLow = lowNum > 0 && lowNum < cellLower;
-        const validNoise = noiseNum === undefined || (noiseNum > lowNum && noiseNum <= cellLower);
-        if (validLow && validNoise && !leftover) {
+        const validNoise = noiseNum === undefined || noiseNum === cellLower;
+        if (validLow && validNoise && recognized) {
           const noiseNote = noiseNum !== undefined ? ` Suspected noise (${noiseNum} < 0) was removed.` : '';
           unresolved.push({ id: 'sliding_scale_noise_removed', tier: 'uncorrected_gap',
             title: 'Best-Effort Scale Translation (Suspected Noise Removed)',
@@ -398,7 +395,7 @@ export function parseSlidingScale(raw: string): ParsedSlidingScale {
   const firstCondition = canonical.search(conditionPattern);
   const leadingHold = firstCondition >= 0 && /\bHOLD(?:\s+INSULIN)?\s+(?:IF|FOR|WHEN)[^.;]*$/.test(canonical.slice(0, firstCondition));
   const conditionalFollowup = /\bIF\s+(?:(?:THE\s+)?(?:READINGS?|BLOOD SUGAR|GLUCOSE)\s+)?(?:(?:IS|ARE)\s+)?STILL\s+(?:HIGH|ABNORMAL)\b/.test(canonical);
-  const result = legacy.incomplete || leadingHold || conditionalFollowup ? parseProseSlidingScale(canonical) : legacy;
+  const result = legacy.incomplete || /\bGLUCAGON\b/.test(canonical) || leadingHold || conditionalFollowup ? parseProseSlidingScale(canonical) : legacy;
   const findings = notified !== rawWithNte ? [{ id: 'site_scale_notification', tier: 'applied_correction' as const,
     title: 'Site Notification Wording Applied', message: 'Notification wording was standardized. Check the recipient and conditions against the source.', trigger: raw }] : [];
   const needsThreshold = unresolved.some(item => item.id === 'unresolved_scale_threshold');

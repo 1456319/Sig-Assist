@@ -134,15 +134,16 @@ export function parseSigOrder(raw: string, options: SigParseOptions): ParsedSigO
     order.retainedRegimen = normalized.toUpperCase();
     issues.push({ code: 'multiple-dose-schedules', severity: 'warning', message: 'Different dose schedules were retained together. Use the clinical split drafts or review the complete directions.' });
   }
+  const scaleWarning = (id: string) => id === 'glucagon_rescue_details' || id === 'sliding_scale_noise_removed' || id === 'unresolved_scale_echo';
   if (separateRegimens) {
     const result = translateClinicalSig({ id: 'classic-scale', pon: 'MANUAL_ENTRY', rawProse: raw, drugName: options.drug || '', sourceFormat: 'manual_text' });
     order.slidingScaleSig = result.primarySig;
-    for (const finding of result.abnormalities) issues.push({ code: finding.id, severity: finding.tier === 'uncorrected_gap' ? 'blocking' : 'warning', message: finding.message });
+    for (const finding of result.abnormalities) issues.push({ code: finding.id, severity: finding.tier === 'uncorrected_gap' && !scaleWarning(finding.id) ? 'blocking' : 'warning', message: finding.message });
   } else if (isScale) {
     const resolved = resolveFrequencyAndSchedule(raw, undefined, options.drug);
     order.slidingScaleSig = resolved.slidingScaleString || raw.replace(/\s+/g, ' ').trim().toUpperCase();
-    for (const finding of resolved.abnormalities.filter(item => item.id.startsWith('unresolved_scale_'))) {
-      issues.push({ code: finding.id, severity: 'blocking', message: finding.message });
+    for (const finding of resolved.abnormalities.filter(item => item.id.startsWith('unresolved_scale_') || scaleWarning(item.id))) {
+      issues.push({ code: finding.id, severity: scaleWarning(finding.id) ? 'warning' : 'blocking', message: finding.message });
     }
     if (resolved.abnormalities.some(finding => finding.id === 'sliding_scale_unparsed_action')) issues.push({
       code: 'retained-sliding-scale-instructions', severity: 'warning', message: 'Additional scale instructions were retained with their qualifiers and need review against the common schedule.',

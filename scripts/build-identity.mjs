@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
-import { existsSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, rmSync, existsSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -74,7 +75,31 @@ export function verifyPortableBuild(root = projectRoot) {
   return expected;
 }
 
+// A stale checkout without npm can run a complete prebuilt copy. Do not
+// write into a shared checkout or mix the extracted page with source helpers.
+export function extractCheckoutBundle(destination, root = projectRoot, tar = path.join(process.env.SystemRoot, 'System32', 'tar.exe')) {
+  const demo = path.join(root, 'windows-demo');
+  const manifest = JSON.parse(readFileSync(path.join(demo, 'BUILD.json'), 'utf8'));
+  const { version } = JSON.parse(readFileSync(path.join(root, 'package.json'), 'utf8'));
+  if (manifest.version !== version || !/^[a-f0-9]{64}$/.test(manifest.buildId)) throw new Error('Local package version mismatch.');
+  const files = ['index.html', 'BUILD.json', 'iguana-bridge.mjs', 'framework-desktop.mjs',
+    'framework-erx-context.mjs', 'pilot-journal.mjs', 'pilot-deidentification.mjs', 'framework-observer.mjs', 'FrameworkDesktop.cs'];
+  mkdirSync(destination); // Exclusive creation. Never remove a pre-existing directory.
+  try {
+    execFileSync(tar, ['-xf', path.join(demo, 'Sig-Assist-Windows-Demo.zip'), '-C', destination, ...files]);
+    const bundle = JSON.parse(readFileSync(path.join(destination, 'BUILD.json'), 'utf8'));
+    if (bundle.version !== version || bundle.buildId !== manifest.buildId) throw new Error('Local ZIP and manifest do not match.');
+    verifyBuildHtml(readFileSync(path.join(destination, 'index.html'), 'utf8'), bundle);
+    return bundle;
+  } catch (error) {
+    rmSync(destination, { force: true, recursive: true });
+    throw error;
+  }
+}
+
 if (sameEntrypoint(process.argv[1], fileURLToPath(import.meta.url))) {
-  const identity = verifyPortableBuild();
-  console.log(`Prototype v${identity.version} build ${identity.buildId.slice(0, 12)} matches current source.`);
+  const recovery = process.argv[2] === '--extract-checkout';
+  const identity = recovery ? extractCheckoutBundle(process.argv[3]) : verifyPortableBuild();
+  console.log('Prototype v' + identity.version + ' build ' + identity.buildId.slice(0, 12) +
+    (recovery ? ' extracted from the local ZIP.' : ' matches current source.'));
 }

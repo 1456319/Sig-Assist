@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { buildInputPaths, getBuildIdentity, verifyPortableBuild } from '../scripts/build-identity.mjs';
+import { extractCheckoutBundle, buildInputPaths, getBuildIdentity, verifyPortableBuild } from '../scripts/build-identity.mjs';
 import { bumpPatchVersion, generatedFiles, prepareAutoVersionBump, publishPrototype } from '../scripts/publish-prototype.mjs';
 
 const folders: string[] = [];
@@ -35,9 +35,29 @@ describe('prototype source/package identity', () => {
     const launcher = readFileSync('windows/launch-connector.cmd', 'utf8');
     const sourceBlock = launcher.slice(launcher.indexOf(':source_build'), launcher.indexOf(':launch'));
     expect(sourceBlock).toContain('if not "%SIG_ASSIST_NO_UPDATE%"=="1" call :sync_app_update');
-    expect(sourceBlock).toContain('if not "%SIG_ASSIST_NO_UPDATE%"=="1" call :sync_source_fallback');
-    expect(sourceBlock).toContain('launching prebuilt page.');
-    expect(launcher).toContain('!process.env.SIG_FORCE_UPDATE');
+    expect(sourceBlock).toContain('--extract-checkout');
+    expect(sourceBlock).toContain('set "SIG_BRIDGE=%SIG_RECOVERY%\\iguana-bridge.mjs"');
+    expect(launcher).not.toContain('SIG_FORCE_UPDATE');
+  });
+  it('extracts a complete checkout fallback and rejects a different build, version or stale page', () => {
+    const { root, identity } = builtFixture();
+    const demo = path.join(root, 'windows-demo');
+    const target = path.join(root, 'offline copy');
+    const helpers = ['iguana-bridge.mjs', 'framework-desktop.mjs', 'framework-erx-context.mjs',
+      'pilot-journal.mjs', 'pilot-deidentification.mjs', 'framework-observer.mjs', 'FrameworkDesktop.cs'];
+    for (const name of helpers) writeFileSync(path.join(demo, name), 'bundled helper');
+    const pack = () => execFileSync('tar', ['-cf', path.join(demo, 'Sig-Assist-Windows-Demo.zip'), '-C', demo, 'BUILD.json', 'index.html', ...helpers]);
+    pack();
+    expect(extractCheckoutBundle(target, root, 'tar')).toEqual(identity);
+    expect(() => extractCheckoutBundle(target, root, 'tar')).toThrow();
+    expect(readFileSync(path.join(target, helpers[0]), 'utf8')).toBe('bundled helper');
+    rmSync(target, { recursive: true });
+    writeFileSync(path.join(demo, 'BUILD.json'), JSON.stringify({ ...identity, buildId: 'b'.repeat(64) }));
+    expect(() => extractCheckoutBundle(target, root, 'tar')).toThrow(/do not match/);
+    pack();
+    expect(() => extractCheckoutBundle(target, root, 'tar')).toThrow(/page build is stale/);
+    writeFileSync(path.join(root, 'package.json'), '{"version":"99.0.0"}');
+    expect(() => extractCheckoutBundle(target, root, 'tar')).toThrow(/version mismatch/);
   });
   it('accepts the matching portable build without needing a Git checkout', () => {
     const { root, identity } = builtFixture(); expect(verifyPortableBuild(root)).toEqual(identity);

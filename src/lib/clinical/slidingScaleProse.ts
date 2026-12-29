@@ -6,7 +6,7 @@ const markers = /(?<![\d.])\b\d+(?:\.\d+)?\s*(?:-|TO)\s*\d+(?:\.\d+)?|\b\d+(?:\.
 const schedulePattern = /\b(?:BEFORE\s+(?:EACH\s+)?MEALS?(?:\s+(?:AND|&)\s+(?:AT\s+)?BEDTIME)?|WITH\s+(?:EACH\s+)?MEALS?(?:\s+(?:AND|&)\s+(?:AT\s+)?BEDTIME)?|AFTER\s+MEALS?(?:\s+AND\s+(?:AT\s+)?BEDTIME)?|(?:AT\s+)?BEDTIME|(?:[1-4]|ONE|TWO|THREE|FOUR)\s+TIMES?\s+(?:(?:A|PER|EACH)\s+DAY|DAILY)|(?:ONE|1)\s+TIME\s+ONLY|X1\s+ONLY|TWICE DAILY|DAILY|EVERY\s+\d+\s+HOURS?|Q\d+H|ACHS|AC\/HS|WMHS|WMTID|TIDAC|PCHS|AC|QD|BID|TID|QID|QAM|QPM|QHS)\b/g;
 const scheduleText = (text: string) => [...text.matchAll(schedulePattern)].map(match => match[0]).join(' ');
 const coursePattern = /\b(?:FOR\s+(?:UP\s+TO\s+)?|X\s*)\d+(?:\.\d+|\s*[-/]\s*\d+)?\s*(?:DAYS?|D\b|WEEKS?|WKS?|WK\b|MONTHS?|MOS?|HOURS?|HRS?|HR\b|H\b)\b/g;
-const clean = (text: string) => text.replace(/^[\s,;:=.&/]+|[\s,;:=.&/]+$/g, '').trim();
+const clean = (text: string) => text.replace(/^(?:[\s,;:=&/]|\.(?!\d))+|[\s,;:=.&/]+$/g, '').trim();
 
 /** Anything beyond the recognized fixed dose/schedule must remain visible. */
 export function fixedScaleDoseRemainder(source: string, hold?: string): string {
@@ -121,6 +121,38 @@ export function parseProseSlidingScale(source: string): ParsedSlidingScale {
     const nextPrefix = action.match(/(?:^|[.;,]\s*|\bAND\s+)((?:HOLD(?:\s+INSULIN)?|CALL MD)\s+(?:IF|FOR|WHEN)(?:\s+(?:BS|BG|CBS|BLOOD SUGAR|BLOOD GLUCOSE))?(?:\s+IS)?)$/);
     const currentCarry = carried; carried = '';
     if (nextPrefix && index + 1 < found.length) { carried = nextPrefix[1]; action = clean(action.slice(0, nextPrefix.index)); }
+    const actions: string[] = [];
+    // Keep the insulin route separate from the rescue. The site's generic
+    // emergency kit default only applies to an unqualified low-band rescue.
+    // Preserve an explicit unit rather than converting across formulations.
+    if (/\bGLUCAGON\b/.test(action)) {
+      const rescue = /\b(?:(?:GIVE|ADMINISTER|INJECT)\s+)?(?:(\d+(?:\.\d+)?)\s*(ML|MILLILITERS?|MG)\s+(?:OF\s+)?)?GLUCAGON\b(?:\s+(\d+(?:\.\d+)?)\s*(ML|MILLILITERS?|MG)\b)?(?:\s+(IM|INTRAMUSCULAR(?:LY)?|INTO THE MUSCLE|BY INTRAMUSCULAR INJECTION|SQ|SC|SUBQ|SUBCUTANEOUS(?:LY)?|INTRANASAL(?:LY)?|NASAL|IV|INTRAVENOUS(?:LY)?)\b)?/.exec(action);
+      if (!rescue || (rescue[1] && rescue[3]) || /\bGLUCAGON\b/.test(action.slice(rescue.index + rescue[0].length))) {
+        return fail('Multiple rescue instructions or amounts require review.', shared);
+      }
+      const amount = rescue[1] || rescue[3];
+      const unit = (rescue[2] || rescue[4] || '').replace(/^MILLILITERS?$/, 'ML');
+      const route = (rescue[5] || '').replace(/^(?:INTRAMUSCULAR(?:LY)?|INTO THE MUSCLE|BY INTRAMUSCULAR INJECTION)$/, 'IM')
+        .replace(/^(?:SC|SUBQ|SUBCUTANEOUS(?:LY)?)$/, 'SQ');
+      action = action.replace(rescue[0], '').replace(/\b(?:FOR LOW BLOOD SUGAR|FOR HYPOGLYCEMIA)\b/g, '');
+      if (/\d/.test(action.replace(schedulePattern, ''))) return fail('An additional amount or qualifier accompanies the glucagon rescue.', shared);
+      const qualifier = clean(action.replace(/\b(?:CALL MD(?:\/NP)?|AND|(?:FOLLOW |BEGIN )?(?:THE )?HYPOGLYCEMI[AC] PROTOCOL|FOR (?:DM[12]?|DIABETES))\b/g, ''));
+      const useSiteDefault = low && !qualifier && (!amount || Number(amount) === 1) && (!route || route === 'IM')
+        && !/\b(?:BAQSIMI|GVOKE|HYPOPEN|ZEGALOGUE|AUTOINJECTOR|NASAL|INTRANASAL)\b/.test(source.toUpperCase());
+      const rescueDose = amount ? amount + unit : useSiteDefault ? '1ML' : '';
+      const rescueRoute = route || (useSiteDefault ? 'IM' : '');
+      actions.push([rescueDose, 'GLUCAGON', rescueRoute].filter(Boolean).join(' '));
+      if (useSiteDefault && (!amount || !route)) {
+        abnormalities.push({ id: 'site_glucagon_rescue', tier: 'applied_correction', title: 'Site Glucagon Rescue Default Applied',
+          message: 'The site emergency kit default supplied ' + [!amount && '1ML', !route && 'IM'].filter(Boolean).join(' and ') +
+            '. Confirm the product and directions at final review.', trigger: sections[index] });
+      } else if (!amount || !route) {
+        finding('glucagon_rescue_details', 'The rescue dose or route is incomplete. Only written details are shown. Verify the original order.', sections[index]);
+      } else {
+        abnormalities.push({ id: 'site_glucagon_rescue', tier: 'applied_correction', title: 'Glucagon Rescue Formatted',
+          message: 'The written rescue amount, unit and route were retained separately from insulin.', trigger: sections[index] });
+      }
+    }
     action = clean(`${currentCarry} ${action}`)
       .replace(/(?:[.;,]\s*)?\bIF(?:\s+(?:(?:THE\s+)?(?:READINGS?|BS|BG|BLOOD SUGAR|BLOOD GLUCOSE)(?:\s+(?:IS|ARE))?))?\s*$/, '')
       .replace(/\bCHECK\s+(?:THE\s+)?(?:BS|BG|CBS|BLOOD\s+(?:SUGAR|GLUCOSE))\b/g, '')
@@ -128,15 +160,6 @@ export function parseProseSlidingScale(source: string): ParsedSlidingScale {
       .replace(index === found.length - 1 && trailingCourse ? trailingCourse : /$^/, '')
       .replace(/\b(?:FDM[12]?|FOR\s+(?:(?:TYPE [12] )?DIABETES(?: MELLITUS)?(?: TYPE [12])?|DIABETIC|DM[12]?))\b/g, '')
       .replace(/\b(?:SQ|SC|SUBQ|SUBCUTANEOUS(?:LY)?)\b/g, '');
-    const actions: string[] = [];
-    const glucagon = /\bGLUCAGON\b/.test(action);
-    if (glucagon) {
-      action = action.replace(/\b(?:(?:GIVE|ADMINISTER|INJECT)\s+)?(?:\d+(?:\.\d+)?\s*(?:ML|MILLILITERS?|MG)\s+(?:OF\s+)?)?GLUCAGON(?:\s+\d+(?:\.\d+)?\s*(?:ML|MILLILITERS?|MG))?(?:\s+(?:IM|INTRAMUSCULAR(?:LY)?|INTO THE MUSCLE))?/g, '')
-        .replace(/\b(?:FOR LOW BLOOD SUGAR|FOR HYPOGLYCEMIA|BY INTRAMUSCULAR INJECTION)\b/g, '');
-      actions.push('1ML GLUCAGON IM');
-      abnormalities.push({ id: 'site_glucagon_rescue', tier: 'applied_correction', title: 'Site Glucagon Rescue Format Applied',
-        message: 'The supplied glucagon rescue clause uses the technician-specified 1ML GLUCAGON IM format. Compare the source rescue instruction.', trigger: sections[index] });
-    }
     if (/\b\d+(?:\.\d+)?\s*(?:ML|MILLILITERS?|MG)\b/.test(action)) {
       return fail('A scale dose is stated as mass or volume. It was not relabeled as insulin units.', shared);
     }

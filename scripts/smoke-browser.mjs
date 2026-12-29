@@ -195,6 +195,19 @@ try {
     await copy.click();
     assert.equal(await page.evaluate(() => navigator.clipboard.readText()), expected);
   }
+  // Exercise the shipped UI using only incoming prose and the product.
+  // The corrected text is an assertion, never an input to translation.
+  const reviewed = JSON.parse(await readFile(path.join(root, 'tests/fixtures/reported-discrepancies-2026-11-03-reviewed.json'), 'utf8'));
+  const noisyScale = reviewed.find(item => item.case === 84);
+  await page.getByRole('button', { name: 'Clear all fields', exact: true }).click();
+  await drug.fill(noisyScale.drugName);
+  await directions.fill(noisyScale.rawProse);
+  await page.getByText(/A malformed low-glucose comparison.*best-effort translation/).first().waitFor();
+  assert.equal(await draft.inputValue(), noisyScale.expected);
+  assert.equal(await directions.inputValue(), noisyScale.rawProse);
+  assert.equal(await copy.isDisabled(), true);
+  assert.equal(await page.getByRole('checkbox', { name: /I matched the order and checked/ }).isEnabled(), true);
+
   // Restrictions change suggestions immediately and persist without overwriting an edited draft.
   await page.getByRole('button', { name: 'Clear all fields', exact: true }).click();
   await drug.fill('EXAMPLE TAB');

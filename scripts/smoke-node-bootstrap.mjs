@@ -110,6 +110,38 @@ try {
   }
   console.log('PASS: root, nested and LAN launchers select the same checkout bridge.');
 
+  // Simulate a stale source tree without npm or network updates. Both
+  // forwarding shortcuts must select a matched local bundle, never a stray page.
+  const demo = path.join(checkout, 'windows-demo');
+  await cp(path.join(root, 'scripts/build-identity.mjs'), path.join(checkout, 'scripts/build-identity.mjs'));
+  await cp(path.join(root, 'package.json'), path.join(checkout, 'package.json'));
+  await cp(path.join(root, 'windows-demo/BUILD.json'), path.join(demo, 'BUILD.json'));
+  await writeFile(path.join(demo, 'index.html'), 'stale page');
+  const fallback = path.join(temp, 'local-package');
+  await mkdir(fallback);
+  const tar = path.join(process.env.SystemRoot, 'System32/tar.exe');
+  const extracted = spawnSync(tar, ['-xf', path.join(root, 'windows-demo/Sig-Assist-Windows-Demo.zip'), '-C', fallback]);
+  assert.equal(extracted.status, 0, extracted.stderr.toString());
+  await writeFile(path.join(fallback, 'iguana-bridge.mjs'), [
+    'import { readFileSync } from "node:fs";',
+    'import { fileURLToPath } from "node:url";',
+    'if (fileURLToPath(new URL("index.html", import.meta.url)) !== process.env.SIG_ASSIST_HTML_PATH) process.exit(1);',
+    'if (!readFileSync(process.env.SIG_ASSIST_HTML_PATH, "utf8").includes("sig-assist-build")) process.exit(1);',
+    'console.log("local bundle", process.argv[2]);',
+  ].join('\n'));
+  const packed = spawnSync(tar, ['-a', '-cf', path.join(demo, 'Sig-Assist-Windows-Demo.zip'), '-C', fallback,
+    'index.html', 'BUILD.json', 'iguana-bridge.mjs', 'framework-desktop.mjs', 'framework-erx-context.mjs',
+    'pilot-journal.mjs', 'pilot-deidentification.mjs', 'framework-observer.mjs', 'FrameworkDesktop.cs']);
+  assert.equal(packed.status, 0, packed.stderr.toString());
+  for (const shortcut of shortcuts.slice(0, 2)) {
+    const attempt = run(path.join(checkout, shortcut), '--probe', { ...env, SIG_ASSIST_BACKGROUND: '1' });
+    attempt.child.stdin.end('\r\n');
+    const { code, output } = await attempt.done;
+    assert.equal(code, 0, output);
+    assert.match(output, /local bundle --probe/);
+    assert.doesNotMatch(output, /wrong bridge|source bridge --probe/);
+  }
+
   // Existing PATH Node is selected even with no writable user profile.
   const installed = await check(launcher, { ...env, PATH: `${path.dirname(process.execPath)};${env.PATH}`, LOCALAPPDATA: '' });
   assert.doesNotMatch(installed, /Downloading|Setting up/);

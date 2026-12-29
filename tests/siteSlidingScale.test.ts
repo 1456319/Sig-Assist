@@ -43,6 +43,32 @@ describe('technician-specified insulin scale format', () => {
     expect(result.abnormalities.some(a => a.id === 'site_glucagon_rescue')).toBe(true);
     expect(translateFreeTextSig('Sliding scale SQ QID:<70 give glucagon IM;150-200=2 units;201+=4 units', { drug }).order.issues.some(i => i.code === 'insulin-volume-input')).toBe(false);
   });
+  it.each([
+    ['give glucagon 0.5 mg IM', '0.5MG GLUCAGON IM', false],
+    ['give .5 ml glucagon SQ', '0.5ML GLUCAGON SQ', false],
+    ['give 1mg glucagon', '1MG GLUCAGON IM', false],
+    ['give glucagon 1 ml', '1ML GLUCAGON IM', false],
+    ['give glucagon', '1ML GLUCAGON IM', false],
+    ['give glucagon 0.5 mg', '0.5MG GLUCAGON', true],
+    ['give 1mg glucagon SQ', '1MG GLUCAGON SQ', false],
+    ['give glucagon 3mg intranasally', '3MG GLUCAGON INTRANASALLY', false],
+    ['give glucagon IM', '1ML GLUCAGON IM', false],
+  ] as const)('keeps the source amount, unit and route for %s', (source, expected, review) => {
+    const raw = 'Sliding scale SQ TID:<70 ' + source + ' and call MD;150-200=2 units;201+=4 units';
+    const result = run(raw);
+    expect(result.primarySig).toContain('<70=' + expected + '&CALL MD');
+    expect(result.abnormalities.some(a => a.id === 'glucagon_rescue_details')).toBe(review);
+    expect(translateFreeTextSig(raw, { drug }).sig).toBe(result.primarySig);
+  });
+  it('marks the site default and excludes named alternatives and qualified rescue clauses', () => {
+    const raw = 'Sliding scale SQ TID:<70 give 1mg glucagon and call MD;150-200=2 units;201+=4 units';
+    expect(run(raw).abnormalities).toContainEqual(expect.objectContaining({
+      id: 'site_glucagon_rescue', message: expect.stringContaining('supplied IM'),
+    }));
+    for (const product of ['glucagon (Gvoke)', 'glucagon nasal spray', 'glucagon via pump']) {
+      expect(run(raw.replace('glucagon', product)).primarySig).not.toContain('GLUCAGON IM');
+    }
+  });
   it('keeps protocol and glucagon together when both are supplied', () => {
     expect(run('Sliding scale SQ QID:<70 follow hypoglycemic protocol and give glucagon IM and call provider;150-200=2 units;201+=4 units').primarySig)
       .toContain('<70=1ML GLUCAGON IM&HYPOGLYCEMIC PROTOCOL&CALL MD');
