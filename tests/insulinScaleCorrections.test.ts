@@ -169,7 +169,7 @@ it('removes trailing redundant "Check BS before meals" without leaving a hanging
     'Inject as per sliding scale: if 200 - 249 = 2 units <80 give 1mg Glucagon & call MD ; 250 - 299 = 4 units; 300 - 349 = 6 units; 350 - 399 = 8 units 400 and above give 10units & call MD , subcutaneously before meals and at bedtime for diabetes Check BS before meals',
     'Insulin Lispro Injection Solution 100 UNIT/ML'
   );
-  expect(result.primarySig).toBe('CBS ACHS SS <80=1MG GLUCAGON&CALL MD;200-249=2U;250-299=4U;300-349=6U;350-399=8U;400+=10U&CALL MD');
+  expect(result.primarySig).toBe('CBS ACHS SS <80=1MG GLUCAGON IM&CALL MD;200-249=2U;250-299=4U;300-349=6U;350-399=8U;400+=10U&CALL MD');
 });
 
 it('formats critical high-glucose recheck parameters and normalizes "notify the physician" to CALL MD', () => {

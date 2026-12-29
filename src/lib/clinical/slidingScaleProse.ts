@@ -122,10 +122,11 @@ export function parseProseSlidingScale(source: string): ParsedSlidingScale {
     const currentCarry = carried; carried = '';
     if (nextPrefix && index + 1 < found.length) { carried = nextPrefix[1]; action = clean(action.slice(0, nextPrefix.index)); }
     const actions: string[] = [];
-    // Extract the rescue before stripping the insulin route. A site template
-    // cannot supply a missing dose/route or convert a mass into a volume.
+    // Keep the insulin route separate from the rescue. The site's generic
+    // emergency kit default only applies to an unqualified low-band rescue.
+    // Preserve an explicit unit rather than converting across formulations.
     if (/\bGLUCAGON\b/.test(action)) {
-      const rescue = /\b(?:(?:GIVE|ADMINISTER|INJECT)\s+)?(?:(\d+(?:\.\d+)?)\s*(ML|MILLILITERS?|MG)\s+(?:OF\s+)?)?GLUCAGON\b(?:\s+(\d+(?:\.\d+)?)\s*(ML|MILLILITERS?|MG)\b)?(?:\s+(IM|INTRAMUSCULAR(?:LY)?|INTO THE MUSCLE|BY INTRAMUSCULAR INJECTION|SQ|SC|SUBQ|SUBCUTANEOUS(?:LY)?|INTRANASAL(?:LY)?)\b)?/.exec(action);
+      const rescue = /\b(?:(?:GIVE|ADMINISTER|INJECT)\s+)?(?:(\d+(?:\.\d+)?)\s*(ML|MILLILITERS?|MG)\s+(?:OF\s+)?)?GLUCAGON\b(?:\s+(\d+(?:\.\d+)?)\s*(ML|MILLILITERS?|MG)\b)?(?:\s+(IM|INTRAMUSCULAR(?:LY)?|INTO THE MUSCLE|BY INTRAMUSCULAR INJECTION|SQ|SC|SUBQ|SUBCUTANEOUS(?:LY)?|INTRANASAL(?:LY)?|NASAL|IV|INTRAVENOUS(?:LY)?)\b)?/.exec(action);
       if (!rescue || (rescue[1] && rescue[3]) || /\bGLUCAGON\b/.test(action.slice(rescue.index + rescue[0].length))) {
         return fail('Multiple rescue instructions or amounts require review.', shared);
       }
@@ -135,8 +136,17 @@ export function parseProseSlidingScale(source: string): ParsedSlidingScale {
         .replace(/^(?:SC|SUBQ|SUBCUTANEOUS(?:LY)?)$/, 'SQ');
       action = action.replace(rescue[0], '').replace(/\b(?:FOR LOW BLOOD SUGAR|FOR HYPOGLYCEMIA)\b/g, '');
       if (/\d/.test(action.replace(schedulePattern, ''))) return fail('An additional amount or qualifier accompanies the glucagon rescue.', shared);
-      actions.push([amount && amount + unit, 'GLUCAGON', route].filter(Boolean).join(' '));
-      if (!amount || !route) {
+      const qualifier = clean(action.replace(/\b(?:CALL MD(?:\/NP)?|AND|(?:FOLLOW |BEGIN )?(?:THE )?HYPOGLYCEMI[AC] PROTOCOL|FOR (?:DM[12]?|DIABETES))\b/g, ''));
+      const useSiteDefault = low && !qualifier && (!amount || Number(amount) === 1) && (!route || route === 'IM')
+        && !/\b(?:BAQSIMI|GVOKE|HYPOPEN|ZEGALOGUE|AUTOINJECTOR|NASAL|INTRANASAL)\b/.test(source.toUpperCase());
+      const rescueDose = amount ? amount + unit : useSiteDefault ? '1ML' : '';
+      const rescueRoute = route || (useSiteDefault ? 'IM' : '');
+      actions.push([rescueDose, 'GLUCAGON', rescueRoute].filter(Boolean).join(' '));
+      if (useSiteDefault && (!amount || !route)) {
+        abnormalities.push({ id: 'site_glucagon_rescue', tier: 'applied_correction', title: 'Site Glucagon Rescue Default Applied',
+          message: 'The site emergency kit default supplied ' + [!amount && '1ML', !route && 'IM'].filter(Boolean).join(' and ') +
+            '. Confirm the product and directions at final review.', trigger: sections[index] });
+      } else if (!amount || !route) {
         finding('glucagon_rescue_details', 'The rescue dose or route is incomplete. Only written details are shown. Verify the original order.', sections[index]);
       } else {
         abnormalities.push({ id: 'site_glucagon_rescue', tier: 'applied_correction', title: 'Glucagon Rescue Formatted',
