@@ -75,7 +75,9 @@ export function fitSlidingScaleBudget(input: readonly string[], limit = SCALE_SI
     ['recipient', sig => sig.replace(/\bCALL MD\/NP\b/g, 'CALL MD')],
     ['literal_ss', sig => sig.replace(/\bSS\b/g, 'S.S.')],
     ['literal_cbs', sig => sig.replace(/\bCBS\b/g, 'C.B.S.')],
-    ['companion_note', sig => sig.replace(/(?:\.\s*|\s+)TAKE WITH \d+(?:\.\d+)?U DOSE\b/g, '').trim()],
+    // Only a duplicate of the separate scheduled dose can be conceded.
+    ['companion_note', sig => parts.length === 2 && parts[1] === sig ? sig.replace(/(?:\.\s*|\s+)TAKE WITH (\d+(?:\.\d+)?)U DOSE$/g,
+      (note, amount: string) => parts[0].startsWith('INJ ' + amount + 'U SQ ') ? '' : note).trim() : sig],
   ];
   for (const [step, transform] of stages) {
     if (!measure().overLimit) break;

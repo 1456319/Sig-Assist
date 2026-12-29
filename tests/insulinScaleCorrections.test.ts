@@ -257,3 +257,47 @@ it('flags implausible blood glucose thresholds above 1000 mg/dL for technician r
   );
   expect(typo.abnormalities.some(a => a.id === 'sliding_scale_implausible_threshold')).toBe(true);
 });
+
+it.each(['.5 unites', '.50unis', '.5U', '.5 units', '.5'])('retains the leading decimal in %s', dose => {
+  const raw = 'Sliding scale SQ TID: 130-179=' + dose + ';180-229=2 units;230+=4 units';
+  expect(run(raw).primarySig).toBe('CBS TID SS 130-179=0.5U;180-229=2U;230+=4U');
+  expect(translateFreeTextSig(raw, { drug }).sig).toBe(run(raw).primarySig);
+});
+
+it('keeps a nonmatching number or conditional rescue out of noise recovery', () => {
+  for (const fragment of ['call MD and follow hypoglycemic protocol110 < 0', 'call MD or hold insulin130 < 0', 'call MD if BS130 < 0']) {
+    const raw = 'Sliding scale SQ TID: 130-179=1 unit 65 < ' + fragment + ';180-229=2 units;230+=4 units';
+    expect(run(raw).primarySig).toContain('[VERIFY THRESHOLD] 130-179=1U;180-229=2U;230+=4U');
+    expect(translateFreeTextSig(raw, { drug }).order.issues).toContainEqual(expect.objectContaining({
+      code: 'unresolved_scale_threshold', severity: 'blocking',
+    }));
+  }
+});
+
+it('surfaces best-effort recovery in the classic translator as a review warning', () => {
+  const raw = 'Sliding scale SQ TID: 130-179=1 unit 65 < call MD and follow hypoglycemic protocol130 < 0;180-229=2 units;230+=4 units';
+  const classic = translateFreeTextSig(raw, { drug });
+  expect(classic.sig).toBe(run(raw).primarySig);
+  expect(classic.order.issues).toContainEqual(expect.objectContaining({
+    code: 'sliding_scale_noise_removed', severity: 'warning', message: expect.stringContaining('130 < 0'),
+  }));
+});
+
+it('keeps a bedtime call local and refuses to discard a leading fixed dose or hold', () => {
+  const raw = 'Before meals: 150-200=2u; 201+=4u. HS: 150-200=1u; 201+=3u. Call MD if >420.';
+  expect(run('Sliding scale: ' + raw).primarySig).toBe('CBS AC SS 150-200=2U;201+=4U **SPLIT** CBS QHS SS 150-200=1U;201+=3U;>420=CALL MD');
+  for (const prefix of ['Inject 8 units SQ daily plus sliding scale ', 'Hold if NPO. ']) {
+    const result = run(prefix + raw);
+    expect(result.primarySig.startsWith(prefix.toUpperCase())).toBe(true);
+    expect(result.abnormalities.map(a => a.id)).toContain('unverified_scheduled_scale_regimens');
+  }
+});
+
+it('never concedes a unique companion dose to fit a label', () => {
+  const scale = 'CBS AC SS 151-200=2U;201+=4U. TAKE WITH 6U DOSE';
+  for (const parts of [[scale], ['INJ 8U SQ TIDAC', scale]]) {
+    const tight = fitSlidingScaleBudget(parts, 20);
+    expect(tight.overLimit).toBe(true);
+    expect(tight.parts.join(' ')).toContain('TAKE WITH 6U DOSE');
+  }
+});
