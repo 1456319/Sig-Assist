@@ -1,6 +1,7 @@
 import { doseForSolidQuantity, doseForVolume, toMedicationUnit, volumeForDose } from './sigMath';
 import { isUnknownElementalCandidate } from './formulationEquivalences';
-import { looksLikeSlidingScale, parseSlidingScale } from './clinical/slidingScale';
+import { translateClinicalSig } from './clinical/clinicalEngine';
+import { looksLikeSlidingScale, parseSlidingScale, splitScaleRegimens } from './clinical/slidingScale';
 import { namedMealQualifier, resolveFrequencyAndSchedule } from './clinical/frequencyEngine';
 import { splitSupplementalDirections } from './clinical/instructionClauses';
 import { evaluatePaxitPackaging } from './clinical/paxitEngine';
@@ -104,7 +105,9 @@ function validateScale(bands: SlidingScaleBand[], issues: SigIssue[]): void {
 export function parseSigOrder(raw: string, options: SigParseOptions): ParsedSigOrder {
   const dateStripped = /until\s+\d{1,2}\/\d{1,2}\/\d{4}(?:\s+\d{1,2}:\d{2})?/i.test(raw);
   const normalized = normalizeSigText(raw).replace(/until\s+\d{1,2}\/\d{1,2}\/\d{4}(?:\s+\d{1,2}:\d{2})?/i, '').trim();
-  const issues: SigIssue[] = []; const slidingScale = scale(normalized, options.drug);
+  const issues: SigIssue[] = [];
+  const separateRegimens = splitScaleRegimens(raw, options.drug || '').length > 1;
+  const slidingScale = separateRegimens ? undefined : scale(normalized, options.drug);
   const isScale = looksLikeSlidingScale(raw, options.drug);
   const clauses = splitSupplementalDirections(normalized, { classic: true });
   const compactHold = !isScale && clauses.supplemental?.replace(/[\s.]+$/, '').match(/^hold\s+(?:if|for)\s+(?:sbp|systolic(?: blood pressure)?)\s+(?:less than|below)\s+(\d+)\s+or\s+(?:heart rate|hr)\s+(?:less than|below)\s+(\d+)$/i);
@@ -131,9 +134,16 @@ export function parseSigOrder(raw: string, options: SigParseOptions): ParsedSigO
     order.retainedRegimen = normalized.toUpperCase();
     issues.push({ code: 'multiple-dose-schedules', severity: 'warning', message: 'Different dose schedules were retained together. Use the clinical split drafts or review the complete directions.' });
   }
-  if (isScale) {
+  if (separateRegimens) {
+    const result = translateClinicalSig({ id: 'classic-scale', pon: 'MANUAL_ENTRY', rawProse: raw, drugName: options.drug || '', sourceFormat: 'manual_text' });
+    order.slidingScaleSig = result.primarySig;
+    for (const finding of result.abnormalities) issues.push({ code: finding.id, severity: finding.tier === 'uncorrected_gap' ? 'blocking' : 'warning', message: finding.message });
+  } else if (isScale) {
     const resolved = resolveFrequencyAndSchedule(raw, undefined, options.drug);
     order.slidingScaleSig = resolved.slidingScaleString || raw.replace(/\s+/g, ' ').trim().toUpperCase();
+    for (const finding of resolved.abnormalities.filter(item => item.id.startsWith('unresolved_scale_'))) {
+      issues.push({ code: finding.id, severity: 'blocking', message: finding.message });
+    }
     if (resolved.abnormalities.some(finding => finding.id === 'sliding_scale_unparsed_action')) issues.push({
       code: 'retained-sliding-scale-instructions', severity: 'warning', message: 'Additional scale instructions were retained with their qualifiers and need review against the common schedule.',
     });
@@ -150,7 +160,7 @@ export function parseSigOrder(raw: string, options: SigParseOptions): ParsedSigO
   if (dateStripped) issues.push({ code: 'cut-date', severity: 'warning', message: 'A cut date was removed; verify it in the order date field.' });
   if (isUnknownElementalCandidate(options.drug)) issues.push({ code: 'unknown-elemental-equivalent', severity: 'blocking', message: 'This strength may describe an elemental equivalent, but the compound/formulation could not be verified.' });
   if (!isScale && /\b(?:insulin|humalog|novolog|lantus)\b/i.test(options.drug) && /\b(?:ml|milliliter)\b/i.test(normalized)) issues.push({ code: 'insulin-volume-input', severity: 'blocking', message: 'Insulin was entered in mL. Verify the intended unit dose before use.' });
-  if (slidingScale) validateScale(slidingScale, issues); else { if (!order.dose) issues.push({ code: 'missing-dose', severity: 'blocking', message: 'Could not identify a dose.' }); if (!order.route) issues.push({ code: 'missing-route', severity: 'warning', message: 'Could not identify a route.' }); if (!order.frequency) issues.push({ code: 'missing-frequency', severity: 'warning', message: 'Could not identify a frequency.' }); }
+  if (slidingScale) validateScale(slidingScale, issues); else if (!separateRegimens) { if (!order.dose) issues.push({ code: 'missing-dose', severity: 'blocking', message: 'Could not identify a dose.' }); if (!order.route) issues.push({ code: 'missing-route', severity: 'warning', message: 'Could not identify a route.' }); if (!order.frequency) issues.push({ code: 'missing-frequency', severity: 'warning', message: 'Could not identify a frequency.' }); }
   return order;
 }
 function number(value: number): string { return String(Number(value.toFixed(3))); }

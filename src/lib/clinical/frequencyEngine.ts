@@ -69,7 +69,7 @@ function resolveFrequencyAndScheduleInternal(rawProse: string, defaultTemplate?:
       }
       frequency ||= '[FREQUENCY]';
       const text = `CBS ${frequency} SS ${scale.retainedSource || upper}`;
-      const budget = deferScaleBudget ? undefined : fitSlidingScaleBudget([text]);
+      const budget = deferScaleBudget ? undefined : fitSlidingScaleBudget([text], undefined, { untranslated: true });
       return { frequencyToken: `CBS ${frequency} SS`, slidingScaleString: budget?.parts[0] ?? text, abnormalities: [...abnormalities, ...(budget ? scaleBudgetFindings(budget) : [])], requiresManualTranslation: true };
     }
     const prefix = `CBS ${frequency} SS`;
@@ -93,7 +93,7 @@ function resolveFrequencyAndScheduleInternal(rawProse: string, defaultTemplate?:
     const compactBands = scale.bands.replace(/\bRECHECK\s+(?:(?:BS|BG|CBS|BLOOD SUGAR|BLOOD GLUCOSE)\s+)?IN\s+(\d+(?:\.\d+)?)\s+(HOURS?|HRS?|MINUTES?|MINS?)\b/g,
       (_m, amount: string, units: string) => `RECHECK ${amount}${units.startsWith('H') ? 'H' : 'MIN'}`);
     const core = [prefix, compactBands, scale.route && scale.route !== 'SQ' ? scale.route : '', schedule.prnToken, schedule.durationToken,
-      schedule.indicationToken, schedule.holdToken, schedule.stopToken].filter(Boolean).join(' ');
+      schedule.holdToken, schedule.stopToken].filter(Boolean).join(' ');
     const retained = [scale.retainedInstructions, tail.supplemental].filter(Boolean).join('. ');
     if (tail.supplemental) abnormalities.push({ id: 'sliding_scale_unparsed_action', tier: 'uncorrected_gap', title: 'Scale Instruction Retained for Review',
       message: 'An additional instruction was retained with its source qualifier. Compare its scope with the common scale schedule.', trigger: tail.supplemental });

@@ -1,5 +1,6 @@
 import { sigDayPart, type SigDayPart } from '../iguana/structuredSig';
 import { evaluatePaxitPackaging } from './paxitEngine';
+import { isInsulinProduct, looksLikeSlidingScale, splitScaleRegimens } from './slidingScale';
 import type { InboundOrder } from './types';
 
 type StructuredSplit = { kind: 'split'; directions: string[] } | { kind: 'review'; message: string };
@@ -25,6 +26,13 @@ export function evaluateStructuredSplit(inbound: InboundOrder): StructuredSplit 
   const packaging = evaluatePaxitPackaging(inbound.drugName, inbound.rawProse);
   if (packaging.isControlled) return { kind: 'review',
     message: 'The E-Rx sends multiple instructions for a controlled medication. Review the complete directions on a single order.' };
+  // A pair of explicit insulin tables is not an oral split. Hand it to
+  // the scale engine, which independently validates each schedule and table.
+  // Leave OR, THEN, contradictory counts and oral dose evidence under review.
+  if (evidence.relationship === 'AND' && evidence.instructionCount === 2 && !doses && isInsulinProduct(inbound.drugName)) {
+    const parts = splitScaleRegimens(inbound.rawProse, inbound.drugName);
+    if (parts.length === 2 && parts.every(part => looksLikeSlidingScale(part, inbound.drugName))) return;
+  }
   if (!packaging.isPaxitSolid || !doses || doses.length !== 2 || doses[0].unit !== doses[1].unit
       || doses[0].time === doses[1].time || doses[0].quantity === doses[1].quantity) return review;
 

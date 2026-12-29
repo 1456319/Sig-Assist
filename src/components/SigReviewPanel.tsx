@@ -37,7 +37,8 @@ export function SigReviewPanel({ source, originalDirections, drugName = '', sugg
   const budget = currentScaleBudget(originalDirections ?? source, drugName, [suggestion], [draft]);
   const reason = copyBlockReason(source, draft, exclusions, approved, unavailable, policyRevision, budget);
   const suggestionExcluded = excludedMatches(suggestion, exclusions).length > 0;
-  const expandedLength = budget?.estimatedExpandedLength ?? draft.length;
+  const limit = budget?.limit ?? 199;
+  const tooLong = budget?.overLimit ?? draft.length > limit;
 
   function exclude(exclusion: SigExclusion) {
     const value = finalSig(exclusion.value).replace(/\s+/g, ' ');
@@ -81,8 +82,13 @@ export function SigReviewPanel({ source, originalDirections, drugName = '', sugg
     <div>
       <label htmlFor={`${id}-draft`} className="block text-sm font-medium mb-1">Final SIG · editable, uppercase</label>
       <textarea ref={draftRef} id={`${id}-draft`} rows={4} className={`${reviewInputClass} font-mono`} value={draft} disabled={unavailable} onChange={event => onEdit(event.target.value.toUpperCase())} />
-      <p className={`mt-1 text-xs ${Math.max(draft.length, expandedLength) > 199 ? 'text-destructive font-semibold' : 'text-muted-foreground'}`}>{budget ? `${draft.length} typed · ${expandedLength} / 199 estimated expanded characters` : `${draft.length} / 199 characters`}{Math.max(draft.length, expandedLength) > 199 ? budget ? ' · over the Framework SIG budget; adjust as needed' : ' · over the Framework SIG limit; edit before sending' : ''}</p>
-      {budget?.overLimit && <p role="alert" className="text-sm font-semibold text-destructive">The current sliding-scale draft exceeds the 199-character budget. Condense the editable SIG without losing instructions, then review again.</p>}
+      <p className={`mt-1 text-xs ${tooLong ? 'text-destructive font-semibold' : 'text-muted-foreground'}`}>
+        {budget ? `${draft.length} typed · ${budget.estimatedExpandedLength} / ${limit} estimated expanded characters` : `${draft.length} / ${limit} characters`}
+        {!budget && tooLong && ' · over the Framework SIG limit, edit before sending'}
+      </p>
+      {budget && !tooLong && Math.max(budget.rawLength, budget.estimatedExpandedLength) > 199 &&
+        <p className="text-xs font-semibold text-amber-800">Above the previous 199-character estimate. Verify the full label in Framework Preview Sig.</p>}
+      {budget?.overLimit && <p role="alert" className="text-sm font-semibold text-destructive">The current sliding-scale draft exceeds the {limit}-character budget. Condense the editable SIG without losing instructions, then review again.</p>}
     </div>
     <label className="flex items-start gap-2 text-sm">
       <input type="checkbox" className="mt-1" checked={reviewed} disabled={unavailable || budget?.overLimit || !draft.trim() || excludedMatches(draft, exclusions).length > 0 || rejectedOutputMatches(draft).length > 0} onChange={event => onApprove(event.target.checked ? stamp : undefined)} />

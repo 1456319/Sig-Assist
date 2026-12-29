@@ -2,7 +2,9 @@ import { SIG_CODE_REFERENCE } from './sigCodeReference';
 import type { AbnormalityFinding } from './types';
 import { createOrdinarySigExpander } from './ordinarySigPreview';
 
-export const SCALE_SIG_LIMIT = 199;
+// Local estimate only. A technician-confirmed printable scale measures 229
+// here. Other SIG types retain their own limits. Check the actual preview.
+export const SCALE_SIG_LIMIT = 230;
 // Framework ordinary PreviewSig joins StructuredSigDocuments with this delimiter.
 export const FRAMEWORK_SPLIT_SEPARATOR = ' ; ';
 // Site meanings supplied by the technician; these two codes are absent from
@@ -12,7 +14,7 @@ const siteExpansions: Record<string, string> = {
   SS: 'AND INJECT SUBCUTANEOUSLY ACCORDING TO SLIDING SCALE',
 };
 const expandScaleSig = createOrdinarySigExpander(Object.entries({ ...SIG_CODE_REFERENCE, ...siteExpansions }));
-export type ScaleConcession = 'spacing' | 'diagnosis' | 'literal_ss' | 'literal_cbs';
+export type ScaleConcession = 'spacing' | 'diagnosis' | 'recipient' | 'literal_ss' | 'literal_cbs';
 export interface ScaleSigMeasurement {
   rawLength: number;
   estimatedExpandedLength: number;
@@ -55,12 +57,15 @@ function omitDiagnosis(sig: string): string {
 }
 
 /** Apply concessions to the whole entered group, not independently per card. */
-export function fitSlidingScaleBudget(input: readonly string[], limit = SCALE_SIG_LIMIT): ScaleSigBudget {
+export function fitSlidingScaleBudget(input: readonly string[], limit = SCALE_SIG_LIMIT, options?: { untranslated?: boolean }): ScaleSigBudget {
   let parts = input.map(compactScaleSpacing);
+  // Never abbreviate or delete content to force an unparsed order to fit.
+  if (options?.untranslated) return { parts, ...measureSlidingScaleBudget(parts, limit), concessions: [] };
   const concessions: ScaleConcession[] = parts.some((part, index) => part !== input[index]) ? ['spacing'] : [];
   const measure = () => measureSlidingScaleBudget(parts, limit);
   const stages: Array<[ScaleConcession, (sig: string) => string]> = [
     ['diagnosis', omitDiagnosis],
+    ['recipient', sig => sig.replace(/\bCALL MD\/NP\b/g, 'CALL MD')],
     ['literal_ss', sig => sig.replace(/\bSS\b/g, 'S.S.')],
     ['literal_cbs', sig => sig.replace(/\bCBS\b/g, 'C.B.S.')],
   ];
@@ -76,13 +81,13 @@ export function fitSlidingScaleBudget(input: readonly string[], limit = SCALE_SI
 export function scaleBudgetFindings(budget: ScaleSigBudget): AbnormalityFinding[] {
   const descriptions: Record<ScaleConcession, string> = {
     spacing: 'unnecessary spacing removed', diagnosis: 'diagnosis omitted',
-    literal_ss: 'SS changed to literal S.S.', literal_cbs: 'CBS changed to literal C.B.S.',
+    recipient: 'CALL MD/NP shortened to CALL MD', literal_ss: 'SS changed to literal S.S.', literal_cbs: 'CBS changed to literal C.B.S.',
   };
   const applied = budget.concessions.map(step => descriptions[step]).join('; ');
   return [
     ...(applied ? [{ id: 'sliding_scale_concessions', tier: 'applied_correction' as const, title: 'Sliding-Scale Concessions Applied',
       message: `${applied}. Typed: ${budget.rawLength}; estimated expanded: ${budget.estimatedExpandedLength}/${budget.limit} characters across the entered SIG parts. Verify Framework Preview Sig.`, correction: applied }] : []),
-    ...(budget.overLimit ? [{ id: 'sliding_scale_budget_exceeded', tier: 'uncorrected_gap' as const, title: 'Concessions Applied — SIG Still Exceeds 199 Characters',
+    ...(budget.overLimit ? [{ id: 'sliding_scale_budget_exceeded', tier: 'uncorrected_gap' as const, title: `Sliding Scale Exceeds ${budget.limit} Characters`,
       message: `Best effort is ${budget.estimatedExpandedLength} estimated expanded characters (${budget.rawLength} typed), shared across all SIG parts. Adjust the editable draft; doses and instructions were not truncated.` }] : []),
   ];
 }

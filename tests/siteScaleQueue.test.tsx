@@ -19,7 +19,7 @@ describe('queue Copy and direct Send use the same live sliding-scale draft group
     const source = { facility: 'DEMO', patientRef: 'DEMO', pon: 'SYNTHETIC-PON', drug: 'Synthetic insulin',
       directions: 'Inject according to sliding scale four times daily: 150-200=2U;201-250=4U.' };
     const first = 'CBS QID SS 150-200=2U';
-    const long = split ? 'PLUS3U QID ' + 'X'.repeat(95) : 'C.B.S. QID S.S. ' + 'X'.repeat(200);
+    const long = split ? 'PLUS3U QID ' + 'X'.repeat(130) : 'C.B.S. QID S.S. ' + 'X'.repeat(231);
     const short = split ? 'PLUS3U QID' : first;
     const clinical = clinicalEngine.translateClinicalSig({ id: 'synthetic', pon: source.pon, drugName: source.drug, rawProse: source.directions, sourceFormat: 'manual_text' });
     const parts = split ? [
@@ -60,10 +60,10 @@ describe('queue Copy and direct Send use the same live sliding-scale draft group
     fireEvent.click(checkbox);
     expect(send.disabled).toBe(false);
     expect(copies().every(button => !button.disabled)).toBe(true);
-    fireEvent.change(draft, { target: { value: 'X'.repeat(200) } });
+    fireEvent.change(draft, { target: { value: 'X'.repeat(231) } });
     expect(send.disabled).toBe(true);
     expect(copies().every(button => button.disabled)).toBe(true);
     expect((checkbox as HTMLInputElement).checked).toBe(false);
-    expect((draft as HTMLTextAreaElement).value).toBe('X'.repeat(200));
+    expect((draft as HTMLTextAreaElement).value).toBe('X'.repeat(231));
   });
 });

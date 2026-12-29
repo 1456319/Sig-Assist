@@ -1,28 +1,20 @@
-# Site sliding-scale contract — November 19, 2026
+# Site sliding-scale format, December 29, 2026
 
-The technician supplied these rules directly. They supersede older scale-output spellings; source directions remain unchanged.
+Keep the incoming directions unchanged in the review and discrepancy report. The generated SIG is an editable draft.
 
-- Every insulin scale draft starts `CBS <frequency> SS`, subject to the dotted-code concessions below. SS already supplies the insulin injection/SQ instruction, so a redundant trailing SQ is omitted.
-- Use `lower-upper=nU;next=...`, with no padding around comparisons, equals signs, semicolons or ampersands. Preserve source bounds, inclusivity, doses and absent bands. Do not add a low-glucose band when none was supplied.
-- Sort condition/action pairs by glucose bound, even when a low-glucose clause appears late in the directions. Conditions retain their own actions.
-- CALL/NOTIFY recipient variants use `CALL MD`. Known verbose requests for further instructions are part of that notification, not a new dose.
-- Retain a stated hypoglycemic-protocol action. A glucagon rescue clause uses the site-specified `1ML GLUCAGON IM`; record this normalization for technician review. IM stays with glucagon, not the insulin scale.
-- Retain a recheck interval, conditional follow-up, and any distinct clinical action. Shorten known wording rather than guessing a missing dose or silently deleting an unresolved instruction.
-- A separately supplied fixed insulin dose remains distinct from correction doses; preserve its schedule and hold qualifier. Never fold it into every glucose band.
+- Start with `CBS <frequency> SS`. SS supplies the injection and subcutaneous route. Order bands by glucose boundary, preserving comparison operators and inclusive bounds.
+- Use `lower-upper=nU;next=...` in the site's compact entry field. Keep zero doses distinct from notification-only actions. Never assume a dose for an absent band. Flag gaps, overlaps and unverified actions.
+- Omit diagnosis from the scale, including a separate primary diagnosis. Retain the schedule, course, dose limits, holds, rechecks, conditional calls, rescue actions and monitoring instructions.
+- Preserve `CALL MD/NP` if it fits. Keep explicit final parameters such as `FOR FURTHER MEDICAL ORDERS`. A repeated numeric dose in a single cell can be consolidated only if it agrees. A caret never supplies a number.
+- Keep an independently scheduled dose or second scale on its own card with its own timing. Confirm both regimens against the original. Ambiguous, alternative and sequential structured instructions still require review.
+- Check the actual expanded label in Framework Preview Sig. The local estimate cannot establish what a specific printer or site dictionary will display. The compact site entry must not be presumed to be a suitable administration label.
 
-## Shared character budget and concessions
+## Character budget
 
-Entered SIG parts share one 199-character budget. A read-only unified preview is not counted a second time. Because adding punctuation makes a typed code longer while preventing its expansion, the operative budget is estimated expanded text, with typed length shown separately. The estimate uses the bundled code reference and the technician's CBS/SS meanings; the actual site dictionary/Framework Preview Sig remains the authority.
+The app uses a provisional **230-character** budget for sliding scales. The technician confirmed that a scale estimated here at 229 expanded characters fits on the label. Above the earlier 199-character estimate, check the preview. Other order types retain their own limits.
 
-Apply these steps in order, stopping as soon as the whole group fits:
+Measure both typed and estimated expanded text across all entered parts, including separators. Count each part once. Apply spacing and diagnosis rules before shortening `CALL MD/NP` to `CALL MD`, then try literal `S.S.` and `C.B.S.` only if necessary. Do not apply shortening concessions to an unparsed source. Preserve the entire draft if it still exceeds the budget. Copy and transfer require the edited group to fit and be reviewed again.
 
-1. Remove unnecessary spacing; keep essential word boundaries.
-2. Remove the diagnosis/indication, retaining doses, conditions, timing and actions.
-3. Replace standalone SS with literal `S.S.` to prevent expansion.
-4. Replace standalone CBS with literal `C.B.S.` to prevent expansion.
+## Regression coverage
 
-Report applied concessions. If the best effort still exceeds 199, retain the best translated draft and show a prominent editable-over-budget notice. Length alone does not add a new approval gate or silently truncate instructions.
-
-## Required regression evidence
-
-Use synthetic variations of the technician's example: prose ranges, IF/THEN, reading-is thresholds, a late low-glucose clause, provider aliases/typos, a fixed additional dose, meal/bedtime timing and a no-food hold. Cover low-clause permutations, glucagon/protocol/call combinations, recheck follow-up scope, missing bands, ambiguity, each concession boundary and combined part budgets. Treatment behavior and existing technician edits remain covered by the full suite.
+See [scale corrections](../tests/insulinScaleCorrections.test.ts), [integrity](../tests/slidingScaleIntegrity.test.ts), [review](../tests/siteScaleReview.test.tsx), [queue](../tests/siteScaleQueue.test.tsx) and [discrepancy exports](../tests/discrepancyCases.test.tsx). Keep private exports out of source control.

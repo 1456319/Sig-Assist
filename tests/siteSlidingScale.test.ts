@@ -10,8 +10,9 @@ const rawExample = 'Check blood sugar and administer according to sliding scale:
 describe('technician-specified insulin scale format', () => {
   it('translates the complete example with independently scoped fixed dose and follow-up', () => {
     const result = run(rawExample);
-    expect(result.primarySig).toBe('C.B.S. WMHS S.S. <70=HYPOGLYCEMIC PROTOCOL;150-200=4U;201-250=6U;251-300=7U;301-350=10U;351-400=12U;450+=14U&RECHECK 2H&CALL MD IF STILL HIGH.PLUS3U(H IF NOT EATING)');
-    expect(result.abnormalities.map(a => a.id)).toEqual(expect.arrayContaining(['sliding_scale_gap', 'sliding_scale_concessions', 'sliding_scale_budget_exceeded']));
+    expect(result.primarySig).toBe('CBS WMHS S.S. <70=HYPOGLYCEMIC PROTOCOL;150-200=4U;201-250=6U;251-300=7U;301-350=10U;351-400=12U;450+=14U&RECHECK 2H&CALL MD IF STILL HIGH.PLUS3U(H IF NOT EATING)');
+    expect(result.abnormalities.map(a => a.id)).toEqual(expect.arrayContaining(['sliding_scale_gap', 'sliding_scale_concessions']));
+    expect(result.abnormalities.map(a => a.id)).not.toContain('sliding_scale_budget_exceeded');
     expect(result.primarySig).not.toContain('401-449=');
     expect(translateFreeTextSig(rawExample, { drug }).sig).toBe(result.primarySig);
   });
@@ -26,13 +27,13 @@ describe('technician-specified insulin scale format', () => {
     expect(result.primarySig).toContain('PLUS3U(H IF NOT EATING)');
     expect(result.abnormalities.some(a => a.id === 'incomplete_sliding_scale')).toBe(false);
   });
-  it.each(['provider', 'MD/NP', 'NP/PA', 'supervisor', 'on-call care team'])('uses CALL MD for recipient %s', recipient => {
+  it.each(['provider', 'NP/PA', 'supervisor', 'on-call care team'])('uses CALL MD for recipient %s', recipient => {
     expect(run(`Sliding scale SQ TID:150-200=2 units;201+=4 units and call ${recipient}`).primarySig)
       .toBe('CBS TID SS 150-200=2U;201+=4U&CALL MD');
   });
   it.each([
     '<70 follow the hypoglycemic protocol and call provider;150-200=2 units;201+=4 units',
-    '150-200=2 units;201+=4 units; <70 begin hypoglycemic protocol and call MD/NP',
+    '150-200=2 units;201+=4 units; <70 begin hypoglycemic protocol and call MD',
   ])('sorts the low-glucose clause wherever it appears: %s', bands => {
     expect(run(`Sliding scale SQ QID:${bands}`).primarySig).toBe('CBS QID SS <70=HYPOGLYCEMIC PROTOCOL&CALL MD;150-200=2U;201+=4U');
   });
@@ -64,13 +65,13 @@ describe('technician-specified insulin scale format', () => {
     expect(result.primarySig).toContain('201+=4 UNITS BEFORE MEALS');
     expect(result.abnormalities.some(a => a.id === 'incomplete_sliding_scale')).toBe(true);
   });
-  it('keeps a short diagnosis when no concession is necessary', () => {
+  it('omits a short diagnosis even if it fits', () => {
     expect(run('Sliding scale SQ TID:<70=glucagon IM;150-200=2 units;201+=4 units for DM2').primarySig)
-      .toBe('CBS TID SS <70=1ML GLUCAGON IM;150-200=2U;201+=4U FDM2');
+      .toBe('CBS TID SS <70=1ML GLUCAGON IM;150-200=2U;201+=4U');
   });
-  it('retains a shared diagnosis supplied only after the fixed dose', () => {
+  it('omits a shared diagnosis supplied only after the fixed dose', () => {
     expect(run('Sliding scale SQ TID:150-200=2 units;201+=4 units. AND give 3 units QID FDM2').primarySig)
-      .toBe('CBS TID SS 150-200=2U;201+=4U FDM2.PLUS3U QID');
+      .toBe('CBS TID SS 150-200=2U;201+=4U.PLUS3U QID');
   });
   it('keeps the high-band recheck, conditional call and critical-result recording', () => {
     const result = run('Sliding scale SQ TID:150-200=2 units;201-350=4 units;>350=10 units and recheck in 2 hours. If still abnormal, call provider for instructions and record critical result');

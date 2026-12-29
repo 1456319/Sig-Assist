@@ -354,12 +354,12 @@
     ],
     "drugName": "HumaLOG Injection Solution 100 UNIT/ML",
     "rawProse": "Inject as per sliding scale: if 250 - 300 = 1 unit; 301 - 350 = 2 units; 351 - 400 = 3 units; 401+ = 6 units 401 and higher give  ^ units, subcutaneously three times a day for DM Do not use dexcom, use glucose meter",
-    "expected": "C.B.S. TID S.S. INJECT AS PER SLIDING SCALE: IF 250-300=1 UNIT;301-350=2 UNITS;351-400=3 UNITS;401+=6 UNITS 401 AND HIGHER GIVE ^ UNITS, SUBCUTANEOUSLY 3 TIMES A DAY DO NOT USE DEXCOM, USE GLUCOSE METER",
+    "expected": "CBS TID SS 250-300=1U;301-350=2U;351-400=3U;401+=6U. DO NOT USE DEXCOM, USE GLUCOSE METER",
     "subOrders": [
-      "C.B.S. TID S.S. INJECT AS PER SLIDING SCALE: IF 250-300=1 UNIT;301-350=2 UNITS;351-400=3 UNITS;401+=6 UNITS 401 AND HIGHER GIVE ^ UNITS, SUBCUTANEOUSLY 3 TIMES A DAY DO NOT USE DEXCOM, USE GLUCOSE METER"
+      "CBS TID SS 250-300=1U;301-350=2U;351-400=3U;401+=6U. DO NOT USE DEXCOM, USE GLUCOSE METER"
     ],
     "status": "source-review",
-    "reviewNote": "Source contains both 6 units and an unresolved ^ units for the same high threshold. Complete source retained."
+    "reviewNote": "Source contains both 6 units and an unresolved ^ units for the same high threshold. Keep the explicit dose and flag the unreadable repetition for review."
   },
   {
     "case": 17,
@@ -1550,9 +1550,9 @@
     ],
     "drugName": "Insulin Lispro Injection Solution 100 UNIT/ML",
     "rawProse": "Inject as per sliding scale: if 150 - 199 = 1 unit; 200 - 249 = 2 units; 250 - 299 = 3 units; 300 - 349 = 4 units Greater than or equals 350, give 5 units, subcutaneously before meals and at bedtime for Diabetes Mellitus",
-    "expected": "CBS ACHS SS 150-199=1U;200-249=2U;250-299=3U;300-349=4U;350+=5U FDM",
+    "expected": "CBS ACHS SS 150-199=1U;200-249=2U;250-299=3U;300-349=4U;350+=5U",
     "subOrders": [
-      "CBS ACHS SS 150-199=1U;200-249=2U;250-299=3U;300-349=4U;350+=5U FDM"
+      "CBS ACHS SS 150-199=1U;200-249=2U;250-299=3U;300-349=4U;350+=5U"
     ],
     "status": "translated",
     "reviewNote": ""
@@ -1567,9 +1567,9 @@
     ],
     "drugName": "Insulin Lispro Injection Solution 100 UNIT/ML",
     "rawProse": "Inject as per sliding scale: if 150 - 199 = 1 unit 70 < call MD and follow hypoglycemic protocol150 < 0; 200 - 249 = 2 unites; 250 - 299 = 4 units; 300 - 349 = 5 units; 350+ = 6 unites Call MD., subcutaneously four times a day for diabetes",
-    "expected": "C.B.S. QID S.S. INJECT AS PER SLIDING SCALE: IF 150-199=1 UNIT 70<CALL MD AND FOLLOW HYPOGLYCEMIC PROTOCOL150<0;200-249=2 UNITES;250-299=4 UNITS;300-349=5 UNITS;350+=6 UNITES CALL MD., SUBCUTANEOUSLY 4 TIMES A DAY",
+    "expected": "CBS QID SS INJECT AS PER SLIDING SCALE: IF 150-199=1 UNIT 70<CALL MD AND FOLLOW HYPOGLYCEMIC PROTOCOL150<0;200-249=2 UNITES;250-299=4 UNITS;300-349=5 UNITS;350+=6 UNITES CALL MD., SUBCUTANEOUSLY 4 TIMES A DAY FOR DIABETES",
     "subOrders": [
-      "C.B.S. QID S.S. INJECT AS PER SLIDING SCALE: IF 150-199=1 UNIT 70<CALL MD AND FOLLOW HYPOGLYCEMIC PROTOCOL150<0;200-249=2 UNITES;250-299=4 UNITS;300-349=5 UNITS;350+=6 UNITES CALL MD., SUBCUTANEOUSLY 4 TIMES A DAY"
+      "CBS QID SS INJECT AS PER SLIDING SCALE: IF 150-199=1 UNIT 70<CALL MD AND FOLLOW HYPOGLYCEMIC PROTOCOL150<0;200-249=2 UNITES;250-299=4 UNITS;300-349=5 UNITS;350+=6 UNITES CALL MD., SUBCUTANEOUSLY 4 TIMES A DAY FOR DIABETES"
     ],
     "status": "source-review",
     "reviewNote": "Reversed/malformed threshold syntax and unresolved 150 < 0. Keep complete source."
@@ -1686,9 +1686,9 @@
     ],
     "drugName": "Insulin Lispro Injection Solution 100 UNIT/ML",
     "rawProse": "Inject as per sliding scale: if 90 - 199 = 0; 200 - 249 = 2; 250 - 299 = 4; 300 - 349 = 6; 350 - 399 = 8 > 400 10 units and notify MD , subcutaneously three times a day for Diabetes",
-    "expected": "CBS TID SS 90-199=0U;200-249=2U;250-299=4U;300-349=6U;350-399=8U;>400=10U&CALL MD FDM",
+    "expected": "CBS TID SS 90-199=0U;200-249=2U;250-299=4U;300-349=6U;350-399=8U;>400=10U&CALL MD",
     "subOrders": [
-      "CBS TID SS 90-199=0U;200-249=2U;250-299=4U;300-349=6U;350-399=8U;>400=10U&CALL MD FDM"
+      "CBS TID SS 90-199=0U;200-249=2U;250-299=4U;300-349=6U;350-399=8U;>400=10U&CALL MD"
     ],
     "status": "source-review",
     "reviewNote": "Numeric doses translate, but the source omits glucose 400 between 350-399 and >400. Flag without filling the gap."

@@ -167,8 +167,8 @@ export const MultiOrderCards: React.FC<MultiOrderCardsProps> = ({
       )}
 
       {budget ? <div className="rounded-md border border-amber-400 p-3 text-sm" role={budget.overLimit ? 'alert' : 'status'}>
-        <strong>Shared sliding-scale SIG budget: {budget.estimatedExpandedLength} / 199 estimated expanded characters ({budget.rawLength} typed).</strong>
-        <p>All entered SIG parts count together. The unified preview is not counted twice. {budget.overLimit ? 'The current group exceeds the budget. Condense the editable parts without losing instructions, then review again.' : 'Review every part together before entry.'}</p>
+        <strong>Shared sliding-scale SIG budget: {budget.estimatedExpandedLength} / {budget.limit} estimated expanded characters ({budget.rawLength} typed).</strong>
+        <p>All entered SIG parts count together. The unified preview is not counted twice. {budget.overLimit ? 'The current group exceeds the budget. Condense the editable parts without losing instructions, then review again.' : 'Review every part together in Framework Preview Sig before entry.'}</p>
       </div> : <div className="rounded-md border border-amber-200 bg-amber-50/50 p-3 text-xs text-amber-900 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-200">
         <p className="mt-0.5 text-slate-600 dark:text-slate-400">
           Review and copy each of the {subOrders.length} order cards individually. Match each card to its intended entry in FrameworkLTC.
@@ -219,7 +219,7 @@ export const MultiOrderCards: React.FC<MultiOrderCardsProps> = ({
                 value={draftSig}
                 onChange={(e) => handleDraftChange(subOrder.id, e.target.value)}
               />
-              <p className={`mt-1 text-xs ${draftSig.length > 199 ? 'text-destructive font-semibold' : 'text-muted-foreground'}`}>{draftSig.length} / 199 characters{draftSig.length > 199 ? ' · over the Framework SIG limit; edit before sending' : ''}</p>
+              <p className={`mt-1 text-xs ${draftSig.length > (budget?.limit ?? 199) ? 'text-destructive font-semibold' : 'text-muted-foreground'}`}>{draftSig.length} / {budget?.limit ?? 199} characters{draftSig.length > (budget?.limit ?? 199) ? ' · over the Framework SIG limit; edit before sending' : ''}</p>
               {ratingSource && <TranslationRating input={{ ...ratingSource, partId: subOrder.id, presentedSig: subOrder.suggestedSig, currentDraft: draftSig }} disabled={unavailable} />}
               <button type="button" className="mt-1 text-xs underline disabled:opacity-40" disabled={unavailable || !draftSig.trim()} onClick={() => selectDraft(subOrder.id)}>Select final SIG ({subOrder.label})</button>
             </div>

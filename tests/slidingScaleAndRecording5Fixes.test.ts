@@ -66,8 +66,8 @@ describe('sliding-scale parsing improvements (v0.1.35)', () => {
       }
     );
     expect(result.subOrders).toHaveLength(2);
-    expect(result.subOrders[0].suggestedSig).toContain('INJ 8 UN SQ TID');
-    expect(result.subOrders[0].suggestedSig).toContain('HOLD INSULIN AND NOTIFY MD');
+    expect(result.subOrders[0].suggestedSig).toContain('INJ 8U SQ TID');
+    expect(result.subOrders[0].suggestedSig).toContain('(H BS<65&CALL MD)');
     expect(result.subOrders[1].suggestedSig).toMatch(/(?:CBS|C\.B\.S\.) TID (?:SS|S\.S\.) 0-150=0U;151-200=1U;201-250=2U;251\+=3U/);
     expect(result.subOrders[1].suggestedSig).toContain('NTE 45U/DAY');
     expect(result.subOrders[1].suggestedSig).toContain('IN ADDITION TO SCHEDULED 8U DOSE');
@@ -75,8 +75,8 @@ describe('sliding-scale parsing improvements (v0.1.35)', () => {
     expect(result.subOrders[1].abnormalities.some(a => a.id === 'incomplete_sliding_scale')).toBe(false);
     const parts = result.subOrders.map(order => order.suggestedSig);
     const budget = measureSlidingScaleBudget(parts);
-    expect(budget.overLimit).toBe(true);
-    expect(result.abnormalities).toContainEqual(expect.objectContaining({ id: 'sliding_scale_budget_exceeded' }));
+    expect(budget.overLimit).toBe(false);
+    expect(result.abnormalities).not.toContainEqual(expect.objectContaining({ id: 'sliding_scale_budget_exceeded' }));
   });
 
   it('blocks a split group after a long edit and permits recovery after review', () => {
@@ -88,9 +88,9 @@ describe('sliding-scale parsing improvements (v0.1.35)', () => {
     const budget = measureSlidingScaleBudget(parts);
     expect(budget.overLimit).toBe(false);
     expect(currentScaleBudget(raw, drug, parts, parts)).toEqual(budget);
-    const edited = [`${parts[0]} ${'X'.repeat(199)}`, parts[1]];
+    const edited = [`${parts[0]} ${'X'.repeat(230)}`, parts[1]];
     const approved = reviewStamp(raw, parts[1], []);
-    expect(copyBlockReason(raw, parts[1], [], approved, false, 0, currentScaleBudget(raw, drug, parts, edited))).toContain('group exceeds 199');
+    expect(copyBlockReason(raw, parts[1], [], approved, false, 0, currentScaleBudget(raw, drug, parts, edited))).toContain('group exceeds 230');
     expect(copyBlockReason(raw, parts[1], [], undefined, false, 0, currentScaleBudget(raw, drug, parts, parts))).toContain('Review the current order');
     expect(copyBlockReason(raw, parts[1], [], approved, false, 0, currentScaleBudget(raw, drug, parts, parts))).toBeUndefined();
   });

@@ -17,11 +17,11 @@ describe('site scale concessions use the expanded shared budget', () => {
     expect(result.estimatedExpandedLength).toBe(parts.map(estimateScaleExpansion).join(' ; ').length);
     expect(parts).toEqual([' CBS QID SS  150 - 200 = 2 U FDM2 ', ' PLUS 3 U QID ']);
   });
-  it('accepts exactly 199 and blocks 200 without granting each split part a separate budget', () => {
-    expect(measureSlidingScaleBudget(['X'.repeat(199)]).overLimit).toBe(false);
-    expect(measureSlidingScaleBudget(['X'.repeat(200)]).overLimit).toBe(true);
-    expect(measureSlidingScaleBudget(['X'.repeat(98), 'Y'.repeat(98)]).overLimit).toBe(false);
-    expect(measureSlidingScaleBudget(['X'.repeat(98), 'Y'.repeat(99)]).overLimit).toBe(true);
+  it('accepts exactly 230 and blocks 231 without granting each split part a separate budget', () => {
+    expect(measureSlidingScaleBudget(['X'.repeat(230)]).overLimit).toBe(false);
+    expect(measureSlidingScaleBudget(['X'.repeat(231)]).overLimit).toBe(true);
+    expect(measureSlidingScaleBudget(['X'.repeat(113), 'Y'.repeat(114)]).overLimit).toBe(false);
+    expect(measureSlidingScaleBudget(['X'.repeat(113), 'Y'.repeat(115)]).overLimit).toBe(true);
   });
   it('removes padding without deleting essential word/code boundaries', () => {
     expect(compactScaleSpacing('CBS QID SS  < 70 = HYPOGLYCEMIC PROTOCOL & CALL MD ; 150 - 200 = 2 U'))
@@ -37,7 +37,7 @@ describe('site scale concessions use the expanded shared budget', () => {
     [150, ['diagnosis', 'literal_ss', 'literal_cbs'], false],
     [180, ['diagnosis', 'literal_ss', 'literal_cbs'], true],
   ] as const)('stops at the first sufficient concession for padding %s', (size, steps, over) => {
-    const result = fitSlidingScaleBudget([padded(size)]);
+    const result = fitSlidingScaleBudget([padded(size)], 199);
     expect(result.concessions).toEqual(steps);
     expect(result.overLimit).toBe(over);
     expect(result.parts[0]).toContain('150-200=2U');
@@ -45,9 +45,9 @@ describe('site scale concessions use the expanded shared budget', () => {
     if (size === 100) expect(result.estimatedExpandedLength).toBe(199);
     if (over) expect(scaleBudgetFindings(result).some(f => f.id === 'sliding_scale_budget_exceeded')).toBe(true);
   });
-  it('counts main and split parts together and does not grant each its own 199', () => {
-    const first = 'CBS QID SS 150-200=2U ' + 'X'.repeat(60);
-    const second = '3U QID ' + 'Y'.repeat(40);
+  it('counts main and split parts together and does not grant each its own 230', () => {
+    const first = 'CBS QID SS 150-200=2U ' + 'X'.repeat(80);
+    const second = '3U QID ' + 'Y'.repeat(70);
     expect(fitSlidingScaleBudget([first]).concessions).toEqual([]);
     expect(fitSlidingScaleBudget([second]).concessions).toEqual([]);
     const group = fitSlidingScaleBudget([first, second]);
@@ -56,7 +56,7 @@ describe('site scale concessions use the expanded shared budget', () => {
     expect(group.parts[1]).toContain('3U QID');
   });
   it.each(['FOR DM2', 'FOR DIABETES MELLITUS TYPE 2', 'FOR TYPE 2 DIABETES'])('omits a literal diagnosis only when the budget requires it: %s', diagnosis => {
-    const result = fitSlidingScaleBudget([`CBS QID SS 150-200=2U ${'X'.repeat(100)} ${diagnosis}`]);
+    const result = fitSlidingScaleBudget([`CBS QID SS 150-200=2U ${'X'.repeat(130)} ${diagnosis}`]);
     expect(result.parts[0]).not.toContain(diagnosis);
     expect(result.concessions).toContain('diagnosis');
     expect(result.parts[0]).toContain('150-200=2U');

@@ -31,6 +31,6 @@ describe('qualified post-scale instructions', () => {
   });
   it('keeps an ordinary common schedule unchanged', () => {
     expect(run('Inject per sliding scale: 150-199 2 units;200-249 4 units, SQ before meals for diabetes.').primarySig)
-      .toBe('CBS AC SS 150-199=2U;200-249=4U FDM');
+      .toBe('CBS AC SS 150-199=2U;200-249=4U');
   });
 });
