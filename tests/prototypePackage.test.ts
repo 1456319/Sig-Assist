@@ -31,6 +31,14 @@ describe('prototype source/package identity', () => {
       ]);
     }
   });
+  it('lets the root source launcher auto-update from Prototype-FullAuto and recover from a stale build without npm', () => {
+    const launcher = readFileSync('windows/launch-connector.cmd', 'utf8');
+    const sourceBlock = launcher.slice(launcher.indexOf(':source_build'), launcher.indexOf(':launch'));
+    expect(sourceBlock).toContain('if not "%SIG_ASSIST_NO_UPDATE%"=="1" call :sync_app_update');
+    expect(sourceBlock).toContain('if not "%SIG_ASSIST_NO_UPDATE%"=="1" call :sync_source_fallback');
+    expect(sourceBlock).toContain('launching prebuilt page.');
+    expect(launcher).toContain('!process.env.SIG_FORCE_UPDATE');
+  });
   it('accepts the matching portable build without needing a Git checkout', () => {
     const { root, identity } = builtFixture(); expect(verifyPortableBuild(root)).toEqual(identity);
   });
