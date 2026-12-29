@@ -73,12 +73,53 @@ it('only uses an explicitly written dose when a broken repetition has the identi
   expect(run(raw.replace('160 and', '170 and')).abnormalities.map(a => a.id)).toContain('incomplete_sliding_scale');
 });
 
-it('retains clear cells but blocks an unverified comparator even with a matching approval stamp', () => {
-  const raw = 'Sliding scale SQ TID: 130-179=1 unit 65 < call MD and follow protocol130 < 0;180-229=2 units;230+=4 units';
+it('recovers a clear low-glucose rescue band with stray zero noise as a best-effort warning without blocking', () => {
+  const raw = 'Sliding scale SQ QID: 150-199=1 unit 70 < call MD and follow hypoglycemic protocol150 < 0;200-249=2 unites;250-299=4 units;300-349=5 units;350+=6 unites Call MD';
   const result = run(raw);
-  expect(result.primarySig).toBe('CBS TID SS [VERIFY THRESHOLD] 130-179=1U;180-229=2U;230+=4U');
-  expect(result.abnormalities).toContainEqual(expect.objectContaining({ id: 'unresolved_scale_threshold', trigger: '65 < CALL MD AND FOLLOW PROTOCOL130 < 0' }));
-  expect(copyBlockReason(raw, result.primarySig, [], reviewStamp(raw, result.primarySig, []))).toContain('incomplete glucose comparison');
+  expect(result.primarySig).toBe('CBS QID SS <70=HYPOGLYCEMIC PROTOCOL&CALL MD;150-199=1U;200-249=2U;250-299=4U;300-349=5U;350+=6U&CALL MD');
+  expect(result.abnormalities).toContainEqual(expect.objectContaining({
+    id: 'sliding_scale_noise_removed',
+    tier: 'uncorrected_gap',
+    trigger: '70 < CALL MD AND FOLLOW HYPOGLYCEMIC PROTOCOL150 < 0',
+  }));
+  expect(result.abnormalities.map(a => a.id)).not.toContain('unresolved_scale_threshold');
+  expect(copyBlockReason(raw, result.primarySig, [], reviewStamp(raw, result.primarySig, []))).toBeUndefined();
+});
+
+it('retains clear cells and blocks when stray text could be a real dose, threshold, or ambiguous comparison', () => {
+  const cases = [
+    // Unrecognized generic protocol wording
+    {
+      raw: 'Sliding scale SQ TID: 130-179=1 unit 65 < call MD and follow protocol130 < 0;180-229=2 units;230+=4 units',
+      trigger: '65 < CALL MD AND FOLLOW PROTOCOL130 < 0',
+    },
+    // Stray non-zero number could be a real dose
+    {
+      raw: 'Sliding scale SQ TID: 130-179=1 unit 65 < call MD and follow hypoglycemic protocol130 < 2;180-229=2 units;230+=4 units',
+      trigger: '65 < CALL MD AND FOLLOW HYPOGLYCEMIC PROTOCOL130 < 2',
+    },
+    // Stray text could be another range/threshold
+    {
+      raw: 'Sliding scale SQ TID: 130-179=1 unit 65 < call MD and follow hypoglycemic protocol 100-129=0;180-229=2 units;230+=4 units',
+      trigger: '65 < CALL MD AND FOLLOW HYPOGLYCEMIC PROTOCOL 100-129=0',
+    },
+    // Opposite comparator direction is ambiguous
+    {
+      raw: 'Sliding scale SQ TID: 130-179=1 unit 65 > call MD and follow hypoglycemic protocol130 < 0;180-229=2 units;230+=4 units',
+      trigger: '65 > CALL MD AND FOLLOW HYPOGLYCEMIC PROTOCOL130 < 0',
+    },
+    // Threshold not below the adjacent dose band
+    {
+      raw: 'Sliding scale SQ TID: 130-179=1 unit 140 < call MD and follow hypoglycemic protocol130 < 0;180-229=2 units;230+=4 units',
+      trigger: '140 < CALL MD AND FOLLOW HYPOGLYCEMIC PROTOCOL130 < 0',
+    },
+  ];
+  for (const { raw, trigger } of cases) {
+    const result = run(raw);
+    expect(result.primarySig).toBe('CBS TID SS [VERIFY THRESHOLD] 130-179=1U;180-229=2U;230+=4U');
+    expect(result.abnormalities).toContainEqual(expect.objectContaining({ id: 'unresolved_scale_threshold', trigger }));
+    expect(copyBlockReason(raw, result.primarySig, [], reviewStamp(raw, result.primarySig, []))).toContain('incomplete glucose comparison');
+  }
 });
 
 it('keeps the stricter call condition without a second copy of an overlapping high dose', () => {
