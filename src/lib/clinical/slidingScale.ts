@@ -395,7 +395,7 @@ export function parseSlidingScale(raw: string): ParsedSlidingScale {
   const firstCondition = canonical.search(conditionPattern);
   const leadingHold = firstCondition >= 0 && /\bHOLD(?:\s+INSULIN)?\s+(?:IF|FOR|WHEN)[^.;]*$/.test(canonical.slice(0, firstCondition));
   const conditionalFollowup = /\bIF\s+(?:(?:THE\s+)?(?:READINGS?|BLOOD SUGAR|GLUCOSE)\s+)?(?:(?:IS|ARE)\s+)?STILL\s+(?:HIGH|ABNORMAL)\b/.test(canonical);
-  const result = legacy.incomplete || leadingHold || conditionalFollowup ? parseProseSlidingScale(canonical) : legacy;
+  const result = legacy.incomplete || /\bGLUCAGON\b/.test(canonical) || leadingHold || conditionalFollowup ? parseProseSlidingScale(canonical) : legacy;
   const findings = notified !== rawWithNte ? [{ id: 'site_scale_notification', tier: 'applied_correction' as const,
     title: 'Site Notification Wording Applied', message: 'Notification wording was standardized. Check the recipient and conditions against the source.', trigger: raw }] : [];
   const needsThreshold = unresolved.some(item => item.id === 'unresolved_scale_threshold');

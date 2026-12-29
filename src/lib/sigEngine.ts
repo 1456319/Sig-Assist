@@ -134,7 +134,7 @@ export function parseSigOrder(raw: string, options: SigParseOptions): ParsedSigO
     order.retainedRegimen = normalized.toUpperCase();
     issues.push({ code: 'multiple-dose-schedules', severity: 'warning', message: 'Different dose schedules were retained together. Use the clinical split drafts or review the complete directions.' });
   }
-  const scaleWarning = (id: string) => id === 'sliding_scale_noise_removed' || id === 'unresolved_scale_echo';
+  const scaleWarning = (id: string) => id === 'glucagon_rescue_details' || id === 'sliding_scale_noise_removed' || id === 'unresolved_scale_echo';
   if (separateRegimens) {
     const result = translateClinicalSig({ id: 'classic-scale', pon: 'MANUAL_ENTRY', rawProse: raw, drugName: options.drug || '', sourceFormat: 'manual_text' });
     order.slidingScaleSig = result.primarySig;

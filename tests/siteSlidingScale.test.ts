@@ -43,9 +43,21 @@ describe('technician-specified insulin scale format', () => {
     expect(result.abnormalities.some(a => a.id === 'site_glucagon_rescue')).toBe(true);
     expect(translateFreeTextSig('Sliding scale SQ QID:<70 give glucagon IM;150-200=2 units;201+=4 units', { drug }).order.issues.some(i => i.code === 'insulin-volume-input')).toBe(false);
   });
+  it.each([
+    ['give glucagon 0.5 mg IM', '0.5MG GLUCAGON IM', false],
+    ['give .5 ml glucagon SQ', '0.5ML GLUCAGON SQ', false],
+    ['give 1mg glucagon', '1MG GLUCAGON', true],
+    ['give glucagon IM', 'GLUCAGON IM', true],
+  ] as const)('keeps the source amount, unit and route for %s', (source, expected, review) => {
+    const raw = 'Sliding scale SQ TID:<70 ' + source + ' and call MD;150-200=2 units;201+=4 units';
+    const result = run(raw);
+    expect(result.primarySig).toContain('<70=' + expected + '&CALL MD');
+    expect(result.abnormalities.some(a => a.id === 'glucagon_rescue_details')).toBe(review);
+    expect(translateFreeTextSig(raw, { drug }).sig).toBe(result.primarySig);
+  });
   it('keeps protocol and glucagon together when both are supplied', () => {
     expect(run('Sliding scale SQ QID:<70 follow hypoglycemic protocol and give glucagon IM and call provider;150-200=2 units;201+=4 units').primarySig)
-      .toContain('<70=1ML GLUCAGON IM&HYPOGLYCEMIC PROTOCOL&CALL MD');
+      .toContain('<70=GLUCAGON IM&HYPOGLYCEMIC PROTOCOL&CALL MD');
   });
   it('does not invent a missing low-glucose parameter', () => {
     expect(run('Sliding scale SQ before meals:150-200=2 units;201+=4 units').primarySig).toBe('CBS AC SS 150-200=2U;201+=4U');
@@ -67,7 +79,7 @@ describe('technician-specified insulin scale format', () => {
   });
   it('omits a short diagnosis even if it fits', () => {
     expect(run('Sliding scale SQ TID:<70=glucagon IM;150-200=2 units;201+=4 units for DM2').primarySig)
-      .toBe('CBS TID SS <70=1ML GLUCAGON IM;150-200=2U;201+=4U');
+      .toBe('CBS TID SS <70=GLUCAGON IM;150-200=2U;201+=4U');
   });
   it('omits a shared diagnosis supplied only after the fixed dose', () => {
     expect(run('Sliding scale SQ TID:150-200=2 units;201+=4 units. AND give 3 units QID FDM2').primarySig)
