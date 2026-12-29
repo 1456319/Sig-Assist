@@ -55,20 +55,22 @@ function resolveFrequencyAndScheduleInternal(rawProse: string, defaultTemplate?:
     abnormalities.push(...scale.abnormalities);
     const tail = splitSupplementalDirections(scale.schedule);
     const schedule = resolveFrequencyAndScheduleInternal(tail.primary);
-    let frequency = schedule.frequencyToken;
-    if (frequency === 'TIDAC' && !/\b(?:3|THREE) TIMES|\bTID\b/.test(tail.primary)) frequency = 'AC';
-    if (!schedule.frequencyToken || schedule.requiresManualTranslation || scale.incomplete) {
+    const explicitCode = tail.primary.trim().match(/^(TIDAC|BIDAC|QDAC|QIDAC|WMTID|WMHS|PCHS|ACHS)$/)?.[1];
+    let frequency = schedule.frequencyToken || explicitCode || '';
+    if (frequency === 'TIDAC' && !/\b(?:3|THREE) TIMES|\bTID(?:AC)?\b/.test(tail.primary)) frequency = 'AC';
+    if (!frequency || (schedule.requiresManualTranslation && !explicitCode) || scale.incomplete) {
       // A retained later half-scale action can contaminate the parser's common
       // schedule. An explicit single-code table header still owns that table;
       // do not replace its TID with the later action's bedtime qualifier.
-      const header = upper.match(/^(?:SLIDING|CORRECTION)\s+SCALE\s+(?:(?:SQ|SC|SUBQ|SUBCUTANEOUS(?:LY)?)\s+)?(QD|BID|TID|QID|QAM|QPM|QHS|ACHS|WMHS|AC)\s*:/);
-      if (scale.incomplete && header) frequency = header[1];
+      const header = upper.match(/^(?:(?:SLIDING|CORRECTION)\s+SCALE\s+(?:(?:SQ|SC|SUBQ|SUBCUTANEOUS(?:LY)?)\s+)?|CBS\s+)(QD|BID|TID|QID|QAM|QPM|QHS|ACHS|WMHS|WMTID|TIDAC|AC|Q\d+H)(?:\s+S\.?S\.?)?\s*:/);
+      if ((scale.incomplete || !frequency) && header) frequency = header[1];
       if (!abnormalities.some(finding => finding.id === 'incomplete_sliding_scale')) {
         abnormalities.push({ id: 'incomplete_sliding_scale', tier: 'uncorrected_gap', title: 'Scale Schedule Requires Review',
           message: 'Review the retained scale wording and any frequency placeholder. No unresolved dose or instruction was discarded.', trigger: rawProse });
       }
       frequency ||= '[FREQUENCY]';
-      const text = `CBS ${frequency} SS ${scale.retainedSource || upper}`;
+      const rawRetained = (scale.retainedSource || upper).replace(/^CBS\s+(?:[A-Z0-9]+)\s+S\.?S\.?\s*:?\s*/i, '');
+      const text = `CBS ${frequency} SS ${rawRetained}`;
       const budget = deferScaleBudget ? undefined : fitSlidingScaleBudget([text], undefined, { untranslated: true });
       return { frequencyToken: `CBS ${frequency} SS`, slidingScaleString: budget?.parts[0] ?? text, abnormalities: [...abnormalities, ...(budget ? scaleBudgetFindings(budget) : [])], requiresManualTranslation: true };
     }

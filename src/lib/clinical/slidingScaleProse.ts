@@ -3,10 +3,10 @@ import type { ParsedSlidingScale } from './slidingScale';
 import type { AbnormalityFinding } from './types';
 
 const markers = /(?<![\d.])\b\d+(?:\.\d+)?\s*(?:-|TO)\s*\d+(?:\.\d+)?|\b\d+(?:\.\d+)?\s*\+|(?:[<>]=?|GREATER THAN(?: OR EQUALS?(?: TO)?)?|LESS THAN(?: OR EQUALS?(?: TO)?)?)\s*\d+(?:\.\d+)?/g;
-const schedulePattern = /\b(?:BEFORE\s+(?:EACH\s+)?MEALS?(?:\s+(?:AND|&)\s+(?:AT\s+)?BEDTIME)?|WITH\s+(?:EACH\s+)?MEALS?(?:\s+(?:AND|&)\s+(?:AT\s+)?BEDTIME)?|AFTER\s+MEALS?(?:\s+AND\s+(?:AT\s+)?BEDTIME)?|(?:AT\s+)?BEDTIME|(?:[1-4]|ONE|TWO|THREE|FOUR)\s+TIMES?\s+(?:(?:A|PER|EACH)\s+DAY|DAILY)|(?:ONE|1)\s+TIME\s+ONLY|X1\s+ONLY|TWICE DAILY|DAILY|EVERY\s+\d+\s+HOURS?|Q\d+H|ACHS|AC\/HS|WMHS|PCHS|AC|QD|BID|TID|QID|QAM|QPM|QHS)\b/g;
+const schedulePattern = /\b(?:BEFORE\s+(?:EACH\s+)?MEALS?(?:\s+(?:AND|&)\s+(?:AT\s+)?BEDTIME)?|WITH\s+(?:EACH\s+)?MEALS?(?:\s+(?:AND|&)\s+(?:AT\s+)?BEDTIME)?|AFTER\s+MEALS?(?:\s+AND\s+(?:AT\s+)?BEDTIME)?|(?:AT\s+)?BEDTIME|(?:[1-4]|ONE|TWO|THREE|FOUR)\s+TIMES?\s+(?:(?:A|PER|EACH)\s+DAY|DAILY)|(?:ONE|1)\s+TIME\s+ONLY|X1\s+ONLY|TWICE DAILY|DAILY|EVERY\s+\d+\s+HOURS?|Q\d+H|ACHS|AC\/HS|WMHS|WMTID|TIDAC|PCHS|AC|QD|BID|TID|QID|QAM|QPM|QHS)\b/g;
 const scheduleText = (text: string) => [...text.matchAll(schedulePattern)].map(match => match[0]).join(' ');
 const coursePattern = /\b(?:FOR\s+(?:UP\s+TO\s+)?|X\s*)\d+(?:\.\d+|\s*[-/]\s*\d+)?\s*(?:DAYS?|D\b|WEEKS?|WKS?|WK\b|MONTHS?|MOS?|HOURS?|HRS?|HR\b|H\b)\b/g;
-const clean = (text: string) => text.replace(/^[\s,;:=.&]+|[\s,;:=.&]+$/g, '').trim();
+const clean = (text: string) => text.replace(/^[\s,;:=.&/]+|[\s,;:=.&/]+$/g, '').trim();
 
 /** Anything beyond the recognized fixed dose/schedule must remain visible. */
 export function fixedScaleDoseRemainder(source: string, hold?: string): string {
@@ -20,16 +20,22 @@ export function fixedScaleDoseRemainder(source: string, hold?: string): string {
 /** Second grammar for prose tables and distributed low-glucose/base clauses. */
 export function parseProseSlidingScale(source: string): ParsedSlidingScale {
   let text = normalizeNumericDirections(source).replace(/[–—−]/g, '-').replace(/≥/g, '>=').replace(/≤/g, '<=')
+    .replace(/\bAC\s*(?:AND|&|\/)\s*(?:Q?HS|BEDTIME)\b/g, 'ACHS')
+    .replace(/\bBEFORE\s+MEALS?\s*(?:AND|&)\s*Q?HS\b/g, 'ACHS')
     .replace(/\bAT\s+OR\s+(?:ABOVE|OVER)\s+(?=\d)/g, '>=')
     .replace(/\bAT\s+OR\s+(?:BELOW|UNDER)\s+(?=\d)/g, '<=')
     .replace(/\b(?:MORE\s+THAN|ABOVE|OVER)\s+(?=\d)/g, '>')
     .replace(/\b(?:BELOW|UNDER)\s+(?=\d)/g, '<')
-    .replace(/\b(\d+)\s+(?:OR GREATER|AND ABOVE|OR MORE)\b/g, '>=$1')
+    .replace(/\b(\d+)\s+(?:OR GREATER(?!\s+THAN\b)|AND ABOVE|OR MORE)\b/g, '>=$1')
     .replace(/\b(\d+)\s+(?:OR LESS(?!\s+THAN)|AND BELOW)\b/g, '<=$1')
     .replace(/(\b\d+\s*-\s*\d+|[<>]=?\s*\d+|\b\d+\+)\s*MG\s*\/\s*DL\b/g, '$1');
   const trailingNotes: string[] = [];
   text = text.replace(/\bNTE\s+(\d+(?:\.\d+)?)U\/DAY\b/g, (_m, maxUnits: string) => {
     trailingNotes.push(`NTE ${maxUnits}U/DAY`);
+    return ' ';
+  });
+  text = text.replace(/\bTAKE\s+WITH\s+(\d+(?:\.\d+)?)\s*(?:UNITS?|U)(?:\s+DOSE)?\b/g, (_m, units: string) => {
+    trailingNotes.push(`TAKE WITH ${Number(units)}U DOSE`);
     return ' ';
   });
   text = text.replace(/\b(?:ADMINISTER|GIVE|INJECT)?\s*(?:THE\s+)?SLIDING\s+SCALE\s+INSULIN\s+IN\s+ADDITION\s+TO\s+(?:THE\s+)?SCHEDULED\s+(?:[A-Z]+\s+)?(\d+(?:\.\d+)?)\s*(?:UNITS?|U)\b(?:\s+(?:SUBCUTANEOUS(?:LY)?|SQ|SC|SUBQ))?(?:\s+(?:(?:[1-4]|ONE|TWO|THREE|FOUR)\s+TIMES?\s+(?:(?:A|PER|EACH)\s+DAY|DAILY)|TWICE\s+DAILY|DAILY|QD|BID|TID|QID|ACHS|AC|QHS))?/g,
@@ -98,7 +104,7 @@ export function parseProseSlidingScale(source: string): ParsedSlidingScale {
     .replace(/\bIF(?:\s+(?:(?:THE\s+)?(?:READING|BS|BG|BLOOD SUGAR|BLOOD GLUCOSE)(?:\s+IS)?))?\s*$/, '')
     .replace(schedulePattern, '').replace(coursePattern, '')
     .replace(/\b(?:FDM[12]?|FOR\s+((?:TYPE [12] )?DIABETES(?: MELLITUS)?(?: TYPE [12])?|DM[12]?))\b/g, '')
-    .replace(/\b(?:CHECK\s+(?:THE\s+)?BLOOD\s+(?:SUGAR|GLUCOSE)|(?:SLIDING|CORRECTION)\s+SCALE|ACCORDING TO|AS PER)\b/g, '')
+    .replace(/\b(?:CHECK\s+(?:THE\s+)?BLOOD\s+(?:SUGAR|GLUCOSE)|(?:SLIDING|CORRECTION)\s+SCALE|ACCORDING TO|AS PER|CBS|C\.B\.S\.|S\.S\.|SS)\b/g, '')
     .replace(/\b(?:(?:INJECT|GIVE|ADMINISTER)(?:\s+INSULIN)?|AND|AS|PER|THE|SQ|SC|SUBQ|SUBCUTANEOUS(?:LY)?)\b/g, '')
     .replace(/\s+/g, ' '));
   if (headerQualifier) finding('sliding_scale_unparsed_action', 'A header qualifier remains beside the translated scale for technician review.', headerQualifier);
@@ -117,6 +123,7 @@ export function parseProseSlidingScale(source: string): ParsedSlidingScale {
     if (nextPrefix && index + 1 < found.length) { carried = nextPrefix[1]; action = clean(action.slice(0, nextPrefix.index)); }
     action = clean(`${currentCarry} ${action}`)
       .replace(/(?:[.;,]\s*)?\bIF(?:\s+(?:(?:THE\s+)?(?:READINGS?|BS|BG|BLOOD SUGAR|BLOOD GLUCOSE)(?:\s+(?:IS|ARE))?))?\s*$/, '')
+      .replace(/\bCHECK\s+(?:THE\s+)?(?:BS|BG|CBS|BLOOD\s+(?:SUGAR|GLUCOSE))\b/g, '')
       .replace(schedulePattern, '')
       .replace(index === found.length - 1 && trailingCourse ? trailingCourse : /$^/, '')
       .replace(/\b(?:FDM[12]?|FOR\s+(?:(?:TYPE [12] )?DIABETES(?: MELLITUS)?(?: TYPE [12])?|DIABETIC|DM[12]?))\b/g, '')
@@ -156,6 +163,12 @@ export function parseProseSlidingScale(source: string): ParsedSlidingScale {
       });
     action = action.replace(/\bIF\s+(?:(?:THE\s+)?(?:READINGS?|BLOOD SUGAR|GLUCOSE)\s+)?(?:(?:IS|ARE|REMAIN)\s+)?STILL\s+(HIGH|ABNORMAL)\s*,?\s*CALL MD\b/g,
       (_m, state: string) => { actions.push(`CALL MD IF STILL ${state}`); return ''; });
+    action = action.replace(/__RECHECK_STILL_(\d+(?:\.\d+)?)_(\d+(?:\.\d+)?)_(CALL_MD(?:_NP)?)__/g,
+      (_m, hours: string, level: string, whoToken: string) => {
+        const who = whoToken === 'CALL_MD_NP' ? 'CALL MD/NP' : 'CALL MD';
+        actions.push(`RECHECK IN ${hours}HOUR${Number(hours) === 1 ? '' : 'S'}. IF STILL >${level}, ${who}`);
+        return '';
+      });
     action = action.replace(/\bCALL MD(?:\/NP)?\b(?: FOR FURTHER MEDICAL ORDERS)?/g, call => { actions.push(call); return ''; });
     action = action.replace(/\bHOLD(?:\s+INSULIN)?\b/g, () => { actions.push('HOLD'); return ''; });
     action = action.replace(/\bRECORD (?:THE )?CRITICAL RESULT\b/g, () => { actions.push('RECORD CRITICAL RESULT'); return ''; });
@@ -171,12 +184,24 @@ export function parseProseSlidingScale(source: string): ParsedSlidingScale {
     else bands.push({ key: low ? -1e9 + values[0] : values[0], condition, action: [...new Set(actions)].join('&'), dose: doseValue });
   }
   if (!bands.some(band => band.dose !== undefined)) return fail('No numeric insulin correction dose was recognized.', shared);
-  bands.sort((a, b) => a.key - b.key);
+  const proseSortKey = (b: { key: number; condition: string; action: string; dose?: number }) =>
+    b.dose === undefined && /^(?:>|>=|\d+(?:\.\d+)?\+)/.test(b.condition) ? 1e9 + b.key : b.key;
+  bands.sort((a, b) => proseSortKey(a) - proseSortKey(b));
   const intervals = bands.filter(band => band.dose !== undefined).map(band => {
     const values = band.condition.match(/\d+(?:\.\d+)?/g)!.map(Number);
     return values.length === 2 ? [values[0], values[1]] : band.condition.startsWith('<') ? [-Infinity, values[0] - (band.condition.startsWith('<=') ? 0 : 1)] : [values[0] + (band.condition.startsWith('>') ? 1 : 0), Infinity];
   });
   for (let i = 1; i < intervals.length; i++) if (intervals[i][0] !== intervals[i - 1][1] + 1) finding(intervals[i][0] <= intervals[i - 1][1] ? 'sliding_scale_overlap' : 'sliding_scale_gap', 'Source scale boundaries were retained; no missing or overlapping dose was invented.');
+  const implausible = bands.flatMap(b => (b.condition.match(/\d+(?:\.\d+)?/g) || []).map(Number).filter(n => n > 1000).map(() => b.condition));
+  if (implausible.length) {
+    abnormalities.push({
+      id: 'sliding_scale_implausible_threshold',
+      tier: 'uncorrected_gap',
+      title: 'Implausible Blood Glucose Threshold',
+      message: `Blood glucose threshold exceeds 1000 mg/dL (${implausible.join(', ')}). Verify against the original order for a possible typo.`,
+      trigger: implausible.join(', '),
+    });
+  }
   const extraNotes = [headerQualifier, ...trailingNotes].filter(Boolean).join('. ');
   return { bands: bands.map(band => `${band.condition}=${band.action}`).join(';'), schedule: shared, route: 'SQ', baseInstruction,
     retainedInstructions: extraNotes || undefined, abnormalities, incomplete: false };

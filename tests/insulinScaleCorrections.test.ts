@@ -132,3 +132,128 @@ it('retains a decimal dose and never drops a course as a diagnosis concession', 
   expect(run('Sliding scale SQ TID: 100-179=.5 units;180+=1 unit').primarySig).toBe('CBS TID SS 100-179=0.5U;180+=1U');
   expect(fitSlidingScaleBudget(['CBS TID SS 100-179=0.5U;180+=1U X7D'], 20).parts[0]).toContain(' X7D');
 });
+
+it('splits compound "and or" call thresholds in ascending flanking order without repeating SS or UNIT', () => {
+  const result = run(
+    'Inject as per sliding scale: if 0 - 200 = 0 unit call MD/NP for BS over 400 and or below 70.; 201 - 250 = 2 unit; 251 - 300 = 4 unit; 301 - 350 = 6 unit; 351 - 400 = 8 unit, subcutaneously with meals for DM 2',
+    'Insulin Lispro Injection Solution 100 UNIT/ML'
+  );
+  expect(result.primarySig).toBe('CBS WMTID SS <70=CALL MD/NP;0-200=0U;201-250=2U;251-300=4U;301-350=6U;351-400=8U;>400=CALL MD/NP');
+  expect(result.primarySig).not.toMatch(/\bUNITS?\b/);
+});
+
+it('strips trailing ".If Blood Sugar is" clause intros so SS stays intact without &IF BLOOD SUGAR IS leaks', () => {
+  const wm = run(
+    'Per Sliding Scale, subcutaneous, With Meals, If Blood Sugar is 151 to 200, give 1 Units.If Blood Sugar is 201 to 250, give 2 Units.If Blood Sugar is 251 to 300, give 3 Units.If Blood Sugar is 301 to 350, give 4 Units.If Blood Sugar is 351 to 400, give 5 Units.If Blood Sugar is 401 to 450, give 6 Units.If Blood Sugar is greater than 450, call MD..',
+    'Novolog FlexPen U-100 Insulin aspart 100 unit/mL (3 mL) subcutaneous'
+  );
+  expect(wm.primarySig).toBe('CBS WMTID SS 151-200=1U;201-250=2U;251-300=3U;301-350=4U;351-400=5U;401-450=6U;>450=CALL MD');
+
+  const qid = run(
+    'Per Sliding Scale, subcutaneous, Four Times A Day, If Blood Sugar is less than 60, call MD.If Blood Sugar is 200 to 249, give 2 Units.If Blood Sugar is 250 to 299, give 4 Units.If Blood Sugar is 300 to 349, give 6 Units.If Blood Sugar is 350 to 399, give 8 Units.If Blood Sugar is 400 to 449, give 10 Units.If Blood Sugar is 450 to 499, give 12 Units.If Blood Sugar is greater than 499, call MD..',
+    'Novolog FlexPen U-100 Insulin aspart 100 unit/mL (3 mL) subcutaneous'
+  );
+  expect(qid.primarySig).toBe('CBS QID SS <60=CALL MD;200-249=2U;250-299=4U;300-349=6U;350-399=8U;400-449=10U;450-499=12U;>499=CALL MD');
+});
+
+it('always flanks CALL MD parameters at both ends of the scale and normalizes BS L<60 or greater than 400', () => {
+  const result = run(
+    'Inject as per sliding scale: if 151 - 200 = 2u; 201 - 250 = 4u; 251 - 300 = 6u; 301 - 350 = 8u; 351 - 400 = 10u; 401 - 450 = 12u Call MD if BS L<60 or greater than 400, subcutaneously three times a day for DM',
+    'HumaLOG KwikPen 100 UNIT/ML Solution pen-injector'
+  );
+  expect(result.primarySig).toBe('CBS TID SS <60=CALL MD;151-200=2U;201-250=4U;251-300=6U;301-350=8U;351-400=10U;401-450=12U;>400=CALL MD');
+});
+
+it('removes trailing redundant "Check BS before meals" without leaving a hanging &CHECK', () => {
+  const result = run(
+    'Inject as per sliding scale: if 200 - 249 = 2 units <80 give 1mg Glucagon & call MD ; 250 - 299 = 4 units; 300 - 349 = 6 units; 350 - 399 = 8 units 400 and above give 10units & call MD , subcutaneously before meals and at bedtime for diabetes Check BS before meals',
+    'Insulin Lispro Injection Solution 100 UNIT/ML'
+  );
+  expect(result.primarySig).toBe('CBS ACHS SS <80=1ML GLUCAGON IM&CALL MD;200-249=2U;250-299=4U;300-349=6U;350-399=8U;400+=10U&CALL MD');
+});
+
+it('formats critical high-glucose recheck parameters and normalizes "notify the physician" to CALL MD', () => {
+  const recheck = run(
+    'Inject as per sliding scale: if 0 - 149 = 0; 150 - 199 = 2 units; 200 - 249 = 4 units; 250 - 299 = 6 units; 300 - 349 = 8 units; 350 - 399 = 10 units; 400+ Greater than or equal to 400.  Glucose still above 300 after 2 hours notify provider., subcutaneously four times a day',
+    'NovoLOG FlexPen Subcutaneous Solution Pen-injector 100 UNIT/ML'
+  );
+  expect(recheck.primarySig).toBe('CBS QID SS 0-149=0U;150-199=2U;200-249=4U;250-299=6U;300-349=8U;350-399=10U;400+=RECHECK IN 2HOURS. IF STILL >300, CALL MD');
+
+  const physician = run(
+    'Inject as per sliding scale: if 201 - 250 = 2 units; 251 - 300 = 4 units; 301 - 350 = 6 units; 351 - 400 = 8 units above 400 inject 10 units notify the physician , subcutaneously before meals for DM',
+    'Insulin Lispro Injection Solution 100 UNIT/ML'
+  );
+  expect(physician.primarySig).toBe('CBS AC SS 201-250=2U;251-300=4U;301-350=6U;351-400=8U;>400=10U&CALL MD');
+});
+
+it('concedes FOR BLOOD GLUCOSE first and only drops TAKE WITH NU DOSE as a last-line concession', () => {
+  const split = run(
+    'Inject 8 unit subcutaneously before meals for blood glucose  AND  Inject as per sliding scale: if 151 - 200 = 2 units; 201 - 250 = 4 units; 251 - 300 = 6 units; 301 - 350 = 8 units; 351 - 400 = 10 units, subcutaneously before meals for blood glucose take with 8 units',
+    'NovoLOG FlexPen Subcutaneous Solution Pen-injector 100 UNIT/ML'
+  );
+  expect(split.primarySig).toBe('INJ 8U SQ TIDAC **SPLIT** CBS AC S.S. 151-200=2U;201-250=4U;251-300=6U;301-350=8U;351-400=10U. TAKE WITH 8U DOSE');
+
+  // When still over budget even after C.B.S., TAKE WITH 8U DOSE is conceded last.
+  const tight = fitSlidingScaleBudget(
+    ['INJ 8U SQ TIDAC FOR BLOOD GLUCOSE', 'CBS AC SS 151-200=2U;201-250=4U;251-300=6U;301-350=8U;351-400=10U. TAKE WITH 8U DOSE'],
+    160
+  );
+  expect(tight.concessions).toContain('diagnosis');
+  expect(tight.concessions[tight.concessions.length - 1]).toBe('companion_note');
+  expect(tight.parts[1]).not.toContain('TAKE WITH 8U DOSE');
+});
+
+it('preserves ACHS when written as "AC and HS" and handles slash-separated bands cleanly', () => {
+  const acAndHs = run(
+    'Check blood sugar AC and HS. If BS <150 hold insulin; 150-200 give 2 units; 201-250 give 4 units; 251-300 give 6 units; >300 give 8 units and call MD.',
+    'Insulin Lispro 100 UNIT/ML'
+  );
+  expect(acAndHs.primarySig).toBe('CBS ACHS SS <150=HOLD;150-200=2U;201-250=4U;251-300=6U;>300=8U&CALL MD');
+
+  const slashed = run(
+    'Inject SQ ACHS per sliding scale: BS 150-200: 2u / BS 201-250: 4u / BS 251-300: 6u / BS 301-350: 8u / BS >350: 10u & call MD',
+    'HumaLOG 100 UNIT/ML'
+  );
+  expect(slashed.primarySig).toBe('CBS ACHS SS 150-200=2U;201-250=4U;251-300=6U;301-350=8U;>350=10U&CALL MD');
+});
+
+it('parses reversed dose-before-range sliding scales without leaking UNITS prose', () => {
+  const reversed = run(
+    'Inject SQ before meals: Give 2 units for BS 151-200; Give 4 units for BS 201-250; Give 6 units for BS 251-300; Give 8 units for BS 301-350; Call MD if BS <70 or >350.',
+    'HumaLOG 100 UNIT/ML'
+  );
+  expect(reversed.primarySig).toBe('CBS AC SS <70=CALL MD;151-200=2U;201-250=4U;251-300=6U;301-350=8U;>350=CALL MD');
+});
+
+it('splits dual-frequency mealtime and bedtime scales and carries shared CALL MD guardrails', () => {
+  const dual = run(
+    'Before meals: 150-200=2u; 201-250=4u; 251-300=6u; >300=8u. At bedtime: 200-250=2u; 251-300=4u; >300=6u. Call MD if <70 or >400.',
+    'NovoLOG 100 UNIT/ML'
+  );
+  expect(dual.primarySig).toBe(
+    'CBS AC SS <70=CALL MD;150-200=2U;201-250=4U;251-300=6U;>300=8U;>400=CALL MD **SPLIT** CBS QHS SS <70=CALL MD;200-250=2U;251-300=4U;>300=6U;>400=CALL MD'
+  );
+});
+
+it('never double-prefixes already-abbreviated CBS ... SS inputs and normalizes general recheck clauses', () => {
+  const juice = run(
+    'CBS ACHS SS: <70 give 4oz orange juice, recheck in 15 min, and call MD; 150-200=2u; 201-250=4u; 251-300=6u; >300=8u and call MD.',
+    'HumaLOG 100 UNIT/ML'
+  );
+  expect(juice.primarySig.startsWith('CBS ACHS SS <70')).toBe(true);
+  expect(juice.primarySig).not.toContain('CBS ACHS SS CBS ACHS SS');
+
+  const recheck1h = run(
+    'CBS TIDAC SS: 150-200=2u; 201-250=4u; 251-300=6u; 301-350=8u; >350=10u. Recheck blood sugar in 1 hour; if still above 350 notify physician.',
+    'NovoLOG 100 UNIT/ML'
+  );
+  expect(recheck1h.primarySig).toBe('CBS TIDAC SS 150-200=2U;201-250=4U;251-300=6U;301-350=8U;>350=10U&RECHECK IN 1HOUR. IF STILL >350, CALL MD');
+});
+
+it('flags implausible blood glucose thresholds above 1000 mg/dL for technician review', () => {
+  const typo = run(
+    'Inject as per sliding scale: if 0 - 150 = 0; 151 - 200 = 2; 201 - 250 = 4; 251 - 300 = 6; 301 - 350 = 8; 351 - 400 = 10; 401 - 450 = 12 >4510 call NP, subcutaneously before meals for type 2',
+    'HumaLOG KwikPen Subcutaneous Solution Pen-injector 100 UNIT/ML'
+  );
+  expect(typo.abnormalities.some(a => a.id === 'sliding_scale_implausible_threshold')).toBe(true);
+});
