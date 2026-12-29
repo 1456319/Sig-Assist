@@ -302,11 +302,40 @@ export function parseSlidingScale(raw: string): ParsedSlidingScale {
       (whole, dose: string, echo: string) => parseFloat(dose) === Number(echo) ? dose : whole);
   // A reversed comparator followed immediately by words has no right
   // operand. Isolate that fragment only between fully delimited cells.
-  // Never infer a threshold by reversing it or consuming the next range.
-  canonical = canonical.replace(/(\b\d+\s*-\s*\d+\s*=\s*\d+(?:\.\d+)?\s*(?:UNITS?|U)\b)\s+(\d+\s*[<>]\s*(?:CALL|NOTIFY|FOLLOW|HOLD)\b[^;]*)(?=;\s*\d+\s*-\s*\d+\s*=)/g,
-    (_whole, cell: string, fragment: string) => {
+  // When it is a recognizable low-glucose rescue/notification band below
+  // the adjacent dose band (with optional stray "N < 0" noise), produce a
+  // best-effort band and warn that suspected noise was removed. Otherwise
+  // keep a blocking placeholder so ambiguous thresholds or stray doses are
+  // never guessed.
+  canonical = canonical.replace(/(\b(\d+)\s*-\s*\d+\s*=\s*\d+(?:\.\d+)?\s*(?:UNITS?|U)\b)\s+(\d+\s*[<>]=?\s*(?:CALL|NOTIFY|FOLLOW|HOLD)\b[^;]*)(?=;\s*\d+\s*-\s*\d+\s*=)/g,
+    (_whole, cell: string, cellLowerStr: string, fragment: string) => {
+      const cellLower = Number(cellLowerStr);
+      const trimmed = fragment.trim();
+      const recovered = trimmed.match(/^(\d+)\s*(<=?)\s*([A-Z][A-Z\s/&,-]*?)(?:\s*(\d+)\s*<\s*0)?\s*$/);
+      if (recovered) {
+        const lowNum = Number(recovered[1]);
+        const op = recovered[2];
+        const actionText = recovered[3].trim();
+        const noiseNum = recovered[4] !== undefined ? Number(recovered[4]) : undefined;
+        const leftover = actionText
+          .replace(/\b(?:(?:FOLLOW|INITIATE|START)\s+(?:THE\s+)?)?HYPOGLYCEMI[AC]\s+PROTOCOL\b/g, '')
+          .replace(new RegExp(`\\b(?:NOTIFY|NOTIFIED|CALL)\\s+(?:${recipient})\\b`, 'g'), '')
+          .replace(/\bHOLD(?:\s+INSULIN)?\b/g, '')
+          .replace(/\b(?:AND|OR|FOR|IF|BS|BG|CBS|BLOOD SUGAR|BLOOD GLUCOSE)\b/g, '')
+          .replace(/[\s,;:.&/-]/g, '');
+        const validLow = lowNum > 0 && lowNum < cellLower;
+        const validNoise = noiseNum === undefined || (noiseNum > lowNum && noiseNum <= cellLower);
+        if (validLow && validNoise && !leftover) {
+          const noiseNote = noiseNum !== undefined ? ` Suspected noise (${noiseNum} < 0) was removed.` : '';
+          unresolved.push({ id: 'sliding_scale_noise_removed', tier: 'uncorrected_gap',
+            title: 'Best-Effort Scale Translation (Suspected Noise Removed)',
+            message: `A malformed low-glucose comparison (${trimmed}) was interpreted as ${op}${lowNum} for this best-effort translation.${noiseNote} Verify every threshold and instruction against the original directions.`,
+            trigger: trimmed });
+          return `${cell}; ${op}${lowNum}=${actionText}`;
+        }
+      }
       unresolved.push({ id: 'unresolved_scale_threshold', tier: 'uncorrected_gap', title: 'Verify Missing Threshold',
-        message: 'The marked instruction has an incomplete comparison. Resolve it against the source before using the other bands.', trigger: fragment });
+        message: 'The marked instruction has an incomplete comparison. Resolve it against the source before using the other bands.', trigger: trimmed });
       return cell;
     });
   const legacy = parseLegacySlidingScale(canonical);
