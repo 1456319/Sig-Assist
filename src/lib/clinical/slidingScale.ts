@@ -17,10 +17,10 @@ export interface ParsedSlidingScale {
 
 // Conditions and actions are parsed separately. A matched range is not evidence
 // that its complete dose, notification or later threshold has been captured.
-const recipient = '(?:NP\\s*\\/\\s*PA|PA\\s*\\/\\s*NP|MD|NP|PA|PROVIDER|PRESCRIBER|PHYSICIAN)';
+const recipient = '(?:MD\\s*\\/\\s*NP|NP\\s*\\/\\s*PA|PA\\s*\\/\\s*NP|MD|NP|PA|PROVIDER|PRESCRIBER|PHYSICIAN)';
 const comparison = '(?:[<>]=?|GREATER THAN(?: OR EQUALS?(?: TO)?)?|LESS THAN(?: OR EQUALS?(?: TO)?)?)';
 const threshold = `(?:${comparison})\\s*\\d+(?:\\.\\d+)?`;
-const glucose = '(?:(?:BS|BG|CBS|BLOOD (?:SUGAR|GLUCOSE))\\s*(?:IS\\s+)?)?';
+const glucose = '(?:(?:BS|BG|CBS|BLOOD (?:SUGAR|GLUCOSE)(?: READINGS?)?)\\s*(?:IS\\s+)?)?';
 const conditionList = `${glucose}${threshold}(?:\\s+(?:OR|AND)\\s+${glucose}${threshold})*`;
 const conditionPattern = /(?<![\d.])\b\d+(?:\.\d+)?\s*(?:-|TO)\s*\d+(?:\.\d+)?|\b\d+(?:\.\d+)?\s*\+|(?:[<>]=?|GREATER THAN(?: OR EQUALS?(?: TO)?)?|LESS THAN(?: OR EQUALS?(?: TO)?)?)\s*\d+(?:\.\d+)?/g;
 
@@ -53,6 +53,11 @@ export function looksLikeSlidingScale(raw: string, drugName = ''): boolean {
   if (!insulin || markers.length < 2) return false;
   const dose = /^[\s,:=]*(?:(?:GIVE|ADMINISTER|INJECT)\s+)?\d+(?:\.\d+)?(?:\s*(?:UNITS?|U|UNIS|UNITES)\b)?(?=$|[\s,;:.&])/;
   return markers.some((marker, index) => dose.test(upper.slice(marker.index! + marker[0].length, markers[index + 1]?.index)));
+}
+
+export function splitScaleRegimens(raw: string, drug: string): string[] {
+  if (!looksLikeSlidingScale(raw, drug)) return [raw];
+  return raw.split(/\s+AND\s+(?=(?:(?:(?:INJECT|GIVE|ADMINISTER)\s+(?:AS\s+PER\s+|PER\s+)?(?:THE\s+)?)?(?:SLIDING|CORRECTION)\s+SCALE|INJECT\s+\d+(?:\.\d+)?\s+UNITS?\s+(?:SUBCUTANEOUS(?:LY)?|SQ|SC|SUBQ))\b)/i);
 }
 
 function condition(value: string): { key: number; text: string } {
@@ -146,6 +151,8 @@ function parseLegacySlidingScale(raw: string): ParsedSlidingScale {
   // bedtime frequency and only GIVE HALF survives, losing its dose scope.
   const scaleTrailingNotes: string[] = [];
   const cleanTail = tail
+    .replace(/\bRELATED TO TYPE [12] DIABETES MELLITUS(?: WITH DIABETIC CHRONIC KIDNEY DISEASE)?\s*\(E1[01]\.\d+\)/g, '')
+    .replace(/\bRECHECK (?:BLOOD SUGAR|BLOOD GLUCOSE|BS|BG) (\d+) HOURS? AFTER ANY INTERVENTION\b/g, 'RECHECK BS $1H AFTER ANY INTERVENTION')
     .replace(/\bNTE\s+(\d+(?:\.\d+)?)U\/DAY\b/g, (_m, maxUnits: string) => {
       scaleTrailingNotes.push(`NTE ${maxUnits}U/DAY`);
       return ' ';
@@ -192,8 +199,14 @@ function parseLegacySlidingScale(raw: string): ParsedSlidingScale {
     action = action.replace(/\b(?:(?:FOLLOW|INITIATE|START)\s+(?:THE\s+)?)?HYPOGLYCEMI[AC]\s+PROTOCOL\b/g, () => {
       actions.push('HYPOGLYCEMIC PROTOCOL'); return '';
     });
-    action = action.replace(new RegExp(`\\b(?:NOTIFY|NOTIFIED|CALL)\\s+(${recipient})\\b`, 'g'), (_m, who: string) => {
-      actions.push(`CALL ${who.replace(/\s*\/\s*/g, '/')}`); return '';
+    action = action.replace(/\bCALL MD IN (\d+) HOURS? IF (?:BLOOD SUGAR|BLOOD GLUCOSE|BS|BG) (HAS|AS|IS) NOT IMPROVED\b/g,
+      (source: string, hours: string, verb: string) => {
+        if (verb === 'AS') retainAction(source);
+        actions.push(`CALL MD IN ${hours}H IF BS NOT IMPROVED`);
+        return '';
+      });
+    action = action.replace(new RegExp(`\\b(?:NOTIFY|NOTIFIED|CALL)\\s+(${recipient})\\b( FOR FURTHER MEDICAL ORDERS)?`, 'g'), (_m, who: string, purpose = '') => {
+      actions.push(`CALL ${who.replace(/\s*\/\s*/g, '/')}${purpose}`); return '';
     });
     action = action.replace(/\bHOLD(?:\s+INSULIN)?\b/g, () => { actions.push('HOLD'); return ''; });
     action = action.replace(/\bRECHECK\s+(?:(?:BS|BG|CBS|BLOOD SUGAR|BLOOD GLUCOSE)\s+)?IN\s+\d+(?:\.\d+)?\s+(?:HOURS?|MINUTES?)\b/g, value => {
@@ -222,7 +235,11 @@ function parseLegacySlidingScale(raw: string): ParsedSlidingScale {
     const oldDose = old?.action.match(/\d+(?:\.\d+)?U\b/)?.[0];
     const newDose = b.action.match(/\d+(?:\.\d+)?U\b/)?.[0];
     if (oldDose && newDose && oldDose !== newDose) return fail('One scale condition has conflicting doses. Original directions were retained.');
-    if (old) old.action = [...new Set([...old.action.split('&'), ...b.action.split('&')])].join('&');
+    if (old) {
+      const actions = [...new Set([...old.action.split('&'), ...b.action.split('&')])];
+      const dose = oldDose || newDose;
+      old.action = (dose ? [dose, ...actions.filter(action => action !== dose)] : actions).join('&');
+    }
     else grouped.set(b.condition, { ...b });
   }
   const ordered = [...grouped.values()].sort((a, b) => a.key - b.key);
@@ -242,25 +259,64 @@ function parseLegacySlidingScale(raw: string): ParsedSlidingScale {
       trigger: raw,
     });
   }
+  // A nested strict threshold can repeat the same high dose and add a
+  // notification. Keep the narrower call condition without suggesting two
+  // injections. The overlap finding above still requires source review.
+  for (const band of ordered) {
+    const strict = /^>(\d+)$/.exec(band.condition);
+    const repeated = /^(\d+(?:\.\d+)?U)&(CALL MD(?:\/NP)?)$/.exec(band.action);
+    if (strict && repeated && grouped.get(`${strict[1]}+`)?.action === repeated[1]) band.action = repeated[2];
+  }
   return { bands: ordered.map(b => `${b.condition}=${b.action}`).join(';'), schedule, route, abnormalities, incomplete: false, baseInstruction, retainedInstructions };
 }
 
 
 export function parseSlidingScale(raw: string): ParsedSlidingScale {
-  const canonical = raw.toUpperCase()
-    .replace(/\bMDD\s*[:=]?\s*(\d+(?:\.\d+)?)\s*(?:UNITS?|U)\b/g, 'NTE $1U/DAY')
+  const rawWithNte = raw.toUpperCase()
+    // A cosmetic punctuation trim must never promote .5 units to 5 units.
+    .replace(/(?<![^\s=:])(\.\d+)(?=\s*(?:U|UNITS?)\b|\s*(?:;|$))/g, '0$1')
+    .replace(/\bMDD\s*[:=]?\s*(\d+(?:\.\d+)?)\s*(?:UNITS?|U)\b/g, 'NTE $1U/DAY');
+  const notified = rawWithNte
     .replace(/\bCALLD\s*\/\s*NP\b/g, 'CALL MD')
     .replace(/\bCALL(?=MD\b)/g, 'CALL ')
-    .replace(/\b(?:CALL|NOTIFY|NOTIFIED)\s+(?:MD|NP|PA)(?:\s*(?:\/|AND)\s*(?:MD|NP|PA))+/g, 'CALL MD')
-    .replace(/\b(?:CALL|NOTIFY|NOTIFIED)\s+((?!(?:IF|FOR|WHEN|IN|AFTER)\b)[^;:,.=<>]+?)(?=\s+(?:IF|FOR|WHEN|AND|AT|IN|AFTER)\b|[;:,.=<>]|$)/g, 'CALL MD')
+    .replace(/\b(?:CALL|NOTIFY|NOTIFIED)\s+MD\s*\/\s*NP\b/g, 'CALL MD/NP')
+    // Do not consume the rest of the sentence as an unknown recipient. It
+    // can contain the next dose, the reason for the call, or a time limit.
+    .replace(/\b(?:CALL|NOTIFY|NOTIFIED)\s+(?!MD\/NP\b)(?:(?:MD|NP|PA)(?:\s*(?:\/|AND)\s*(?:MD|NP|PA))*|PROVIDER|PRESCRIBER|PHYSICIAN|SUPERVISOR|ON-CALL CARE TEAM)\b/g, 'CALL MD')
     .replace(/\bCALL MD\s+FOR (?:FURTHER (?:ORDERS|INSTRUCTIONS)|INSTRUCTIONS)\b/g, 'CALL MD');
+  const unresolved: AbnormalityFinding[] = [];
+  let canonical = notified
+    // A broken echo cannot supply a dose. Retain the separately explicit
+    // dose only if the same inclusive threshold immediately precedes it.
+    .replace(/(\b(\d+)\s*\+\s*=\s*\d+(?:\.\d+)?\s*(?:UNITS?|U)\b)\s+(\2 AND (?:HIGHER|ABOVE) GIVE \^ UNITS?)(?=\s*[,;.]|$)/g,
+      (_whole, cell: string, _threshold: string, fragment: string) => {
+        unresolved.push({ id: 'unresolved_scale_echo', tier: 'uncorrected_gap', title: 'Verify Repeated Scale Dose',
+          message: 'Only the explicitly numbered dose was used. Verify the unreadable repetition against the source.', trigger: fragment });
+        return cell;
+      })
+    .replace(/\bPLEASE\s+(?=(?:GIVE|ADMINISTER|INJECT)\s+\d)/g, '')
+    .replace(/\bFOR (?:DIABETES(?: MELLITUS)?|DM) SLIDING SCALE[.\s]*$/, 'FOR DM')
+    // The electronic table sometimes echoes an explicit dose in the same
+    // cell. Only collapse an identical instruction at an action boundary.
+    .replace(/(\b\d+(?:\.\d+)?\s*(?:UNITS?|U)\b)\s+(?:GIVE|INJECT|ADMINISTER)\s+(\d+(?:\.\d+)?)\s*(?:UNITS?|U)\b(?=\s*(?:$|[;,.]|(?:AND\s+)?CALL\b|SUBCUTANEOUS(?:LY)?\b))/g,
+      (whole, dose: string, echo: string) => parseFloat(dose) === Number(echo) ? dose : whole);
+  // A reversed comparator followed immediately by words has no right
+  // operand. Isolate that fragment only between fully delimited cells.
+  // Never infer a threshold by reversing it or consuming the next range.
+  canonical = canonical.replace(/(\b\d+\s*-\s*\d+\s*=\s*\d+(?:\.\d+)?\s*(?:UNITS?|U)\b)\s+(\d+\s*[<>]\s*(?:CALL|NOTIFY|FOLLOW|HOLD)\b[^;]*)(?=;\s*\d+\s*-\s*\d+\s*=)/g,
+    (_whole, cell: string, fragment: string) => {
+      unresolved.push({ id: 'unresolved_scale_threshold', tier: 'uncorrected_gap', title: 'Verify Missing Threshold',
+        message: 'The marked instruction has an incomplete comparison. Resolve it against the source before using the other bands.', trigger: fragment });
+      return cell;
+    });
   const legacy = parseLegacySlidingScale(canonical);
   const firstCondition = canonical.search(conditionPattern);
   const leadingHold = firstCondition >= 0 && /\bHOLD(?:\s+INSULIN)?\s+(?:IF|FOR|WHEN)[^.;]*$/.test(canonical.slice(0, firstCondition));
   const conditionalFollowup = /\bIF\s+(?:(?:THE\s+)?(?:READINGS?|BLOOD SUGAR|GLUCOSE)\s+)?(?:(?:IS|ARE)\s+)?STILL\s+(?:HIGH|ABNORMAL)\b/.test(canonical);
   const result = legacy.incomplete || leadingHold || conditionalFollowup ? parseProseSlidingScale(canonical) : legacy;
-  const rawWithNte = raw.toUpperCase().replace(/\bMDD\s*[:=]?\s*(\d+(?:\.\d+)?)\s*(?:UNITS?|U)\b/g, 'NTE $1U/DAY');
-  const findings = canonical !== rawWithNte ? [{ id: 'site_scale_notification', tier: 'applied_correction' as const,
-    title: 'Site Notification Wording Applied', message: 'Notification recipient/purpose variants use CALL MD under the technician-specified scale format.', trigger: raw }] : [];
-  return { ...result, retainedSource: canonical, abnormalities: [...findings, ...result.abnormalities] };
+  const findings = notified !== rawWithNte ? [{ id: 'site_scale_notification', tier: 'applied_correction' as const,
+    title: 'Site Notification Wording Applied', message: 'Notification wording was standardized. Check the recipient and conditions against the source.', trigger: raw }] : [];
+  const needsThreshold = unresolved.some(item => item.id === 'unresolved_scale_threshold');
+  return { ...result, bands: needsThreshold && !result.incomplete ? `[VERIFY THRESHOLD] ${result.bands}` : result.bands,
+    retainedSource: raw.toUpperCase(), abnormalities: [...unresolved, ...findings, ...result.abnormalities] };
 }

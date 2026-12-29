@@ -68,3 +68,19 @@ describe('packaging restrictions across generation and review', () => {
     expect(rejectedOutputMatches('INH')).toEqual(['INH']);
   });
 });
+
+it('handles an older exclusion of a trailing diagnosis qualifier without suppressing doses', () => {
+  const rules = [{ kind: 'code' as const, value: 'UNSPECIFIED' }];
+  expect(applyOutputCodePolicy('1C PO QAM FBPH, UNSPECIFIED', rules).sig).toBe('1C PO QAM FBPH');
+  expect(applyOutputCodePolicy('DOSE, UNSPECIFIED', rules).unresolved).toContain('UNSPECIFIED');
+});
+
+it('keeps a wrapped self-administration instruction through generation and review', () => {
+  const rules = [{ kind: 'code' as const, value: 'UNSUPERVISED SELF-ADMINISTRATION', replacement: '(UNSUPERVISED SELF-ADMINISTRATION)' }];
+  const result = translateClinicalSig({ ...inbound, drugName: 'Synthetic oral spray', rawProse: 'Use 2 sprays by mouth as needed for dry mouth unsupervised self-administration as directed by product packaging' }, { exclusions: rules });
+  const expected = '2SP PO PRN FOR DRY MOUTH AS DIRECTED BY PRODUCT PACKAGING (UNSUPERVISED SELF-ADMINISTRATION)';
+  expect(result.primarySig).toBe(expected);
+  expect(applyOutputCodePolicy(expected, rules).sig).toBe(expected);
+  expect(copyBlockReason('source', expected, rules, reviewStamp('source', expected, rules))).toBeUndefined();
+  expect(copyBlockReason('source', expected + ' UNSUPERVISED SELF-ADMINISTRATION', rules)).toContain('session exclusion');
+});

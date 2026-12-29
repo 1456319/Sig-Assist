@@ -99,7 +99,7 @@ describe('24 exported discrepancy records, 2026-10-01 batch 3', () => {
     const r = cases.reports[22];
     const prose = r.rawProse.replace('12 units', 'twelve unclear units');
     const result = translate(r.drugName, prose);
-    expect(result.primarySig).toMatch(/^C\.B\.S\. ACHS S\.S\. /);
+    expect(result.primarySig).toMatch(/^CBS ACHS SS /);
     expect(result.primarySig).toContain('TWELVE UNCLEAR UNITS');
     expect(result.primarySig).toContain('401+');
     expect(result.abnormalities.some(a => a.id === 'incomplete_sliding_scale')).toBe(true);

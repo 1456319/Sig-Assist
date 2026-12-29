@@ -156,7 +156,7 @@ export function parseProseSlidingScale(source: string): ParsedSlidingScale {
       });
     action = action.replace(/\bIF\s+(?:(?:THE\s+)?(?:READINGS?|BLOOD SUGAR|GLUCOSE)\s+)?(?:(?:IS|ARE|REMAIN)\s+)?STILL\s+(HIGH|ABNORMAL)\s*,?\s*CALL MD\b/g,
       (_m, state: string) => { actions.push(`CALL MD IF STILL ${state}`); return ''; });
-    action = action.replace(/\bCALL MD\b/g, () => { actions.push('CALL MD'); return ''; });
+    action = action.replace(/\bCALL MD(?:\/NP)?\b(?: FOR FURTHER MEDICAL ORDERS)?/g, call => { actions.push(call); return ''; });
     action = action.replace(/\bHOLD(?:\s+INSULIN)?\b/g, () => { actions.push('HOLD'); return ''; });
     action = action.replace(/\bRECORD (?:THE )?CRITICAL RESULT\b/g, () => { actions.push('RECORD CRITICAL RESULT'); return ''; });
     if (doseValue === 0) action = action.replace(/\bNO (?:ADDITIONAL )?INSULIN(?: NEEDED| REQUIRED)?\b/g, '');

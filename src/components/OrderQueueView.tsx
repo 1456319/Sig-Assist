@@ -5,7 +5,7 @@ import { useCallback, useLayoutEffect, useEffect, useMemo, useRef, useState, typ
 import { toast } from 'sonner';
 import { translateFreeTextSig } from '../lib/sigEngine';
 import { cancelOrder, editDraft, orderKey, saveOrder, sourceStamp, type OrderSource, type QueueOrder } from '../lib/orderQueue';
-import { copyBlockReason, currentScaleBudget, finalSig, reviewStamp } from '../lib/reviewPolicy';
+import { budgetForPart, copyBlockReason, currentScaleBudget, finalSig, reviewStamp } from '../lib/reviewPolicy';
 import { useReviewSession } from '../hooks/use-review-session';
 import { SigReviewPanel, reviewButtonClass, reviewInputClass } from './SigReviewPanel';
 import { parseInboundOrder } from '../lib/clinical/inboundParser';
@@ -216,7 +216,7 @@ export function OrderQueueView() {
         if (clinical.subOrders.length > 1) {
           let allApproved = true;
           let allCopied = true;
-          for (const sub of clinical.subOrders) {
+          for (const [index, sub] of clinical.subOrders.entries()) {
             const draftSig = order.subOrderDrafts?.[sub.id] ?? sub.suggestedSig;
             const approval = order.subOrderApprovals?.[sub.id];
             if (!approval) {
@@ -224,7 +224,7 @@ export function OrderQueueView() {
               allCopied = false;
               break;
             }
-            const block = copyBlockReason(sub.suggestedSig, draftSig, exclusions, approval, false, policyRevision, scaleBudget);
+            const block = copyBlockReason(sub.suggestedSig, draftSig, exclusions, approval, false, policyRevision, budgetForPart(scaleBudget, index));
             if (block) {
               allApproved = false;
               allCopied = false;
@@ -433,9 +433,9 @@ export function OrderQueueView() {
               ...(selected.iguana.daysSupply ? { daysSupply: selected.iguana.daysSupply } : {}),
               ...(formatIguanaDateForFramework(selected.iguana.startDate ?? selected.iguana.effectiveDate) ? { startDate: formatIguanaDateForFramework(selected.iguana.startDate ?? selected.iguana.effectiveDate) } : {}),
             } : undefined}
-            parts={(clinicalResult?.subOrders.length ?? 0) > 1 ? clinicalResult!.subOrders.map(sub => {
+            parts={(clinicalResult?.subOrders.length ?? 0) > 1 ? clinicalResult!.subOrders.map((sub, index) => {
               const draft = selected.subOrderDrafts?.[sub.id] ?? sub.suggestedSig;
-              return { id: sub.id, label: sub.label, sig: finalSig(draft), blocked: copyBlockReason(sub.suggestedSig, draft, exclusions, selected.subOrderApprovals?.[sub.id], selected.cancelled || !!selected.intakeHold || reviseId === selected.id, policyRevision, selectedScaleBudget) };
+              return { id: sub.id, label: sub.label, sig: finalSig(draft), blocked: copyBlockReason(sub.suggestedSig, draft, exclusions, selected.subOrderApprovals?.[sub.id], selected.cancelled || !!selected.intakeHold || reviseId === selected.id, policyRevision, budgetForPart(selectedScaleBudget, index)) };
             }) : []}
             blocked={copyBlockReason(sourceStamp(selected), selected.draft, exclusions, selected.approved, selected.cancelled || !!selected.intakeHold || reviseId === selected.id, policyRevision, selectedScaleBudget)}
             onDetected={setDesktop}
@@ -452,14 +452,14 @@ export function OrderQueueView() {
             pon={selected.pon} drugName={selected.drug} rawProse={selected.directions}
             generatedSig={clinicalResult?.primarySig || parsed?.sig || ''}
             currentDraft={clinicalResult && clinicalResult.subOrders.length > 1
-              ? clinicalResult.subOrders.map(sub => `${sub.label}: ${selected.subOrderDrafts?.[sub.id] ?? sub.suggestedSig}`).join('\n')
+              ? clinicalResult.subOrders.map(sub => selected.subOrderDrafts?.[sub.id] ?? sub.suggestedSig).join(' **SPLIT** ')
               : selected.draft}
             context={{ source: 'queue', traceId: getOrderTraceId(selected), revision: selected.revision,
               iguana: selected.iguana,
               defaultSigTemplate: selected.defaultSig, policyRevision, exclusions,
               abnormalities: clinicalResult?.abnormalities,
               subOrders: clinicalResult?.subOrders.map(sub => ({ id: sub.id, label: sub.label,
-                suggestedSig: sub.suggestedSig, draftSig: selected.subOrderDrafts?.[sub.id] ?? sub.suggestedSig })) }}
+                suggestedSig: sub.suggestedSig, draftSig: clinicalResult.subOrders.length > 1 ? selected.subOrderDrafts?.[sub.id] ?? sub.suggestedSig : selected.draft })) }}
             onDiscrepancySaved={() => toast.success('Discrepancy report recorded')} />
           {selected.previousSources.length > 0 && <details><summary className="cursor-pointer text-sm">Previous source revisions ({selected.previousSources.length})</summary>
             {selected.previousSources.map((source, index) => <div key={index} className="border-t border-border mt-2 pt-2 text-sm"><p>Revision {index + 1} · {source.drug}</p><p className="whitespace-pre-wrap">{source.directions}</p></div>)}

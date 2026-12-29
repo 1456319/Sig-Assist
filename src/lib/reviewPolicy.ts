@@ -1,6 +1,6 @@
 import { matchesOutputExclusion, rejectedOutputMatches } from './clinical/outputCodePolicy';
 import { looksLikeSlidingScale } from './clinical/slidingScale';
-import { isSlidingScaleSig, measureSlidingScaleBudget, type ScaleSigMeasurement } from './clinical/slidingScaleBudget';
+import { isSlidingScaleSig, measureSlidingScaleBudget, separateScaleOrders, type ScaleSigMeasurement } from './clinical/slidingScaleBudget';
 
 export interface SigExclusion {
   kind: 'code' | 'sig';
@@ -25,15 +25,27 @@ export function reviewStamp(source: string, draft: string, exclusions: SigExclus
   return JSON.stringify([source, finalSig(draft), exclusions, policyRevision, __SIG_ASSIST_BUILD__]);
 }
 
+type ReviewBudget = ScaleSigMeasurement & { orders?: ScaleSigMeasurement[] };
+
+export function budgetForPart(budget: ReviewBudget | undefined, index: number) {
+  return budget?.orders?.[index] ?? budget;
+}
+
 /** Source/group recognition survives edits that remove the CBS/SS prefix. */
-export function currentScaleBudget(sourceDirections: string, drug: string, suggestions: readonly string[], drafts: readonly string[]): ScaleSigMeasurement | undefined {
+export function currentScaleBudget(sourceDirections: string, drug: string, suggestions: readonly string[], drafts: readonly string[]): ReviewBudget | undefined {
   if (!looksLikeSlidingScale(sourceDirections, drug) && ![...suggestions, ...drafts].some(isSlidingScaleSig)) return undefined;
+  if (drafts.length > 1 && suggestions.length >= drafts.length && separateScaleOrders(suggestions.slice(-drafts.length))) {
+    const orders = drafts.map(text => measureSlidingScaleBudget([text]));
+    const longest = orders.reduce((a, b) => Math.max(a.rawLength, a.estimatedExpandedLength) >= Math.max(b.rawLength, b.estimatedExpandedLength) ? a : b);
+    return { ...longest, orders };
+  }
   return measureSlidingScaleBudget(drafts);
 }
 
 export function copyBlockReason(source: string, draft: string, exclusions: SigExclusion[], approved?: string, unavailable = false, policyRevision = 0, scaleBudget?: ScaleSigMeasurement): string | undefined {
   if (unavailable) return 'This order is cancelled, its source is changing, or its message profile is unverified.';
   if (!finalSig(draft)) return 'Enter a final SIG before reviewing.';
+  if (/\[VERIFY THRESHOLD\]/i.test(draft)) return 'Resolve the incomplete glucose comparison using the original directions before copying or sending.';
   const rejected = rejectedOutputMatches(draft);
   if (rejected.length) return `Remove rejected packaging code(s): ${rejected.join(', ')}.`;
   if (excludedMatches(draft, exclusions).length) return 'The final SIG matches a session exclusion. Edit it or undo the exclusion.';

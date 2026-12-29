@@ -117,35 +117,22 @@ function TraceStepCard({ step, defaultOpen }: { step: TraceStep; defaultOpen?: b
   );
 }
 
-function WorkbenchReview({ result, source, datasetOrder, ratingSource }: { result: ParseResult; source: string; datasetOrder: QueueOrder; ratingSource: Omit<TranslationFeedbackSnapshot, 'presentedSig' | 'currentDraft'> }) {
-  const [draft, setDraft] = useState(result.finalSig.toUpperCase());
+function WorkbenchReview({ result, source, datasetOrder, ratingSource, draft, setDraft }: {
+  draft: string;
+  setDraft: (value?: string) => void;
+  result: ParseResult; source: string; datasetOrder: QueueOrder; ratingSource: Omit<TranslationFeedbackSnapshot, 'presentedSig' | 'currentDraft'> }) {
   const [approved, setApproved] = useState<string>();
-  const isUserEditedRef = useRef(false);
-  const prevSuggestionRef = useRef(result.finalSig);
-
-  useEffect(() => {
-    if (result.finalSig !== prevSuggestionRef.current) {
-      prevSuggestionRef.current = result.finalSig;
-      if (!isUserEditedRef.current) {
-        setDraft(result.finalSig.toUpperCase());
-        setApproved(undefined);
-      }
-    }
-  }, [result.finalSig]);
-
   const { exclusions } = useReviewSession();
   return <><SigReviewPanel source={source} originalDirections={datasetOrder.directions} drugName={datasetOrder.drug} suggestion={result.finalSig} draft={draft} approved={approved}
     ratingSource={ratingSource}
     unavailable={result.inputMode === 'hl7' && !!result.hl7Extraction?.warning}
     warnings={result.steps.flatMap(step => step.warnings)}
     onEdit={value => {
-      isUserEditedRef.current = true;
       setDraft(value.toUpperCase());
       setApproved(undefined);
     }}
     onResetSuggestion={() => {
-      isUserEditedRef.current = false;
-      setDraft(result.finalSig.toUpperCase());
+      setDraft(undefined);
       setApproved(undefined);
     }}
     onApprove={setApproved}
@@ -159,6 +146,7 @@ export function WorkbenchView() {
   const { exclusions, policyRevision } = useReviewSession();
   const [inputMode, setInputMode] = useState<InputMode>('freetext');
   const [rawInput, setRawInput] = useState('');
+  const [editedSig, setEditedSig] = useState<string>();
   const [datasetPartDrafts, setDatasetPartDrafts] = useState<Record<string, string>>({});
   const [dictionary, setDictionary] = useState<SigDictionaryEntry[]>([]);
   const [techRules, setTechRules] = useState<TechRule[]>([]);
@@ -168,7 +156,7 @@ export function WorkbenchView() {
   
   const [drugName, setDrugName] = useState('');
   const [defaultSig, setDefaultSig] = useState('');
-  useEffect(() => setDatasetPartDrafts({}), [rawInput, inputMode, drugName, defaultSig]);
+  useEffect(() => { setDatasetPartDrafts({}); setEditedSig(undefined); }, [rawInput, inputMode, drugName, defaultSig]);
   
   const diagnosticSinkRef = useRef(new SessionDiagnosticSink());
   const diagnosticKeysRef = useRef(new Set<string>());
@@ -245,6 +233,7 @@ export function WorkbenchView() {
     return result;
   }, [result, clinicalResult, rawInput, clinicalInbound]);
 
+  const draft = editedSig ?? effectiveResult?.finalSig.toUpperCase() ?? '';
   const source = JSON.stringify([rawInput, inputMode, drugName, defaultSig, effectiveResult]);
   const baselineClinical = useMemo(() => clinicalInbound ? translateClinicalSig(clinicalInbound).primarySig : '', [clinicalInbound]);
   const datasetRawSig = clinicalInbound?.rawProse || rawInput;
@@ -458,7 +447,7 @@ export function WorkbenchView() {
                     drug: datasetDrug, rawSig: datasetRawSig, defaultSigTemplate: datasetOrder.defaultSig, suggestedSig: part.suggestedSig, finalSig: draftSig, partId: part.id, exclusions }); }}
                 />
               ) : effectiveResult ? (
-                <WorkbenchReview key={`${inputMode}:${rawInput}:${drugName}:${defaultSig}`} result={effectiveResult} source={source} datasetOrder={datasetOrder} ratingSource={ratingSource} />
+                <WorkbenchReview draft={draft} setDraft={setEditedSig} key={`${inputMode}:${rawInput}:${drugName}:${defaultSig}`} result={effectiveResult} source={source} datasetOrder={datasetOrder} ratingSource={ratingSource} />
               ) : (
                 <p className="text-sm text-muted-foreground">Enter original directions to prepare a draft for review.</p>
               )}
@@ -471,11 +460,15 @@ export function WorkbenchView() {
                 pon={clinicalInbound?.pon || 'MANUAL_ENTRY'}
                 drugName={drugName || clinicalInbound?.drugName || 'UNKNOWN DRUG'}
                 rawProse={clinicalInbound?.rawProse || rawInput}
-                generatedSig={clinicalResult?.primarySig || result?.finalSig || ''}
+                generatedSig={effectiveResult?.finalSig ?? ''}
+                currentDraft={clinicalResult && clinicalResult.subOrders.length > 1
+                  ? clinicalResult.subOrders.map(sub => datasetPartDrafts[sub.id] ?? sub.suggestedSig).join(' **SPLIT** ')
+                  : draft}
                 context={{ source: 'workbench', exclusions, policyRevision, traceId: clinicalResult?.traceId,
                   defaultSigTemplate: clinicalInbound?.defaultSigTemplate,
                   abnormalities: clinicalResult?.abnormalities,
-                  subOrders: clinicalResult?.subOrders.map(sub => ({ id: sub.id, label: sub.label, suggestedSig: sub.suggestedSig })) }}
+                  subOrders: clinicalResult?.subOrders.map(sub => ({ id: sub.id, label: sub.label, suggestedSig: sub.suggestedSig,
+                    draftSig: clinicalResult.subOrders.length > 1 ? datasetPartDrafts[sub.id] ?? sub.suggestedSig : draft })) }}
                 onDiscrepancySaved={() => {
                   toast.success('Discrepancy report recorded');
                 }}

@@ -41,11 +41,11 @@ it('groups only the roles in a single no-PON frame and keeps exact frame replay 
 });
 
 it('counts the MSI-confirmed three-character ordinary-preview delimiter in the shared sliding-scale budget', () => {
-  const exact = fitSlidingScaleBudget(['X'.repeat(195), 'Y']);
-  expect(exact.rawLength).toBe(199); expect(exact.estimatedExpandedLength).toBe(199); expect(exact.overLimit).toBe(false);
-  const over = fitSlidingScaleBudget(['X'.repeat(196), 'Y']);
-  expect(over.rawLength).toBe(200); expect(over.overLimit).toBe(true);
-  expect(over.parts).toEqual(['X'.repeat(196), 'Y']);
+  const exact = fitSlidingScaleBudget(['X'.repeat(226), 'Y']);
+  expect(exact.rawLength).toBe(230); expect(exact.estimatedExpandedLength).toBe(230); expect(exact.overLimit).toBe(false);
+  const over = fitSlidingScaleBudget(['X'.repeat(227), 'Y']);
+  expect(over.rawLength).toBe(231); expect(over.overLimit).toBe(true);
+  expect(over.parts).toEqual(['X'.repeat(227), 'Y']);
 });
 
 it('keeps ordinary previews unpaired, frame-local and separate from drug, source and final text', () => {
