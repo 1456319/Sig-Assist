@@ -35,7 +35,10 @@ Every attempt carries two records. Neither overwrites the other.
 | | `VERIFIED` | Fresh, unambiguous, same-order evidence: two consecutive matching page classifications with the same page ID (`:1051–1055`) for `AdvancedPage()` destinations, or exact field read-back for `rx_entry`. Verifies the step, not a save. |
 | `handoff` | `null` \| `HUMAN_TAKEOVER` | Technician owns the next move. Recorded **alongside** `executionEvidence`; never a substitute for it, never proof of execution or non-execution. |
 
-Restart rule: any attempt without a terminal `executionEvidence` is quarantined (`INVOKED_UNVERIFIED`, or unknown when no record exists) and must never be replayed implicitly. `HUMAN_TAKEOVER` on an `INVOKED_UNVERIFIED` attempt leaves it `INVOKED_UNVERIFIED`.
+On restart, quarantine both cases below and block dispatch on the affected draft until reconciliation. Never automatically replay the action. A technician takeover leaves the execution evidence unchanged.
+
+- **Known intent, missing outcome.** Preserve the attempt ID and record `executionEvidence: "INVOKED_UNVERIFIED"`, even if the crash may have preceded the call.
+- **Missing or unreadable attempt record.** “Unknown” describes absent evidence. Persist a separate recovery incident with its own incident ID and `reason: "ATTEMPT_RECORD_UNAVAILABLE"`. Omit `executionEvidence` and any unavailable attempt ID. Never infer `NOT_INVOKED` or invent an attempt. If persistence fails, keep dispatch blocked and surface the unsaved incident as specified in the [recovery contract](FULLAUTO-RECOVERY-CONTRACT.md).
 
 In the tables below, the **Disposition** column is written `executionEvidence / handoff` (`—` = `null`).
 
@@ -132,7 +135,7 @@ Verification note for NC-01…NC-04 (and any successor asserted through `Advance
 
 | ID | Interruption scenario | Required result | Disposition (`executionEvidence` / `handoff`) | Cross-refs |
 | --- | --- | --- | --- | --- |
-| RC-01 | Crash after intent is persisted, before or after invocation; no durable outcome | Identical quarantine in both cases; zero automatic replays on restart; unknown outcome treated as unknown | `INVOKED_UNVERIFIED` or unknown / — | IM-03, DT-03, TI-05 |
+| RC-01 | Crash before or after invocation. Test both a readable intent without an outcome and a missing or unreadable attempt record. | Quarantine across restarts with zero automatic replays. Assert that missing history never becomes `NOT_INVOKED`. | Known intent → `INVOKED_UNVERIFIED` / —. Missing record → separate `ATTEMPT_RECORD_UNAVAILABLE` incident without `executionEvidence`. | IM-03, DT-03, TI-05 |
 | RC-02 | Field 1 verified, field 2 times out, technician edits field 1 | Preserve the edit and per-field evidence; never replay the whole transfer; per-field parent/child records | field 1 evidence kept (technician-corrected); field 2 `INVOKED_UNVERIFIED` / — | TI-01, IR-01 |
 | RC-03 | Expected drug entry, observed resident selection | No row chosen; explain discrepancy (expected/actual/allowed alternatives); resume only after technician resolution and fresh rebind | — / `HUMAN_TAKEOVER` (dispatch preceded: `INVOKED_UNVERIFIED` / `HUMAN_TAKEOVER`) | IM-04, IM-05, TI-04 |
 | RC-04 | Old `finish()` pending, new start requested | Serialize the complete bridge transition; restart reports the **new** session ID only after the old journal stops; subsequent frame persists under the new ID | old session's attempts quarantined; new session starts clean | DT-03; LJ-01, LJ-02, LJ-04, LJ-05 |
