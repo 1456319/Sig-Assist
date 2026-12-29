@@ -14,7 +14,7 @@ const siteExpansions: Record<string, string> = {
   SS: 'AND INJECT SUBCUTANEOUSLY ACCORDING TO SLIDING SCALE',
 };
 const expandScaleSig = createOrdinarySigExpander(Object.entries({ ...SIG_CODE_REFERENCE, ...siteExpansions }));
-export type ScaleConcession = 'spacing' | 'diagnosis' | 'recipient' | 'literal_ss' | 'literal_cbs';
+export type ScaleConcession = 'spacing' | 'diagnosis' | 'recipient' | 'literal_ss' | 'literal_cbs' | 'companion_note';
 export interface ScaleSigMeasurement {
   rawLength: number;
   estimatedExpandedLength: number;
@@ -53,13 +53,14 @@ export function compactScaleSpacing(sig: string): string {
     .replace(/\s+([).,;])/g, '$1').replace(/\(\s+/g, '(')
     .replace(/\.\s+(?=PLUS\d)/g, '.')
     // A code/scale delimiter is essential for SS to expand normally.
-    .replace(/\b(SS|S\.S\.)(?=[<>\d])/g, '$1 ');
+    .replace(/\b(SS|S\.S\.)(?=[<>\d])/g, '$1 ')
+    .replace(/\b(STILL)(?=[<>]\d)/g, '$1 ');
 }
 
 const diagnosisCodes = new Set(Object.entries(SIG_CODE_REFERENCE).filter(([, text]) => text.startsWith('FOR ') && !/^FOR \d/.test(text)).map(([code]) => code));
 function omitDiagnosis(sig: string): string {
   return sig.replace(/\b[A-Z][A-Z0-9/]*\b/g, token => diagnosisCodes.has(token) ? '' : token)
-    .replace(/\bFOR (?:(?:TYPE [12] )?DIABETES(?: MELLITUS)?(?: TYPE [12])?|DM[12]?)\b/g, '').replace(/\s+/g, ' ').trim();
+    .replace(/\bFOR (?:(?:TYPE [12] )?DIABETES(?: MELLITUS)?(?: TYPE [12])?|DM[12]?|(?:HIGH )?BLOOD (?:GLUCOSE|SUGAR)|HYPERGLYCEMIA)\b/g, '').replace(/\s+/g, ' ').trim();
 }
 
 /** Apply concessions to the whole entered group, not independently per card. */
@@ -74,6 +75,7 @@ export function fitSlidingScaleBudget(input: readonly string[], limit = SCALE_SI
     ['recipient', sig => sig.replace(/\bCALL MD\/NP\b/g, 'CALL MD')],
     ['literal_ss', sig => sig.replace(/\bSS\b/g, 'S.S.')],
     ['literal_cbs', sig => sig.replace(/\bCBS\b/g, 'C.B.S.')],
+    ['companion_note', sig => sig.replace(/(?:\.\s*|\s+)TAKE WITH \d+(?:\.\d+)?U DOSE\b/g, '').trim()],
   ];
   for (const [step, transform] of stages) {
     if (!measure().overLimit) break;
@@ -88,6 +90,7 @@ export function scaleBudgetFindings(budget: ScaleSigBudget): AbnormalityFinding[
   const descriptions: Record<ScaleConcession, string> = {
     spacing: 'unnecessary spacing removed', diagnosis: 'diagnosis omitted',
     recipient: 'CALL MD/NP shortened to CALL MD', literal_ss: 'SS changed to literal S.S.', literal_cbs: 'CBS changed to literal C.B.S.',
+    companion_note: 'companion dose note omitted',
   };
   const applied = budget.concessions.map(step => descriptions[step]).join('; ');
   return [

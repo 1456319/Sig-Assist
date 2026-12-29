@@ -74,8 +74,14 @@ describe('distinct insulin scale grammar shapes', () => {
     expect(r.abnormalities.some(a => a.id === 'site_scale_notification')).toBe(true);
   });
 
+  it('splits distinct mealtime and bedtime scales into separate orders rather than merging bands', () => {
+    const raw = 'Sliding scale with meals:150-200=1 unit;201-250=2 units. At bedtime:201-250=1 unit;>250=2 units';
+    expect(renderSig(parseSigOrder(raw, { drug: insulin }))).toBe(
+      'CBS WMTID SS 150-200=1U;201-250=2U **SPLIT** CBS QHS SS 201-250=1U;>250=2U'
+    );
+  });
+
   it.each([
-    'Sliding scale with meals:150-200=1 unit;201-250=2 units. At bedtime:201-250=1 unit;>250=2 units',
     'Sliding scale SQ TID:0-200=0 units;201+=an unspecified dose and call MD',
     'Sliding scale SQ TID:0-200=0 units;201+=twelve unclear units and notify provider',
     'Sliding scale SQ TID:0-200=0 units;201+=2 units;201+=4 units',
