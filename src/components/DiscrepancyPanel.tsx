@@ -30,7 +30,9 @@ export const DiscrepancyPanel: React.FC<DiscrepancyPanelProps> = ({
   const [internalIsOpen, setInternalIsOpen] = useState(false);
   const isOpen = controlledIsOpen !== undefined ? controlledIsOpen : internalIsOpen;
 
-  const [techSig, setTechSig] = useState('');
+  // Follow the edited order until the technician explicitly overrides this report.
+  const [override, setTechSig] = useState<string>();
+  const techSig = override ?? currentDraft?.toUpperCase() ?? '';
   const [notes, setNotes] = useState('');
   const [isSaved, setIsSaved] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
@@ -42,7 +44,6 @@ export const DiscrepancyPanel: React.FC<DiscrepancyPanelProps> = ({
 
   const toggleOpen = () => {
     setSaveError('');
-    if (!isOpen && !techSig && currentDraft !== undefined) setTechSig(currentDraft.toUpperCase());
     if (onToggleOpen) {
       onToggleOpen();
     } else {
@@ -96,7 +97,7 @@ export const DiscrepancyPanel: React.FC<DiscrepancyPanelProps> = ({
       await adapter.appendDiscrepancy(currentReport(), { immediate: true });
       window.dispatchEvent(new Event(DISCREPANCY_SAVED_EVENT));
       setIsSaved(true);
-      setTechSig('');
+      setTechSig(undefined);
       setNotes('');
       setDownloadNotice(''); draftIdentity.current = undefined;
       if (timerRef.current) clearTimeout(timerRef.current);
@@ -141,6 +142,7 @@ export const DiscrepancyPanel: React.FC<DiscrepancyPanelProps> = ({
             <textarea
               id={`${fieldId}-sig`}
               autoFocus
+              disabled={isSaving || isSaved}
               value={techSig}
               onChange={(e) => setTechSig(e.target.value.toUpperCase())}
               placeholder="e.g. COU PO QHS"
@@ -152,6 +154,7 @@ export const DiscrepancyPanel: React.FC<DiscrepancyPanelProps> = ({
             <label htmlFor={`${fieldId}-notes`} className="block font-semibold">Notes / Rationale:</label>
             <textarea
               id={`${fieldId}-notes`}
+              disabled={isSaving || isSaved}
               value={notes}
               onChange={(e) => setNotes(e.target.value)}
               placeholder="Describe missed nuance or clinical rule lead..."
@@ -173,7 +176,7 @@ export const DiscrepancyPanel: React.FC<DiscrepancyPanelProps> = ({
           </button>
           {!isSaved && <div className="space-y-1">
             <button type="button" disabled={isSaving} onClick={downloadReport} className="rounded border px-3 py-1 font-medium">Download this report</button>
-            <p>Local file includes the original order text and your correction. Choose an approved local folder.</p>
+            <p>Local file includes the original directions, generated SIG, correction and notes. Choose an approved local folder.</p>
           </div>}
           {saveError && <p role="alert" className="font-semibold text-red-700 dark:text-red-300">{saveError}</p>}
           {downloadNotice && <p role="status">{downloadNotice}</p>}

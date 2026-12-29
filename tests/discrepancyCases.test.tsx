@@ -50,6 +50,7 @@ it('captures the original and edited Queue SIG separately, persists after reload
   await screen.findByText('1 saved discrepancy reports');
   expect((screen.getByRole('button', { name: 'Copy reviewed SIG' }) as HTMLButtonElement).disabled).toBe(true);
   const [report] = await getCitrixStorageAdapter().readDiscrepancies();
+  expect(report.notes).toBe('Synthetic comparison case.');
   expect(report.generatedSig).toBe('1T PO BID X7D');
   expect(report.technicianSig).toBe('1T PO BID X7D WITH FOOD');
   expect(report.rawProse).toBe('Take 1 tablet by mouth twice daily for 7 days.');
@@ -136,12 +137,16 @@ it('clears every Workbench entry and draft while retaining the saved discrepancy
   fireEvent.change(drug, { target: { value: 'PANTOPRAZOLE PWD PACKET 40MG' } });
   fireEvent.change(template, { target: { value: 'GIVE 1 PACKET PO' } });
   fireEvent.change(directions, { target: { value: 'Give 40 mg by mouth twice daily for GERD' } });
-  await screen.findByLabelText('Final SIG · editable, uppercase');
+  const final = await screen.findByLabelText('Final SIG · editable, uppercase') as HTMLTextAreaElement;
+  const generatedSig = final.value;
   fireEvent.click(screen.getByRole('button', { name: /Flag Discrepancy/ }));
+  fireEvent.change(final, { target: { value: '1 PACKET PO BID' } });
   fireEvent.change(screen.getByLabelText('Notes / Rationale:'), { target: { value: 'Synthetic clear-fields regression.' } });
   fireEvent.click(screen.getByRole('button', { name: 'Save Discrepancy Report' }));
   await screen.findByText('1 saved discrepancy reports');
   const before = await exportDiscrepancyCases();
+  expect(before.reports[0]).toMatchObject({ rawProse: 'Give 40 mg by mouth twice daily for GERD',
+    generatedSig, technicianSig: '1 PACKET PO BID', notes: 'Synthetic clear-fields regression.' });
   fireEvent.click(screen.getByRole('button', { name: 'Clear all fields' }));
   for (const field of [drug, template, directions]) expect((field as HTMLInputElement).value).toBe('');
   expect(screen.queryByLabelText('Final SIG · editable, uppercase')).toBeNull();
@@ -225,4 +230,27 @@ it('downloads an unsaved report with its correction and retains the same identit
     await screen.findByText('Discrepancy saved locally');
     expect((await adapter.readDiscrepancies())[0].id).toBe(bundle.reports[0].id);
   } finally { vi.unstubAllGlobals(); }
+});
+
+it('saves Workbench split edits in source order without UI labels and respects an explicit report correction', async () => {
+  render(<ReviewSession><WorkbenchView /></ReviewSession>);
+  await screen.findByText('0 saved discrepancy reports');
+  const rawProse = 'Inject 4 units SQ every morning AND Inject per sliding scale SQ TID: 101-180=1 unit;181+=2 units';
+  fireEvent.change(screen.getByPlaceholderText('e.g. Lisinopril 10mg'), { target: { value: 'Synthetic insulin' } });
+  fireEvent.change(screen.getByPlaceholderText(/Enter free text SIG/), { target: { value: rawProse } });
+  const parts = await screen.findAllByLabelText(/Draft SIG \(Order/) as HTMLTextAreaElement[];
+  const generatedSig = parts.map(p => p.value).join(' **SPLIT** ');
+  fireEvent.change(parts[1], { target: { value: 'EDITED SCALE' } });
+  fireEvent.click(screen.getByRole('button', { name: /Flag Discrepancy/ }));
+  const correction = screen.getByLabelText('Technician Preferred / Corrected SIG:') as HTMLTextAreaElement;
+  expect(correction.value).toBe(parts[0].value + ' **SPLIT** EDITED SCALE');
+  fireEvent.change(correction, { target: { value: 'FINAL CORRECTION' } });
+  fireEvent.change(parts[0], { target: { value: 'EDITED BASE' } });
+  fireEvent.change(screen.getByLabelText('Notes / Rationale:'), { target: { value: 'Keep this comment.' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Save Discrepancy Report' }));
+  await screen.findByText('1 saved discrepancy reports');
+  expect((await exportDiscrepancyCases()).reports[0]).toMatchObject({
+    rawProse, generatedSig, technicianSig: 'FINAL CORRECTION', notes: 'Keep this comment.',
+    context: { subOrders: [{ draftSig: 'EDITED BASE' }, { draftSig: 'EDITED SCALE' }] },
+  });
 });

@@ -452,14 +452,14 @@ export function OrderQueueView() {
             pon={selected.pon} drugName={selected.drug} rawProse={selected.directions}
             generatedSig={clinicalResult?.primarySig || parsed?.sig || ''}
             currentDraft={clinicalResult && clinicalResult.subOrders.length > 1
-              ? clinicalResult.subOrders.map(sub => `${sub.label}: ${selected.subOrderDrafts?.[sub.id] ?? sub.suggestedSig}`).join('\n')
+              ? clinicalResult.subOrders.map(sub => selected.subOrderDrafts?.[sub.id] ?? sub.suggestedSig).join(' **SPLIT** ')
               : selected.draft}
             context={{ source: 'queue', traceId: getOrderTraceId(selected), revision: selected.revision,
               iguana: selected.iguana,
               defaultSigTemplate: selected.defaultSig, policyRevision, exclusions,
               abnormalities: clinicalResult?.abnormalities,
               subOrders: clinicalResult?.subOrders.map(sub => ({ id: sub.id, label: sub.label,
-                suggestedSig: sub.suggestedSig, draftSig: selected.subOrderDrafts?.[sub.id] ?? sub.suggestedSig })) }}
+                suggestedSig: sub.suggestedSig, draftSig: clinicalResult.subOrders.length > 1 ? selected.subOrderDrafts?.[sub.id] ?? sub.suggestedSig : selected.draft })) }}
             onDiscrepancySaved={() => toast.success('Discrepancy report recorded')} />
           {selected.previousSources.length > 0 && <details><summary className="cursor-pointer text-sm">Previous source revisions ({selected.previousSources.length})</summary>
             {selected.previousSources.map((source, index) => <div key={index} className="border-t border-border mt-2 pt-2 text-sm"><p>Revision {index + 1} · {source.drug}</p><p className="whitespace-pre-wrap">{source.directions}</p></div>)}
