@@ -24,7 +24,8 @@ This section supersedes the earlier placeholder and replay counts. Baseline
 and Neon's recovery. GitHub branch `fix/v50-scale-audit` checkpoints
 `b9c0c03b2617e4990c52021c715e5cd2eb0fb482` and
 `83810d59cc2afb311f9ab2979d6a5f7de4d34c8f` contain the runtime fixes.
-The latter ships v0.1.50 build `03b17c30429c`. Extract the review ZIP
+The site clarification is in `a6a58cf34f0eeaa34b8cdfb4f871535a541d5bfe`,
+which ships v0.1.50 build `200d6b1ffbbe`. Extract the review ZIP
 separately because an equal version should never replace another review build.
 
 - The new regression cases catch a tenfold decimal error with misspelled units,
@@ -32,9 +33,12 @@ separately because an equal version should never replace another review build.
   conceded under budget pressure and overly broad removal of stray numbers.
   The approved malformed comparison is a visible best-effort suggestion.
   Conflicting numeric fragments and alternative actions still require review.
-- Glucagon preserves written mass or volume and route. The old template could
-  substitute a volume and route even where only a mass was entered. Check the
-  new rescue wording with the technician before promoting this change.
+- The technician confirmed the standard emergency kit IM default. In an
+  unqualified low-band rescue the parser keeps 1MG or 1ML as written, uses
+  1ML when absent and IM when absent, and displays which details came from
+  the site default. Explicit different amounts, routes or alternative
+  formulations do not receive this default. Verified all three paths through
+  the direct-file Workbench and confirmed the input stayed unchanged.
 - Both checkout shortcuts still delegate to one launcher. When local rebuilding
   fails, extract the paired helpers and HTML from the matching ZIP into a fresh
   temporary folder. Reject an older release and fail visibly on mismatched
@@ -48,11 +52,13 @@ separately because an equal version should never replace another review build.
   equals signs were found in output, including repetitions. This count cannot
   check prose-only actions, schedule association or the correctness of a
   historical correction. Do not train on superseded submissions.
-- Local checks passed for 1,970 tests across 131 files, TypeScript and build,
+- Local checks passed for 1,976 tests across 131 files, TypeScript and build,
   all 388 reference codes, package integrity, synthetic Iguana and HTTP
   Chromium replay including the noisy source fixture. Direct file mode in
   headless Linux timed out on clipboard write without an up-front permission
-  grant and passed with it. The Windows Edge test remains unchanged. Lint has
-  the existing FullAutoIncidentPanel hook warning. Ubuntu CI passed on the
-  runtime checkpoint. Check the Windows jobs and real label preview with
-  approved synthetic directions before promotion. No live orders were used.
+  grant and passed with it. The Windows Edge test still checks the user gesture without pregranting clipboard access. Lint has
+  the existing FullAutoIncidentPanel hook warning. Windows no-npm recovery
+  passed on 83810d5. Its 1,320-event journal test timed out at five seconds,
+  then passed unchanged on c831d4b and locally with the default timeout.
+  Check the latest CI runs and real label preview with approved synthetic
+  directions before promotion. No live orders were used.
