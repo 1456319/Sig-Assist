@@ -104,7 +104,10 @@ try {
   assert.match(bundle.reports[0].buildId, /^[a-f0-9]{64}$/);
   assert.equal(bundle.reports[1].context.subOrders[0].draftSig, '2T PO QAM WITH FOOD');
   assert.equal(bundle.reports[1].context.subOrders.length, 2);
-  assert.equal(bundle.reports[1].technicianSig.split('\n').length, 2);
+  assert.equal(bundle.reports[1].technicianSig, bundle.reports[1].context.subOrders.map(part => part.draftSig).join(' **SPLIT** '));
+  assert.equal(bundle.reports[1].notes, 'Synthetic split correction case.');
+  assert.equal(bundle.reports[0].notes, 'Synthetic example: compare edited draft with original output.');
+  assert.ok(bundle.reports.every(report => report.rawProse.trim() && report.generatedSig !== report.technicianSig));
   // Replay the exported real-world cases through the shipped Workbench UI.
   // The UI ships with standard site exclusions enabled by default.
   const withDefaultExclusions = value => value
