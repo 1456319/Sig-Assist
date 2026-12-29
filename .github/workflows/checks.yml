@@ -17,6 +17,10 @@ jobs:
         with:
           node-version: '22'
           cache: npm
+      # Check the committed files before build:demo and packaging overwrite them.
+      - name: Verify committed FullAuto page and ZIP against source
+        if: github.ref == 'refs/heads/Prototype-FullAuto' || github.base_ref == 'Prototype-FullAuto'
+        run: python scripts/package-demo.py --check
       - name: Verify DocuTrack folder reading against synthetic Windows controls
         if: runner.os == 'Windows'
         run: node scripts/smoke-docutrack.mjs
