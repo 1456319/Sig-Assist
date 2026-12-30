@@ -37,6 +37,19 @@ describe('Full Auto diagnostic bundle', () => {
     expect(JSON.stringify(bundle)).not.toContain('"port"');
   });
 
+  it('retains fixed grid ownership reasons without exposing provider details', () => {
+    for (const cellCheck of ['CONTAINING_GRID', 'OWNER_READ', 'OWNER_ID', 'OWNER_MISMATCH',
+      'OWNER_MISSING', 'OWNER_RECHECK', 'OWNER_NESTED']) {
+      const logs = new FullAutoLogs();
+      logs.record(event('phase1.begin'));
+      logs.record(event('phase1.hold', { queueCheck: 'ROW_BINDING', queueRow: 'MESSAGE', cellColumn: 'TITLE',
+        cellCheck, ownerId: privateText, error: privateText, visibleIdentity: 'ALL_MATCH' }));
+      const report = logs.bundle([], 0, []);
+      expect(report.attempts[0].events[1].details.cellCheck).toBe(cellCheck);
+      expect(JSON.stringify(report)).not.toContain(privateText);
+    }
+  });
+
   it('caps attempts, never reuses an earlier scan and rejects unknown native categories', () => {
     const logs = new FullAutoLogs();
     expect(logs.bundle([], 0, []).attempts).toEqual([]);
