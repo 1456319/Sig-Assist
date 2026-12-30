@@ -1,4 +1,6 @@
-import { connectorSummary, desktopSummary, downloadSummary } from '../lib/diagnostics/shareable';
+import { subscribePilotEvents } from '../lib/pilotDiagnostics';
+import { traceLogger } from '../lib/diagnostics/traceLogger';
+import { connectorSummary, FullAutoLogs, downloadSummary } from '../lib/diagnostics/shareable';
 import { recordIntakeWorkflow } from '../lib/diagnostics/orderWorkflow';
 import { receivedTimeFallbackHold, queueRecheckDetails, queueRecheckMessage } from '../../scripts/framework-erx-context.mjs';
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
@@ -65,9 +67,7 @@ export function IguanaConnectorPanel({ onSelect, searchQuery, onSearchChange, on
   const [polling, setPolling] = useState(false);
   const [busy, setBusy] = useState(false);
   const [desktopBusy, setDesktopBusy] = useState(false);
-  // Preserve the actual automatic scan, even after a later manual Inspect.
-  // Keep only the projected structure, never a second copy of the live order.
-  const latestAuto = useRef<ReturnType<typeof desktopSummary>>();
+  const [autoLogs] = useState(() => new FullAutoLogs());
   const [phaseOneStatus, setPhaseOneStatus] = useState('');
   const [status, setStatus] = useState('Enter a PON and find the E‑Rx, or load recent orders. Choose the correct order below.');
   // Detected and DocuTrack PONs identify one order; retain that mode on retry.
@@ -90,7 +90,12 @@ export function IguanaConnectorPanel({ onSelect, searchQuery, onSearchChange, on
   const cursor = useRef('');
   const failures = useRef(0);
 
-  useEffect(() => diagnostics.subscribe(() => redraw(value => value + 1)), [diagnostics]);
+  useEffect(() => diagnostics.subscribe(() => {
+    const event = diagnostics.events[diagnostics.events.length - 1];
+    if (event) autoLogs.record(event);
+    redraw(value => value + 1);
+  }), [diagnostics, autoLogs]);
+  useEffect(() => subscribePilotEvents(event => autoLogs.desktopResponse(event)), [autoLogs]);
   useEffect(() => () => { abort.current?.abort(); desktopAbort.current?.abort(); }, []);
 
   const capture = useCallback((payload: string, origin: Record<string, unknown>) => {
@@ -141,7 +146,10 @@ export function IguanaConnectorPanel({ onSelect, searchQuery, onSearchChange, on
       setPhaseOneStatus(warning);
       setStatus('Stopped waiting for Framework.');
     } else {
-      if (phaseInFlight.current === 'reading') setPhaseOneStatus('Phase 1 stopped by operator.');
+      if (phaseInFlight.current === 'reading') {
+        diagnostics.emit('info', 'phase1.stopped', 'Stopped before dispatch');
+        setPhaseOneStatus('Phase 1 stopped by operator.');
+      }
       setStatus('Stopped');
     }
     phaseInFlight.current = 'idle';
@@ -304,6 +312,7 @@ export function IguanaConnectorPanel({ onSelect, searchQuery, onSearchChange, on
           setPhaseOneStatus(evaluation.message);
           return;
         }
+        diagnostics.emit('info', 'phase1.eligible', 'Eligible for build and final order verification');
         setPhaseOneStatus('Phase 1: verifying connector build identity before invoking Process Request…');
         const preflight = await probeAdvancementIdentity();
         if (!current()) return;
@@ -329,6 +338,7 @@ export function IguanaConnectorPanel({ onSelect, searchQuery, onSearchChange, on
         // The bridge consumes the Work Queue token even on a rejected call.
         onDesktopDetected?.(undefined);
         phaseInFlight.current = 'dispatched';
+        diagnostics.emit('info', 'phase1.dispatch', 'Requested a fresh queue check before Process Request');
         setPhaseOneStatus('Phase 1: invoking Process Request once in Framework…');
         try {
           const advance = await frameworkDesktop('process-request', {
@@ -433,7 +443,18 @@ export function IguanaConnectorPanel({ onSelect, searchQuery, onSearchChange, on
   }
 
   function exportBundle() {
-    downloadSummary(connectorSummary(diagnostics.events, diagnostics.dropped, summary?.unreadableMessages, latestAuto.current));
+    downloadSummary(connectorSummary(diagnostics.events, diagnostics.dropped, summary?.unreadableMessages, autoLogs.latestScan));
+  }
+
+  function exportAllLogs() {
+    try {
+      const bundle = autoLogs.bundle(diagnostics.events, diagnostics.dropped, traceLogger.getEvents(), summary?.unreadableMessages);
+      downloadSummary(bundle);
+      toast.success(bundle.attemptCount ? 'Full Auto diagnostics exported without order text or identifiers.'
+        : 'Diagnostics exported. No Full Auto attempts recorded in this session.');
+    } catch {
+      toast.error('Could not download the logs. Keep this page open and try exporting again.');
+    }
   }
 
   function exportPrivateBundle() {
@@ -473,6 +494,8 @@ export function IguanaConnectorPanel({ onSelect, searchQuery, onSearchChange, on
     <h3 className="font-semibold">Find E‑Rx</h3>
     <div className="mt-3 space-y-3">
       <FrameworkDetect disabled={!canLive || busy || polling || ready === false}
+        onExportAllLogs={exportAllLogs}
+        onDiagnosticScan={(automatic, evidence) => autoLogs.scan(automatic, evidence)}
         onAutoFailure={() => {
           phaseInFlight.current = 'idle';
           diagnostics.emit('warn', 'phase1.hold', 'Full Auto could not acquire Framework', { reason: 'WINDOW_UNAVAILABLE' });
@@ -482,14 +505,13 @@ export function IguanaConnectorPanel({ onSelect, searchQuery, onSearchChange, on
         phaseOneStatus={phaseOneStatus}
         onStart={isPhaseOne => {
           if (isPhaseOne) {
-            latestAuto.current = undefined;
             diagnostics.emit('info', 'phase1.begin', 'Locating the active Work Queue');
           }
           phaseInFlight.current = isPhaseOne ? 'reading' : 'idle'; detectStarted.current = performance.now(); clearCandidates(); setEmptyLookup(undefined); setCandidateView(true); onCandidatesChange?.([]); onSearchChange(''); onLookupStart(); setPhaseOneStatus(''); onDesktopDetected?.(undefined); }}
         onDetected={(result, options) => {
           onDesktopDetected?.(result);
           const isPhaseOne = options?.autoProcess === true;
-          if (isPhaseOne && result.diagnostics) latestAuto.current = desktopSummary(result.diagnostics);
+          if (isPhaseOne) diagnostics.emit('info', 'phase1.scan', 'Work Queue scan returned', { queueReady: result.queueReady === true });
           const detection = { facilityCode: result.erxContext?.facilityCode, started: detectStarted.current ?? performance.now(), hasPonList: Array.isArray(result.pons), singlePon: !receivedTimeFallbackHold(result.erxContext) && !!result.pon && result.pons?.length === 1 && result.pons[0] === result.pon };
           if (result.pon) {
             onSearchChange(result.pon);

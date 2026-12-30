@@ -27,7 +27,7 @@ public class DetailGrid : FrameworkElement {
     public bool ScrollOnly, FailScroll, RawOnly, Empty, NoAnchor, IndexedVisible, PointOnly, PointConnected, Ready = true;
     public bool AutoScrollNull, DelayedIndex, ZeroCount, InteriorOnly, StalePage;
     public bool AccessibilityTest, ScreenReaderRequired, AccessibilityFault;
-    public bool PhaseOne, PartialPeers, MissingIndexedCell;
+    public bool PhaseOne, PartialPeers, MissingIndexedCell, MisdirectedCell;
     public Action OnIdentityRead;
     public int RequestedRow = -1, PonRow = -1;
     public int IndexedRow = -1;
@@ -99,6 +99,9 @@ public class DetailGridPeer : FrameworkElementAutomationPeer, IGridProvider, ISc
     public int ColumnCount { get { return 2; } }
     public IRawElementProviderSimple GetItem(int row, int column) {
         grid.GetCalls++; grid.Save();
+        // The live viewport has all three matching rows. Only the indexed
+        // Message ID value points to the wrong row on recheck.
+        if (grid.MisdirectedCell && row == 8 && column == 1) return ProviderFromPeer(cells[9, 1]);
         if (grid.MissingIndexedCell && row == 9 && column == 1) return null;
         if (row == 10 && column == 1 && grid.OnIdentityRead != null) grid.OnIdentityRead();
         if (grid.AutoScrollNull || grid.DelayedIndex) {
@@ -239,6 +242,7 @@ public static class Fixture {
                 page.Children.Add(TextField("CurrentFolder", "Process - 02"));
             }
             if (mode.StartsWith("phase-")) {
+                grid.MisdirectedCell = mode == "phase-row-binding";
                 grid.MissingIndexedCell = mode == "phase-missing-cell";
                 grid.PhaseOne = true; grid.ScrollOnly = false; grid.Start = 0; grid.PonRow = mode == "phase-indexed" ? 67 : 10;
                 AutomationProperties.SetAutomationId(page, "WorkQueueView");
