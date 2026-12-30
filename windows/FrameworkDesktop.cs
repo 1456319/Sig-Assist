@@ -1071,7 +1071,10 @@ public static class FrameworkDesktop {
         held.cellCheck = "OWNER_STATE";
         var state = owner.Current;
         var type = state.ControlType;
-        held.ownerRole = type == ControlType.DataGrid ? "GRID" : type == ControlType.Table ? "TABLE" :
+        // Map only known Framework control IDs from the Work Queue XAML.
+        held.ownerRole = state.AutomationId == "ERxTableView" ? "ERX_TABLE_VIEW" :
+            state.AutomationId == "ERxGrid" ? "ERX_GRID" : state.AutomationId == "ERxGridView" ? "ERX_GRID_VIEW" :
+            type == ControlType.DataGrid ? "GRID" : type == ControlType.Table ? "TABLE" :
             type == ControlType.DataItem ? "ITEM" : type == ControlType.Custom ? "CUSTOM" :
             type == ControlType.Pane ? "PANE" : "OTHER";
         if (state.ProcessId != entry.pid || state.IsPassword || state.ClassName == "ERxTriageManagerView" ||

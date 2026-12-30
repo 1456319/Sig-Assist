@@ -69,6 +69,13 @@ const warnings = ['EPCS_WARNING', 'HL7_WARNING', 'DIALOG', 'NESTED_WINDOW', 'CHE
 const pages = ['patient_selection', 'patient_orders', 'product_selection', 'generic_substitution',
   'biosimilar_substitution', 'house_stock', 'directions'];
 
+// Only accept timestamps shaped like the connector's ISO clock. Date.parse
+// alone can also interpret unrelated strings with digits as dates.
+function eventTime(timestamp?: string) {
+  return typeof timestamp === 'string' && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$/.test(timestamp)
+    ? Date.parse(timestamp) : NaN;
+}
+
 function projectEvent(e: DiagnosticEvent, start: number) {
   const d = obj(e.details);
   const details = { ...(e.stage === 'phase1.hold' ? queueRecheckDetails(d) : {}),
@@ -81,13 +88,13 @@ function projectEvent(e: DiagnosticEvent, start: number) {
     queueReady: typeof d.queueReady === 'boolean' ? d.queueReady : undefined,
     candidates: count(d.candidates), status: count(d.status), saturated: typeof d.saturated === 'boolean' ? d.saturated : undefined };
   // Relative durations can exceed the general counter limit in a long session.
-  const elapsed = Date.parse(e.timestamp) - start;
-  return { elapsedMs: Number.isSafeInteger(elapsed) && elapsed >= 0 ? elapsed : undefined, stage: known(e.stage, stages),
+  const elapsed = eventTime(e.timestamp) - start;
+  return { elapsedMs: Number.isSafeInteger(elapsed) && elapsed >= 0 && elapsed <= 7 * 86400000 ? elapsed : undefined, stage: known(e.stage, stages),
     level: known(e.level, ['info', 'debug', 'warn', 'error']), details };
 }
 
 export function connectorSummary(events: DiagnosticEvent[], dropped: number, unreadable?: number, latestFullAutoScan?: ReturnType<typeof desktopSummary>) {
-  const start = Date.parse(events[0]?.timestamp);
+  const start = eventTime(events[0]?.timestamp);
   return { ...header('connector'), latestFullAutoScan, droppedEvents: count(dropped), summary: { unreadableMessages: count(unreadable) },
     events: events.map(e => projectEvent(e, start)) };
 }
@@ -134,7 +141,7 @@ export class FullAutoLogs {
     const { stage } = event;
     if (!retainedStages.has(stage)) return;
     if (stage === 'phase1.begin') {
-      this.started = Date.parse(event.timestamp);
+      this.started = eventTime(event.timestamp);
       this.attempts.push({ number: ++this.total, events: [] });
       if (this.attempts.length > 10) {
         const previous = this.attempts.shift();

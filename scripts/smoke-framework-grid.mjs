@@ -94,7 +94,7 @@ try {
           mode === 'phase-owner-no-pattern' ? 'OWNER_PATTERN' : 'OWNER_CELL', JSON.stringify(blocked));
         if (mode !== 'phase-owner-mixed') {
           assert.equal(blocked.ownerPath, 'OUTER');
-          assert.equal(blocked.ownerRole, 'CUSTOM');
+          assert.equal(blocked.ownerRole, 'ERX_GRID_VIEW');
           assert.equal(blocked.queueRow, mode === 'phase-owner-no-pattern' ? 'MESSAGE' : 'PON');
         }
         assert.doesNotMatch(JSON.stringify(blocked), /SYN-MESSAGE|SYN-SENDER|SYNTHETIC-OPEN|SyntheticHost/);

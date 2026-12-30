@@ -346,6 +346,7 @@ public static class Fixture {
             } else if (mode == "phase-owner-wrapper" || mode == "phase-owner-wrong-cell" ||
                 mode == "phase-owner-no-pattern" || mode == "phase-owner-mixed") {
                 grid.Host = new GridHost { Inner = grid, ProviderClass = "SyntheticHost" };
+                AutomationProperties.SetAutomationId(grid.Host, "ERxGridView");
                 page.Children.Add(grid.Host); grid.Host.Children.Add(grid);
             } else page.Children.Add(grid);
             page.Children.Add(TextField("SIG", "OLD OPEN SIG"));

@@ -181,7 +181,7 @@ export function queueRecheckDetails(input) {
   if (check === 'ROW_BINDING') {
     if (['TITLE', 'VALUE'].includes(input.cellColumn)) result.cellColumn = input.cellColumn;
     if (['OUTER', 'INNER', 'SELF', 'SEPARATE', 'NO_TARGET', 'EXTRA_GRID', 'NO_PAGE'].includes(input.ownerPath)) result.ownerPath = input.ownerPath;
-    if (['GRID', 'TABLE', 'ITEM', 'CUSTOM', 'PANE', 'OTHER'].includes(input.ownerRole)) result.ownerRole = input.ownerRole;
+    if (['ERX_GRID', 'ERX_TABLE_VIEW', 'ERX_GRID_VIEW', 'GRID', 'TABLE', 'ITEM', 'CUSTOM', 'PANE', 'OTHER'].includes(input.ownerRole)) result.ownerRole = input.ownerRole;
     if (['OWNER_STATE', 'OWNER_PATH', 'OWNER_SET', 'OWNER_PATTERN', 'OWNER_SHAPE', 'OWNER_CELL', 'OWNER_REPEAT',
       'PATTERN_READ', 'COORDINATES', 'CONTAINING_GRID', 'OWNER_READ', 'OWNER_ID',
       'OWNER_MISMATCH', 'OWNER_MISSING', 'OWNER_RECHECK', 'OWNER_NESTED', 'NAME_FORMAT', 'NAME_COORDINATES',

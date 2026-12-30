@@ -54,7 +54,7 @@ describe('Full Auto diagnostic bundle', () => {
     const logs = new FullAutoLogs();
     const first = event('phase1.begin');
     const hold = event('phase1.hold', { queueCheck: 'ROW_BINDING', cellCheck: 'OWNER_CELL',
-      ownerRole: 'CUSTOM', ownerPath: 'OUTER', ownerId: privateText }, 3600001);
+      ownerRole: 'ERX_TABLE_VIEW', ownerPath: 'OUTER', ownerId: privateText }, 3600001);
     for (let i = 0; i < 102; i++) {
       logs.record(first);
       logs.scan(true, evidence);
@@ -66,7 +66,7 @@ describe('Full Auto diagnostic bundle', () => {
     expect(result.earlierAttempts[0].number).toBe(3);
     expect(result.earlierAttempts[0]).not.toHaveProperty('scan');
     expect(result.earlierAttempts[0].events[1]).toMatchObject({ elapsedMs: 3600001,
-      details: { cellCheck: 'OWNER_CELL', ownerRole: 'CUSTOM', ownerPath: 'OUTER' } });
+      details: { cellCheck: 'OWNER_CELL', ownerRole: 'ERX_TABLE_VIEW', ownerPath: 'OUTER' } });
     expect(result.connector.events[1].elapsedMs).toBe(3600001);
     expect(JSON.stringify(result)).not.toContain(privateText);
   });
