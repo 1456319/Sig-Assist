@@ -1,4 +1,4 @@
-name: Verify staged grid ownership change
+name: Verify staged Phase 1 navigation
 on:
   push:
     branches: [ci/verify-fullauto-grid-owner]
@@ -22,6 +22,6 @@ jobs:
         with:
           name: checked-package
           path: windows-demo/Sig-Assist-Windows-Demo.zip
-      - run: node scripts/smoke-framework-grid.mjs
-      - run: npm test
+      - run: npm test -- tests/phaseOneUI.test.tsx tests/phaseOneSession.test.ts
       - run: node scripts/smoke-iguana.mjs
+      - run: npm test

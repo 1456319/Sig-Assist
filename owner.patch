@@ -1,466 +1,257 @@
+diff --git a/README.md b/README.md
+index 4f23424..7942fce 100644
+--- a/README.md
++++ b/README.md
+@@ -6,7 +6,7 @@
+ 
+ Download [the Prototype-FullAuto ZIP](https://github.com/1456319/Sig-Assist/raw/refs/heads/Prototype-FullAuto/windows-demo/Sig-Assist-Windows-Demo.zip), extract it and start **Start-Iguana-Connector.bat** inside the Framework session. For a checkout, run **start-iguana-connector.bat** from the root. Check the displayed build against [BUILD.json](windows-demo/BUILD.json).
+ 
+-Open a NewRx in a Process or Sweep work queue and click **Full Auto** once. It checks the order and translation, invokes **Process Request** once if eligible and stops on the next screen. Later wizard screens and final review remain manual. See [the workflow and holds](docs/FRAMEWORK-DESKTOP.md).
++Open a NewRx in a Process or Sweep work queue and click **Full Auto** once. It checks the current order, invokes **Process Request** once if eligible and stops on the next screen. Translation warnings stay with the editable SIG for later review. Later wizard screens and final review remain manual. See [the workflow and holds](docs/FRAMEWORK-DESKTOP.md).
+ 
+ If Full Auto stops, click **Export all logs** beside **Full Auto** before leaving Order Queue or reloading. Review `sig-assist-summary-full-auto.json` before sharing. It includes recent attempts and their available scans, desktop timings, and connector and trace summaries. You can leave payload capture off. See [how to read a hold](docs/FRAMEWORK-DESKTOP.md#diagnosing-a-phase-1-hold).
+ 
+diff --git a/docs/FRAMEWORK-DESKTOP.md b/docs/FRAMEWORK-DESKTOP.md
+index 49b9aa7..0797e44 100644
+--- a/docs/FRAMEWORK-DESKTOP.md
++++ b/docs/FRAMEWORK-DESKTOP.md
+@@ -4,7 +4,9 @@
+ 
+ Open one NewRx in a Process or Sweep folder and click **Full Auto**. The connector brings the remembered Framework window forward or looks for a single visible window on first use. No checkbox or timed window click is required. If multiple windows make the target ambiguous, use **Choose entry window** once. It only reads.
+ 
+-Sig-Assist checks the PON, exact Iguana result, eligibility and translation. It verifies the foreground queue and source rows again before invoking **Process Request** once. A hold means no automatic retry. If the outcome is uncertain, inspect Framework before any further action. **Stop intake** cancels pending reads but cannot undo an invocation. The connector diagnostics record the phase and hold reason.
++Sig-Assist checks the PON, exact Iguana result and order eligibility. It verifies the foreground queue and source rows again before invoking **Process Request** once. A hold means no automatic retry. If the outcome is uncertain, inspect Framework before any further action. **Stop intake** cancels pending reads but cannot undo an invocation. The connector diagnostics record the phase and hold reason.
++
++Starting with v0.1.56, translation findings appear with the editable SIG. They no longer prevent **Process Request** or block opening the draft after navigation. Intake still creates the draft. Confirm the directions and resolve findings before copying or sending. Full Auto never approves a draft. A cancellation, source mismatch, malformed order or unresolved Framework warning can still stop the first step.
+ 
+ The current boundary is the next verified wizard page. Later patient or product selection, sending drafts and final approval are still manual. A page change alone cannot verify the order. No automatic save or submission is implemented.
+ 
 diff --git a/package-lock.json b/package-lock.json
-index fb15f83..74635c3 100644
+index 74635c3..8f6647e 100644
 --- a/package-lock.json
 +++ b/package-lock.json
 @@ -1,12 +1,12 @@
  {
    "name": "vite-react-typescript-starter",
--  "version": "0.1.54",
-+  "version": "0.1.55",
+-  "version": "0.1.55",
++  "version": "0.1.56",
    "lockfileVersion": 3,
    "requires": true,
    "packages": {
      "": {
        "name": "vite-react-typescript-starter",
--      "version": "0.1.54",
-+      "version": "0.1.55",
+-      "version": "0.1.55",
++      "version": "0.1.56",
        "dependencies": {
          "@hookform/resolvers": "^3.9.0",
          "@radix-ui/react-accordion": "^1.2.0",
 diff --git a/package.json b/package.json
-index a135d8f..4392777 100644
+index 4392777..e6cb685 100644
 --- a/package.json
 +++ b/package.json
 @@ -1,7 +1,7 @@
  {
    "name": "vite-react-typescript-starter",
    "private": true,
--  "version": "0.1.54",
-+  "version": "0.1.55",
+-  "version": "0.1.55",
++  "version": "0.1.56",
    "type": "module",
    "scripts": {
      "dev": "vite",
-diff --git a/scripts/framework-erx-context.d.mts b/scripts/framework-erx-context.d.mts
-index 421a2d4..5cd12e3 100644
---- a/scripts/framework-erx-context.d.mts
-+++ b/scripts/framework-erx-context.d.mts
-@@ -20,6 +20,8 @@ export interface QueueRecheckDetails {
-   queueCheck?: string;
-   cellColumn?: 'TITLE' | 'VALUE';
-   cellCheck?: string;
-+  ownerPath?: string;
-+  ownerRole?: string;
-   queueRow?: 'MESSAGE' | 'SENDER' | 'PON';
-   visibleIdentity?: 'ALL_MATCH' | 'NOT_CONFIRMED';
- }
-diff --git a/scripts/framework-erx-context.mjs b/scripts/framework-erx-context.mjs
-index ea28b63..abb81ee 100644
---- a/scripts/framework-erx-context.mjs
-+++ b/scripts/framework-erx-context.mjs
-@@ -180,7 +180,10 @@ export function queueRecheckDetails(input) {
-   const result = { queueCheck: check };
-   if (check === 'ROW_BINDING') {
-     if (['TITLE', 'VALUE'].includes(input.cellColumn)) result.cellColumn = input.cellColumn;
--    if (['PATTERN_READ', 'COORDINATES', 'CONTAINING_GRID', 'OWNER_READ', 'OWNER_ID',
-+    if (['OUTER', 'INNER', 'SELF', 'SEPARATE', 'NO_TARGET', 'EXTRA_GRID', 'NO_PAGE'].includes(input.ownerPath)) result.ownerPath = input.ownerPath;
-+    if (['ERX_GRID', 'ERX_TABLE_VIEW', 'ERX_GRID_VIEW', 'GRID', 'TABLE', 'ITEM', 'CUSTOM', 'PANE', 'OTHER'].includes(input.ownerRole)) result.ownerRole = input.ownerRole;
-+    if (['OWNER_STATE', 'OWNER_PATH', 'OWNER_SET', 'OWNER_PATTERN', 'OWNER_SHAPE', 'OWNER_CELL', 'OWNER_REPEAT',
-+      'PATTERN_READ', 'COORDINATES', 'CONTAINING_GRID', 'OWNER_READ', 'OWNER_ID',
-       'OWNER_MISMATCH', 'OWNER_MISSING', 'OWNER_RECHECK', 'OWNER_NESTED', 'NAME_FORMAT', 'NAME_COORDINATES',
-       'PROCESS', 'PROTECTED_OR_TRIAGE', 'ANCESTRY', 'GRID_STATE'].includes(input.cellCheck)) result.cellCheck = input.cellCheck;
-   }
-diff --git a/scripts/smoke-framework-grid.mjs b/scripts/smoke-framework-grid.mjs
-index 736844a..cd68539 100644
---- a/scripts/smoke-framework-grid.mjs
-+++ b/scripts/smoke-framework-grid.mjs
-@@ -65,7 +65,7 @@ try {
-   assert.equal(queueOnly.openErxWindows, 0); assert.deepEqual(queueOnly.pons, [], summary(queueOnly));
-   // The fixture uses nested WPF captions and no automation ID on the three
-   // wizard buttons, as in the installed provider. No production app is used.
--  for (const mode of ['phase-folder', 'phase-denial', 'phase-disabled', 'phase-control', 'phase-overlay', 'phase-owner-match', 'phase-owner-missing', 'phase-owner-conflict', 'phase-owner-span', 'phase-row-binding', 'phase-missing-cell', 'phase-late', 'phase-indexed', 'phase-shell', 'phase-wrong', 'phase-directions', 'phase-duplicate', 'phase-advance', 'phase-stuck']) {
-+  for (const mode of ['phase-folder', 'phase-denial', 'phase-disabled', 'phase-control', 'phase-overlay', 'phase-owner-wrapper', 'phase-owner-match', 'phase-owner-missing', 'phase-owner-no-pattern', 'phase-owner-mixed', 'phase-owner-wrong-cell', 'phase-owner-conflict', 'phase-owner-span', 'phase-row-binding', 'phase-missing-cell', 'phase-late', 'phase-indexed', 'phase-shell', 'phase-wrong', 'phase-directions', 'phase-duplicate', 'phase-advance', 'phase-stuck']) {
-     const fixture = await launch(mode, 'open', mode);
-     const passive = await run({ action: 'detect' });
-     const detected = await run({ action: 'queue-window', entryWindow: passive.entryWindow });
-@@ -78,13 +78,29 @@ try {
-     assert.equal(detected.pon, 'SYNTHETIC-OPEN');
-     const clicks = () => readFile(path.join(fixture.dir, 'invocations'), 'utf8');
-     await assert.rejects(clicks());
--    if (['phase-advance', 'phase-stuck', 'phase-indexed', 'phase-shell', 'phase-wrong', 'phase-directions', 'phase-duplicate', 'phase-owner-match', 'phase-owner-missing', 'phase-owner-conflict', 'phase-owner-span', 'phase-row-binding', 'phase-missing-cell', 'phase-late'].includes(mode)) {
-+    if (['phase-advance', 'phase-stuck', 'phase-indexed', 'phase-shell', 'phase-wrong', 'phase-directions', 'phase-duplicate', 'phase-owner-wrapper', 'phase-owner-match', 'phase-owner-missing', 'phase-owner-no-pattern', 'phase-owner-mixed', 'phase-owner-wrong-cell', 'phase-owner-conflict', 'phase-owner-span', 'phase-row-binding', 'phase-missing-cell', 'phase-late'].includes(mode)) {
-       assert.ok(detected.queueBinding, mode + ' binding ' + summary(detected));
-       const input = { action: 'process-request', queueBinding: detected.queueBinding, entryWindow: detected.entryWindow };
-       const changed = await run({ ...input, queueBinding: { ...input.queueBinding, messageId: 'OTHER' } });
-       assert.equal(changed.attempted, false);
-       assert.ok(['INITIAL_CONFLICT', 'ROW_IDENTITY'].includes(changed.queueCheck), JSON.stringify(changed));
-       await assert.rejects(clicks());
-+      if (['phase-owner-no-pattern', 'phase-owner-mixed', 'phase-owner-wrong-cell'].includes(mode)) {
-+        const blocked = await run(input);
-+        assert.equal(blocked.attempted, false, JSON.stringify(blocked));
-+        assert.equal(blocked.queueCheck, 'ROW_BINDING', JSON.stringify(blocked));
-+        assert.equal(blocked.visibleIdentity, 'ALL_MATCH');
-+        assert.equal(blocked.cellCheck, mode === 'phase-owner-mixed' ? 'OWNER_SET' :
-+          mode === 'phase-owner-no-pattern' ? 'OWNER_PATTERN' : 'OWNER_CELL', JSON.stringify(blocked));
-+        if (mode !== 'phase-owner-mixed') {
-+          assert.equal(blocked.ownerPath, 'OUTER');
-+          assert.equal(blocked.ownerRole, 'ERX_GRID_VIEW');
-+          assert.equal(blocked.queueRow, mode === 'phase-owner-no-pattern' ? 'MESSAGE' : 'PON');
-+        }
-+        assert.doesNotMatch(JSON.stringify(blocked), /SYN-MESSAGE|SYN-SENDER|SYNTHETIC-OPEN|SyntheticHost/);
-+        await assert.rejects(clicks());
-+        await stop(fixture.app); continue;
-+      }
-       if (mode === 'phase-owner-conflict' || mode === 'phase-owner-span') {
-         const result = await run(input);
-         assert.equal(result.attempted, false, JSON.stringify(result));
-@@ -145,7 +161,7 @@ try {
-           const approved = await run(transfer);
-           assert.equal(approved.verified, true, JSON.stringify(approved));
-         }
--      } else if (['phase-advance', 'phase-indexed', 'phase-shell', 'phase-owner-match', 'phase-owner-missing'].includes(mode)) {
-+      } else if (['phase-advance', 'phase-indexed', 'phase-shell', 'phase-owner-wrapper', 'phase-owner-match', 'phase-owner-missing'].includes(mode)) {
-         assert.equal(result.destinationEvidence, 'page_only');
-         assert.deepEqual(result.fields, {});
-         assert.equal(result.verified, true);
-@@ -158,6 +174,7 @@ try {
-     } else assert.equal(detected.queueBinding, null);
-     await stop(fixture.app);
-   }
-+  console.log('Grid ownership passed: reciprocal host, wrong cell, missing pattern, mixed owners and self-owner.');
-   console.log('Phase 1 passed: denial, disabled, EPCS, changed message, single Invoke, readback and unconfirmed response.');
-   // The workstation report showed this MDI request pane with no Work Queue wizard.
-   const mdi = await launch('mdi-request', 'open', 'mdi-request');
 diff --git a/scripts/smoke-iguana.mjs b/scripts/smoke-iguana.mjs
-index 35b7b4f..fbaf21c 100644
+index fbaf21c..922672f 100644
 --- a/scripts/smoke-iguana.mjs
 +++ b/scripts/smoke-iguana.mjs
-@@ -253,7 +253,7 @@ try {
-     assert.equal(input.queueBinding, queueBinding);
-     assert.equal(input.helperId, 'fixture-artifact');
-     if (wrongBinding) return { ok: false, attempted: false, code: 'QUEUE_CHANGED', queueCheck: 'ROW_BINDING',
--      queueRow: 'MESSAGE', visibleIdentity: 'ALL_MATCH', cellColumn: 'VALUE', cellCheck: 'NAME_COORDINATES',
-+      queueRow: 'MESSAGE', visibleIdentity: 'ALL_MATCH', cellColumn: 'TITLE', cellCheck: 'OWNER_PATTERN', ownerPath: 'OUTER', ownerRole: 'CUSTOM',
-       actualValue: 'PRIVATE-VALUE' };
-     if (missingRow) return { ok: false, attempted: false, code: 'QUEUE_CHANGED', queueCheck: 'ROW_MISSING',
-       queueRow: 'SENDER', visibleIdentity: 'ALL_MATCH', actualValue: 'PRIVATE-VALUE' };
-@@ -323,7 +323,7 @@ try {
-   await once.getByText('Capture import and diagnostics', { exact: true }).click();
-   wrongBinding = true;
-   await trigger.click();
--  await once.getByRole('status').filter({ hasText: /ROW_BINDING \/ MESSAGE \/ VALUE \/ NAME_COORDINATES/ }).first().waitFor();
-+  await once.getByRole('status').filter({ hasText: /ROW_BINDING \/ MESSAGE \/ TITLE \/ OWNER_PATTERN/ }).first().waitFor();
-   const beforeExport = [...operations];
-   const allDownload = once.waitForEvent('download');
-   await once.getByRole('button', { name: 'Export all logs', exact: true }).click();
-@@ -336,7 +336,7 @@ try {
-   assert.equal(all.attempts[3].events.at(-1).details.queueCheck, 'ROW_MISSING');
-   assert.deepEqual(all.attempts[4].events.at(-1).details, {
-     reason: 'QUEUE_CHANGED', queueCheck: 'ROW_BINDING', queueRow: 'MESSAGE', visibleIdentity: 'ALL_MATCH',
--    cellColumn: 'VALUE', cellCheck: 'NAME_COORDINATES',
-+    cellColumn: 'TITLE', cellCheck: 'OWNER_PATTERN', ownerPath: 'OUTER', ownerRole: 'CUSTOM',
-   });
-   for (const stage of ['phase1.begin', 'phase1.scan', 'lookup.results', 'phase1.eligible', 'phase1.dispatch', 'phase1.hold']) {
-     assert.ok(all.attempts[4].events.some(e => e.stage === stage), stage);
-diff --git a/src/lib/diagnostics/shareable.ts b/src/lib/diagnostics/shareable.ts
-index a58e752..606dd40 100644
---- a/src/lib/diagnostics/shareable.ts
-+++ b/src/lib/diagnostics/shareable.ts
-@@ -69,6 +69,13 @@ const warnings = ['EPCS_WARNING', 'HL7_WARNING', 'DIALOG', 'NESTED_WINDOW', 'CHE
- const pages = ['patient_selection', 'patient_orders', 'product_selection', 'generic_substitution',
-   'biosimilar_substitution', 'house_stock', 'directions'];
+@@ -235,6 +235,7 @@ try {
+   let showWarning = false;
+   let missingRow = false;
+   let wrongBinding = false;
++  let flaggedDraft = false;
+   const queueBinding = { pon: 'SYN-ONCE', messageId: 'SYNTHETIC-MESSAGE', sender: 'DEMO-SENDER', facility: 'DEMO-SITE' };
+   const phaseDesktop = createDesktopSession({ run: async input => {
+     operations.push(input.action);
+@@ -268,7 +269,12 @@ try {
+       if (url.pathname === '/login.html') return new Response('<form><input name="username"><input name="password"></form>');
+       assert.equal(url.searchParams.get('filter'), queueBinding.pon);
+       operations.push('query');
+-      return new Response(attributeExport([{ payload: newRx({ pon: queueBinding.pon, id: queueBinding.messageId }), channel: siteProfile.channel }]));
++      const source = { pon: queueBinding.pon, id: queueBinding.messageId };
++      const payload = flaggedDraft
++        ? newRx({ ...source, directions: 'Inhale 2 ml via nebulizer twice daily' })
++          .replace('Example 0.5 MG Tablet', 'EXAMPLE NEB SOLUTION').replace(/<Instruction>.*?<\/Instruction>/, '')
++        : newRx(source);
++      return new Response(attributeExport([{ payload, channel: siteProfile.channel }]));
+     } }));
+   const once = await browser.newPage();
+   once.on('pageerror', error => errors.push(error.message));
+@@ -347,6 +353,22 @@ try {
+   assert.doesNotMatch(JSON.stringify(all), /PRIVATE-|SYN-ONCE|DEMO-|SYNTHETIC|fixture-artifact|ALIAS/i);
+   assert.deepEqual(operations, beforeExport);
+   assert.deepEqual(errors, []);
++  // Keep a genuine translation warning through a verified Directions handoff.
++  // It must not block or repeat navigation, approve the draft or cause a send.
++  missingRow = false;
++  wrongBinding = false;
++  flaggedDraft = true;
++  queueBinding.pon = 'SYN-FLAGGED';
++  queueBinding.messageId = 'SYN-FLAGGED-MESSAGE';
++  const offset = operations.length;
++  await trigger.click();
++  await once.getByRole('status').filter({ hasText: /Phase 1 complete:.*Directions/ }).first().waitFor();
++  await once.getByText(/One or more abnormalities were identified/i).first().waitFor();
++  assert.match(await once.getByLabel('Final SIG · editable, uppercase').inputValue(), /^1V/i);
++  assert.equal(await once.getByRole('button', { name: 'Send approved SIG to Framework' }).isDisabled(), true);
++  assert.deepEqual(operations.slice(offset), ['queue-window', 'query', 'process-request']);
++  assert.deepEqual(errors, []);
++  console.log('Flagged draft passed: one transition, visible review warning, no approval or send.');
+   await once.close();
+   console.log('Phase 1 packaged connector passed: focused selection, current lookup, single transition and replay hold.');
  
-+// Only accept timestamps shaped like the connector's ISO clock. Date.parse
-+// alone can also interpret unrelated strings with digits as dates.
-+function eventTime(timestamp?: string) {
-+  return typeof timestamp === 'string' && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$/.test(timestamp)
-+    ? Date.parse(timestamp) : NaN;
-+}
-+
- function projectEvent(e: DiagnosticEvent, start: number) {
-   const d = obj(e.details);
-   const details = { ...(e.stage === 'phase1.hold' ? queueRecheckDetails(d) : {}),
-@@ -80,12 +87,14 @@ function projectEvent(e: DiagnosticEvent, start: number) {
-     otherHolds: count(d.otherHolds), duplicates: count(d.duplicates), upstreamMs: count(d.upstreamMs),
-     queueReady: typeof d.queueReady === 'boolean' ? d.queueReady : undefined,
-     candidates: count(d.candidates), status: count(d.status), saturated: typeof d.saturated === 'boolean' ? d.saturated : undefined };
--  return { elapsedMs: count(Date.parse(e.timestamp) - start), stage: known(e.stage, stages),
-+  // Relative durations can exceed the general counter limit in a long session.
-+  const elapsed = eventTime(e.timestamp) - start;
-+  return { elapsedMs: Number.isSafeInteger(elapsed) && elapsed >= 0 && elapsed <= 7 * 86400000 ? elapsed : undefined, stage: known(e.stage, stages),
-     level: known(e.level, ['info', 'debug', 'warn', 'error']), details };
+diff --git a/src/components/IguanaConnectorPanel.tsx b/src/components/IguanaConnectorPanel.tsx
+index c99dc86..3904349 100644
+--- a/src/components/IguanaConnectorPanel.tsx
++++ b/src/components/IguanaConnectorPanel.tsx
+@@ -294,17 +294,6 @@ export function IguanaConnectorPanel({ onSelect, searchQuery, onSearchChange, on
+           orders: latestOrders.current,
+           candidateIds: intake.candidateIds,
+           edcs: latestEdcs.current,
+-          translate: order => translateClinicalSig({
+-            id: order.id,
+-            pon: order.pon,
+-            drugName: order.drug,
+-            rawProse: order.directions,
+-            defaultSigTemplate: order.defaultSig,
+-            primaryDiagnosisDescription: order.iguana?.primaryDiagnosisDescription,
+-            structuredSig: order.iguana?.structuredSig,
+-            sourceFormat: 'ncpdp_xml',
+-            traceId: `PHASE1_${order.iguana?.messageId ?? order.pon}`,
+-          }, { exclusions }),
+         });
+         const evaluation = evaluate();
+         if (!evaluation.eligible) {
+@@ -379,7 +368,7 @@ export function IguanaConnectorPanel({ onSelect, searchQuery, onSearchChange, on
+             else select.current(evaluation.order.id);
+             const evidence = !matched ? 'Only the screen was confirmed. Verify the order in Framework.'
+               : mapped ? 'Source matched. Review the detected Directions fields before sending.' : 'Source matched.';
+-            setPhaseOneStatus(`Phase 1 complete: Process Request invoked once; Framework advanced to ${destination}. ${evidence} Stopped for technician review.`);
++            setPhaseOneStatus(`Phase 1 complete: Process Request invoked once; Framework advanced to ${destination}. ${evidence} The SIG draft is available for review.`);
+           } else if (advance.uncertain || advance.attempted !== false || advance.ok) {
+             const message = 'Phase 1 uncertain (CHECK_FRAMEWORK): Process Request may have been invoked. Inspect Framework before taking any action; Sig-Assist will not retry.';
+             diagnostics.emit('error', 'phase1.uncertain', message, { code: advance.code });
+@@ -410,7 +399,7 @@ export function IguanaConnectorPanel({ onSelect, searchQuery, onSearchChange, on
+         setStatus(error instanceof Error ? error.message : String(error));
+       }
+     } finally { phaseInFlight.current = 'idle'; active.current = false; setBusy(false); }
+-  }, [applyLogs, capture, config, diagnostics, exclusions, policyRevision, onSearchChange, onCandidatesChange, onDetectionMatches, onDesktopDetected]);
++  }, [applyLogs, capture, config, diagnostics, policyRevision, onSearchChange, onCandidatesChange, onDetectionMatches, onDesktopDetected]);
+ 
+   useEffect(() => {
+     if (!polling) return;
+@@ -529,7 +518,7 @@ export function IguanaConnectorPanel({ onSelect, searchQuery, onSearchChange, on
+               setPhaseOneStatus(`Phase 1 hold (${reason}): ${explanation || 'Framework Work Queue is not armed for automatic Process Request.'} No click attempted. Checking Iguana for manual review.`);
+               lookup(result.pon, undefined, true, undefined, { ...detection, singlePon: false });
+             } else {
+-              if (isPhaseOne) setPhaseOneStatus('Full Auto is matching the order in Iguana and checking the translation…');
++              if (isPhaseOne) setPhaseOneStatus('Full Auto is matching the order in Iguana…');
+               lookup(result.pon, undefined, true, isPhaseOne ? { detected: result } : undefined, detection);
+             }
+           } else {
+diff --git a/src/lib/phaseOneAdvancement.ts b/src/lib/phaseOneAdvancement.ts
+index d3ad236..09e9e3c 100644
+--- a/src/lib/phaseOneAdvancement.ts
++++ b/src/lib/phaseOneAdvancement.ts
+@@ -1,5 +1,4 @@
+ import { isControlledSubstance } from './clinical/paxitEngine';
+-import type { ClinicalSigResult } from './clinical/types';
+ import { edcMatch, type EdcSnapshot } from './docutrackQueue';
+ import type { FrameworkDetection } from './frameworkDesktop';
+ import type { IntakeSummary } from './iguana/intake';
+@@ -30,11 +29,10 @@ export type PhaseOneHoldReason =
+   | 'CANCEL_NOTICE_RECEIVED'
+   | 'DOCUTRACK_EDC_WARNING'
+   | 'ORDER_NOT_UNIQUE'
+-  | 'ORDER_INELIGIBLE'
+-  | 'TRANSLATION_UNAVAILABLE';
++  | 'ORDER_INELIGIBLE';
+ 
+ export type PhaseOneEvaluation =
+-  | { eligible: true; order: QueueOrder; translation: ClinicalSigResult; receipt: string }
++  | { eligible: true; order: QueueOrder; receipt: string }
+   | { eligible: false; reason: PhaseOneHoldReason; message: string };
+ 
+ export interface PhaseOneInput {
+@@ -48,7 +46,6 @@ export interface PhaseOneInput {
+   orders: QueueOrder[];
+   candidateIds: string[];
+   edcs?: EdcSnapshot;
+-  translate: (order: QueueOrder) => ClinicalSigResult;
+   now?: number;
  }
  
- export function connectorSummary(events: DiagnosticEvent[], dropped: number, unreadable?: number, latestFullAutoScan?: ReturnType<typeof desktopSummary>) {
--  const start = Date.parse(events[0]?.timestamp);
-+  const start = eventTime(events[0]?.timestamp);
-   return { ...header('connector'), latestFullAutoScan, droppedEvents: count(dropped), summary: { unreadableMessages: count(unreadable) },
-     events: events.map(e => projectEvent(e, start)) };
- }
-@@ -119,6 +128,7 @@ const retainedStages = new Set(['phase1.begin', 'phase1.scan', 'phase1.eligible'
- // High-volume lookups can evict their own start before the helper returns.
- export class FullAutoLogs {
-   private attempts: Attempt[] = [];
-+  private earlier: Pick<Attempt, 'number' | 'events'>[] = [];
-   private total = 0;
-   private started = 0;
-   private collecting = false;
-@@ -131,9 +141,13 @@ export class FullAutoLogs {
-     const { stage } = event;
-     if (!retainedStages.has(stage)) return;
-     if (stage === 'phase1.begin') {
--      this.started = Date.parse(event.timestamp);
-+      this.started = eventTime(event.timestamp);
-       this.attempts.push({ number: ++this.total, events: [] });
--      if (this.attempts.length > 10) this.attempts.shift();
-+      if (this.attempts.length > 10) {
-+        const previous = this.attempts.shift();
-+        if (previous) this.earlier.push({ number: previous.number, events: previous.events });
-+        if (this.earlier.length > 90) this.earlier.shift();
-+      }
-       this.collecting = true;
-     }
-     const attempt = this.attempts[this.attempts.length - 1];
-@@ -163,6 +177,7 @@ export class FullAutoLogs {
+@@ -69,7 +66,6 @@ export function evaluatePhaseOneAdvancement(input: PhaseOneInput): PhaseOneEvalu
+     orders,
+     candidateIds,
+     edcs,
+-    translate,
+     now = Date.now(),
+   } = input;
  
-   bundle(events: DiagnosticEvent[], dropped: number, traces: TraceEvent[], unreadable?: number) {
-     return { ...header('full-auto'), attemptCount: this.total, olderAttemptsDropped: this.total - this.attempts.length,
-+      earlierAttempts: this.earlier, attemptsWithoutHistory: this.total - this.attempts.length - this.earlier.length,
-       attempts: this.attempts, latestManualScan: this.manualScan, desktopResponses: this.operations,
-       connector: connectorSummary(events, dropped, unreadable), trace: traceSummary(traces) };
+@@ -144,19 +140,7 @@ export function evaluatePhaseOneAdvancement(input: PhaseOneInput): PhaseOneEvalu
+     return hold('ORDER_NOT_UNIQUE', 'Phase 1 hold: the source identity or directions changed. Review the current order manually.');
    }
-diff --git a/tests/fixtures/FrameworkGridFixture.cs b/tests/fixtures/FrameworkGridFixture.cs
-index bfabd65..6380593 100644
---- a/tests/fixtures/FrameworkGridFixture.cs
-+++ b/tests/fixtures/FrameworkGridFixture.cs
-@@ -22,7 +22,29 @@ public class ViewPeer : FrameworkElementAutomationPeer {
-     protected override AutomationControlType GetAutomationControlTypeCore() { return AutomationControlType.Custom; }
-     protected override bool IsOffscreenCore() { return view.HiddenPage; }
- }
-+// A custom host wraps the visible ERxGrid. It may project the very same
-+// cells, misdirect just one indexed read, or lack grid support entirely.
-+public class GridHost : View {
-+    public DetailGrid Inner;
-+    public GridHostPeer Peer;
-+    protected override AutomationPeer OnCreateAutomationPeer() { Peer = new GridHostPeer(this); return Peer; }
-+}
-+public class GridHostPeer : ViewPeer, IGridProvider {
-+    GridHost host;
-+    public GridHostPeer(GridHost owner) : base(owner) { host = owner; }
-+    public override object GetPattern(PatternInterface pattern) {
-+        if (pattern == PatternInterface.Grid && host.Inner.OwnerMode != "phase-owner-no-pattern") return this;
-+        return base.GetPattern(pattern);
-+    }
-+    public int RowCount { get { return host.Inner.RowCount; } }
-+    public int ColumnCount { get { return 2; } }
-+    public IRawElementProviderSimple GetItem(int row, int column) {
-+        if (host.Inner.OwnerMode == "phase-owner-wrong-cell" && row == 10 && column == 1) row = 9;
-+        return host.Inner.Peer.GetItem(row, column);
-+    }
-+}
- public class DetailGrid : FrameworkElement {
-+    public GridHost Host;
-     public string Folder, Pon;
-     public bool ScrollOnly, FailScroll, RawOnly, Empty, NoAnchor, IndexedVisible, PointOnly, PointConnected, Ready = true;
-     public bool AutoScrollNull, DelayedIndex, ZeroCount, InteriorOnly, StalePage;
-@@ -184,6 +206,10 @@ public class CellPeer : FrameworkElementAutomationPeer, IValueProvider, IGridIte
-     public int ColumnSpan { get { return 1; } }
-     public IRawElementProviderSimple ContainingGrid {
-         get {
-+            if (grid.Host != null) {
-+                if (grid.OwnerMode == "phase-owner-mixed" && row == 9) return ProviderFromPeer(grid.Peer);
-+                return ProviderFromPeer(grid.Host.Peer);
-+            }
-             if (grid.OwnerMode == "phase-owner-match") return ProviderFromPeer(grid.Peer);
-             // A contradictory provider points back to the cell rather than
-             // the grid. Raw ancestry and all three visible rows still match.
-@@ -317,6 +343,11 @@ public static class Fixture {
-                     grid.Pon = "SYNTHETIC-NEXT"; grid.Peer.Refresh(); timer.Stop();
-                     File.WriteAllText(Path.Combine(folder, "next-ready"), "ready");
-                 }; timer.Start();
-+            } else if (mode == "phase-owner-wrapper" || mode == "phase-owner-wrong-cell" ||
-+                mode == "phase-owner-no-pattern" || mode == "phase-owner-mixed") {
-+                grid.Host = new GridHost { Inner = grid, ProviderClass = "SyntheticHost" };
-+                AutomationProperties.SetAutomationId(grid.Host, "ERxGridView");
-+                page.Children.Add(grid.Host); grid.Host.Children.Add(grid);
-             } else page.Children.Add(grid);
-             page.Children.Add(TextField("SIG", "OLD OPEN SIG"));
-             var stale = new View { ProviderClass = "ERxWorkQueueDirectionsView", HiddenPage = true };
-diff --git a/tests/fullAutoLogs.test.ts b/tests/fullAutoLogs.test.ts
-index a5aaef2..0abb937 100644
---- a/tests/fullAutoLogs.test.ts
-+++ b/tests/fullAutoLogs.test.ts
-@@ -50,16 +50,39 @@ describe('Full Auto diagnostic bundle', () => {
-     }
-   });
  
-+  it('keeps earlier timelines without scans, relative times on long shifts and fixed owner categories', () => {
-+    const logs = new FullAutoLogs();
-+    const first = event('phase1.begin');
-+    const hold = event('phase1.hold', { queueCheck: 'ROW_BINDING', cellCheck: 'OWNER_CELL',
-+      ownerRole: 'ERX_TABLE_VIEW', ownerPath: 'OUTER', ownerId: privateText }, 3600001);
-+    for (let i = 0; i < 102; i++) {
-+      logs.record(first);
-+      logs.scan(true, evidence);
-+      logs.record(hold);
-+    }
-+    const result = logs.bundle([first, hold], 0, []);
-+    expect(result.earlierAttempts).toHaveLength(90);
-+    expect(result.attemptsWithoutHistory).toBe(2);
-+    expect(result.earlierAttempts[0].number).toBe(3);
-+    expect(result.earlierAttempts[0]).not.toHaveProperty('scan');
-+    expect(result.earlierAttempts[0].events[1]).toMatchObject({ elapsedMs: 3600001,
-+      details: { cellCheck: 'OWNER_CELL', ownerRole: 'ERX_TABLE_VIEW', ownerPath: 'OUTER' } });
-+    expect(result.connector.events[1].elapsedMs).toBe(3600001);
-+    expect(JSON.stringify(result)).not.toContain(privateText);
+-  let translation: ClinicalSigResult;
+-  try {
+-    translation = translate(order);
+-  } catch {
+-    return hold('TRANSLATION_UNAVAILABLE', 'Phase 1 hold: prescription translation failed. Review manually.');
+-  }
+-  if (!translation.primarySig?.trim()) {
+-    return hold('TRANSLATION_UNAVAILABLE', 'Phase 1 hold: prescription translation returned an empty SIG. Review manually.');
+-  }
+-
+-  if (translation.abnormalities.some(finding => finding.tier !== 'applied_correction')) {
+-    return hold('TRANSLATION_UNAVAILABLE', 'Phase 1 hold: the translation needs manual review before advancing.');
+-  }
+-
+-  return { eligible: true, order, translation, receipt };
++  // Intake already created the editable draft. Phase 1 only navigates the
++  // verified queue. The review panel owns translation findings and approval.
++  return { eligible: true, order, receipt };
+ }
+diff --git a/tests/phaseOneUI.test.tsx b/tests/phaseOneUI.test.tsx
+index 09d6fb8..c605d83 100644
+--- a/tests/phaseOneUI.test.tsx
++++ b/tests/phaseOneUI.test.tsx
+@@ -43,7 +43,7 @@ beforeEach(() => { localStorage.clear(); });
+ afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+ 
+ describe('Phase 1 Auto Process E-Rx UI and automatic holds', () => {
+-  it('advances once after armed detect, exact Iguana lookup, translation, and identity preflight', async () => {
++  it('advances once after armed detect, exact Iguana lookup and identity preflight', async () => {
+     const pon = 'SYN-PHASE1-OK';
+     const fetcher = vi.fn<(url: string, init?: RequestInit) => Promise<Response>>().mockImplementation(async url => {
+       if (url.endsWith('/detect')) {
+@@ -298,8 +298,21 @@ describe('Phase 1 intent and changes during verification', () => {
+     expect(screen.getByText(/CHECK_FRAMEWORK/, { selector: '[role="status"]' })).toBeTruthy();
+     expect(screen.queryByRole('switch', { name: /Auto Process/ })).toBeNull();
+   });
++  it('advances once with a flagged draft and keeps the warning and approval controls in SIG review', async () => {
++    const payload = newRx({ pon, directions: 'Inhale 2 ml via nebulizer twice daily' })
++      .replace('Example 0.5 MG Tablet', 'EXAMPLE NEB SOLUTION')
++      .replace(/<Instruction>.*?<\/Instruction>/, '');
++    const fetcher = start({ payload });
++    run();
++    await screen.findByText(/Phase 1 complete:.*Patient Selection/, { selector: '[role="status"]' });
++    expect(fetcher.mock.calls.filter(([url]) => url === advance)).toHaveLength(1);
++    expect(screen.getByText(/One or more abnormalities were identified/i)).toBeTruthy();
++    expect((screen.getByLabelText(/Final SIG · editable/) as HTMLTextAreaElement).value).toMatch(/^1V/i);
++    expect((screen.getByRole('button', { name: 'Copy reviewed SIG' }) as HTMLButtonElement).disabled).toBe(true);
++    expect(fetcher.mock.calls.some(([url]) => url.endsWith('/send'))).toBe(false);
 +  });
 +
-   it('caps attempts, never reuses an earlier scan and rejects unknown native categories', () => {
-     const logs = new FullAutoLogs();
-     expect(logs.bundle([], 0, []).attempts).toEqual([]);
-     for (let i = 0; i < 12; i++) {
-       logs.record(event('phase1.begin'));
-       if (i < 11) logs.scan(true, evidence);
--      logs.record(event('phase1.hold', { queueCheck: 'ROW_BINDING', cellCheck: privateText, cellColumn: privateText }));
-+      logs.record(event('phase1.hold', { queueCheck: 'ROW_BINDING', cellCheck: privateText, cellColumn: privateText, ownerRole: privateText, ownerPath: privateText }));
-     }
-     const result = logs.bundle([], 0, []);
-     expect(result.olderAttemptsDropped).toBe(2);
-+    expect(result.earlierAttempts.map(a => a.number)).toEqual([1, 2]);
-+    expect(result.attemptsWithoutHistory).toBe(0);
-     expect(result.attempts).toHaveLength(10);
-     expect(result.attempts[0].number).toBe(3);
-     expect(result.attempts[9].scan).toBeUndefined();
-diff --git a/windows/FrameworkDesktop.cs b/windows/FrameworkDesktop.cs
-index fecd306..2d67028 100644
---- a/windows/FrameworkDesktop.cs
-+++ b/windows/FrameworkDesktop.cs
-@@ -1056,7 +1056,80 @@ public static class FrameworkDesktop {
-     }
-     // Distinguish inaccessible metadata from contradictory evidence. Never
-     // forward cell text, grid IDs, process IDs, names or exception messages.
--    static bool BoundCell(AutomationElement cell, string grid, GridPattern source, int row, int column, EntryWindow entry, QueueRecheck held) {
-+    // A provider can expose GridPattern on both a view and its grid. Treat
-+    // distinct IDs as a conflict unless BOTH providers independently resolve
-+    // ALL six coordinates to identical elements on the same raw tree path.
-+    // This state lives for one recheck only and is never serialized.
-+    sealed class GridProof {
-+        public string owner, relation;
-+        public int verified;
-+    }
-+    static bool SameGridView(AutomationElement cell, AutomationElement owner, string ownerId,
-+        QueueBinding bound, GridPattern source, int row, int column, EntryWindow entry, QueueRecheck held, GridProof proof) {
-+        held.cellCheck = "OWNER_MISMATCH";
-+        if (ownerId == Id(cell)) { held.ownerPath = "SELF"; return false; }
-+        held.cellCheck = "OWNER_STATE";
-+        var state = owner.Current;
-+        var type = state.ControlType;
-+        // Map only known Framework control IDs from the Work Queue XAML.
-+        held.ownerRole = state.AutomationId == "ERxTableView" ? "ERX_TABLE_VIEW" :
-+            state.AutomationId == "ERxGrid" ? "ERX_GRID" : state.AutomationId == "ERxGridView" ? "ERX_GRID_VIEW" :
-+            type == ControlType.DataGrid ? "GRID" : type == ControlType.Table ? "TABLE" :
-+            type == ControlType.DataItem ? "ITEM" : type == ControlType.Custom ? "CUSTOM" :
-+            type == ControlType.Pane ? "PANE" : "OTHER";
-+        if (state.ProcessId != entry.pid || state.IsPassword || state.ClassName == "ERxTriageManagerView" ||
-+            state.IsOffscreen || !state.IsEnabled || held.visibleIdentity != "ALL_MATCH" ||
-+            cell.Current.IsOffscreen || !cell.Current.IsEnabled) return false;
-+        held.cellCheck = "OWNER_PATH";
-+        bool seenGrid = false, seenOwner = false, seenPage = false;
-+        var node = cell;
-+        for (int depth = 0; node != null && depth < 24; depth++, node = TreeWalker.RawViewWalker.GetParent(node)) {
-+            var c = node.Current;
-+            if (c.ProcessId != entry.pid || c.IsPassword || c.ClassName == "ERxTriageManagerView") return false;
-+            var id = Id(node);
-+            if (id == bound.page) { seenPage = true; break; }
-+            if (id == bound.grid) {
-+                if (seenGrid || c.ControlType != ControlType.DataGrid || c.AutomationId != "ERxGrid" ||
-+                    !c.IsEnabled || c.IsOffscreen) return false;
-+                seenGrid = true;
-+            } else if (id == ownerId) {
-+                if (seenOwner) return false;
-+                seenOwner = true;
-+                held.ownerPath = seenGrid ? "OUTER" : "INNER";
-+            } else if (depth > 0 && (c.ControlType == ControlType.DataGrid || c.ControlType == ControlType.Table ||
-+                Object.Equals(node.GetCurrentPropertyValue(AutomationElement.IsGridPatternAvailableProperty), true))) {
-+                held.ownerPath = "EXTRA_GRID"; return false;
-+            }
-+        }
-+        if (!seenGrid || !seenOwner || !seenPage) {
-+            held.ownerPath = !seenGrid ? "NO_TARGET" : !seenOwner ? "SEPARATE" : "NO_PAGE";
-+            return false;
-+        }
-+        held.cellCheck = "OWNER_SET";
-+        if (proof.owner == null) { proof.owner = ownerId; proof.relation = held.ownerPath; }
-+        if (proof.owner != ownerId || proof.relation != held.ownerPath) return false;
-+        held.cellCheck = "OWNER_PATTERN";
-+        object pattern;
-+        if (!owner.TryGetCurrentPattern(GridPattern.Pattern, out pattern)) return false;
-+        var view = (GridPattern)pattern;
-+        held.cellCheck = "OWNER_SHAPE";
-+        if (view.Current.ColumnCount != 2 || view.Current.RowCount != source.Current.RowCount) return false;
-+        held.cellCheck = "OWNER_CELL";
-+        var paired = view.GetItem(row, column);
-+        if (paired == null || !Automation.Compare(cell, paired)) return false;
-+        held.cellCheck = "OWNER_REPEAT";
-+        var again = source.GetItem(row, column);
-+        if (again == null || !Automation.Compare(again, paired) || again.Current.ProcessId != entry.pid ||
-+            again.Current.IsPassword || again.Current.IsOffscreen || !again.Current.IsEnabled) return false;
-+        var check = ((GridItemPattern)again.GetCurrentPattern(GridItemPattern.Pattern)).Current;
-+        if (check.Row != row || check.Column != column || check.RowSpan != 1 || check.ColumnSpan != 1 ||
-+            !Automation.Compare(check.ContainingGrid, owner)) return false;
-+        proof.verified++;
-+        held.ownerPath = held.ownerRole = null;
-+        return true;
-+    }
-+    static bool BoundCell(AutomationElement cell, QueueBinding bound, GridPattern source, int row, int column, EntryWindow entry, QueueRecheck held, GridProof proof) {
-+        string grid = bound.grid;
-         bool missingOwner = false;
-         var indexed = cell;
-         held.cellColumn = column == 0 ? "TITLE" : "VALUE";
-@@ -1067,7 +1140,7 @@ public static class FrameworkDesktop {
-             var p = ((GridItemPattern)item).Current;
-             if (p.Row != row || p.Column != column) return false;
-             // Distinguish an omitted provider property from a conflicting owner.
--            // A read exception, stale reference or different grid always stops.
-+            // Never treat a conflicting reference as missing.
-             held.cellCheck = "OWNER_READ";
-             var owner = p.ContainingGrid;
-             missingOwner = owner == null;
-@@ -1075,7 +1148,10 @@ public static class FrameworkDesktop {
-                 held.cellCheck = "OWNER_ID";
-                 var ownerId = Id(owner);
-                 held.cellCheck = "OWNER_MISMATCH";
--                if (ownerId != grid) return false;
-+                if (ownerId != grid) {
-+                    if (p.RowSpan != 1 || p.ColumnSpan != 1 ||
-+                        !SameGridView(cell, owner, ownerId, bound, source, row, column, entry, held, proof)) return false;
-+                }
-             } else {
-                 // The selected grid must independently prove this exact visible
-                 // cell. Never substitute visible text for an indexed read.
-@@ -1136,7 +1212,7 @@ public static class FrameworkDesktop {
-     // call so a provider exception identifies the operation without its text.
-     sealed class QueueRecheck {
-         public bool ok = false, attempted = false, uncertain = false;
--        public string code = "QUEUE_CHANGED", queueCheck = "BINDING_READ", queueRow, visibleIdentity, cellColumn, cellCheck;
-+        public string code = "QUEUE_CHANGED", queueCheck = "BINDING_READ", queueRow, visibleIdentity, cellColumn, cellCheck, ownerPath, ownerRole;
-     }
-     static bool FreshQueueRows(WindowInfo window, QueueBinding bound, EntryWindow entry, QueueRecheck held) {
-         held.queueCheck = "GRID_BINDING";
-@@ -1155,6 +1231,7 @@ public static class FrameworkDesktop {
-             info.rows.Any(r => r.index == bound.senderRow && Trim(r.title) == "Sender ID" && Trim(r.value) == bound.sender) &&
-             info.rows.Any(r => r.index == bound.ponRow && PonTitle(r.title) && Trim(r.value) == bound.pon)
-             ? "ALL_MATCH" : "NOT_CONFIRMED";
-+        var proof = new GridProof();
-         foreach (int index in new[] { bound.messageRow, bound.senderRow, bound.ponRow }) {
-             held.queueRow = index == bound.messageRow ? "MESSAGE" : index == bound.senderRow ? "SENDER" : "PON";
-             held.queueCheck = "ROW_RANGE";
-@@ -1164,7 +1241,8 @@ public static class FrameworkDesktop {
-             var value = grid.GetItem(index, 1);
-             if (title == null || value == null) { held.queueCheck = "ROW_MISSING"; return false; }
-             held.queueCheck = "ROW_BINDING";
--            if (!BoundCell(title, bound.grid, grid, index, 0, entry, held) || !BoundCell(value, bound.grid, grid, index, 1, entry, held)) return false;
-+            if (!BoundCell(title, bound, grid, index, 0, entry, held, proof) ||
-+                !BoundCell(value, bound, grid, index, 1, entry, held, proof)) return false;
-             held.queueCheck = "ROW_READ";
-             string label = CellText(title), content = CellText(value);
-             held.queueCheck = "ROW_CONFLICT";
-@@ -1176,6 +1254,9 @@ public static class FrameworkDesktop {
-                 index == bound.ponRow && (!PonTitle(label) || content != bound.pon)) return false;
-         }
-         held.queueRow = null;
-+        if (proof.owner != null && proof.verified != 6) {
-+            held.queueCheck = "ROW_BINDING"; held.cellCheck = "OWNER_SET"; return false;
-+        }
-         return true;
-     }
-     // A stable wizard page proves navigation only. For field discovery require
+   it.each([
+-    ['unverified nebulizer vial', newRx({ pon, directions: 'Inhale 2 ml via nebulizer twice daily' }).replace('Example 0.5 MG Tablet', 'EXAMPLE NEB SOLUTION').replace(/<Instruction>.*?<\/Instruction>/, '')],
+     ['controlled drug', newRx({ pon }).replace('Example 0.5 MG Tablet', 'Oxycodone5MG Tablet')],
+     ['schedule evidence', newRx({ pon }).replace('</DrugCoded>', '<DEASchedule>2</DEASchedule></DrugCoded>')],
+     ['two patient IDs', newRx({ pon }).replace('<SocialSecurity>', '<MedicalRecordIdentificationNumberEHR>OTHER</MedicalRecordIdentificationNumberEHR><SocialSecurity>')],

@@ -253,7 +253,7 @@ try {
     assert.equal(input.queueBinding, queueBinding);
     assert.equal(input.helperId, 'fixture-artifact');
     if (wrongBinding) return { ok: false, attempted: false, code: 'QUEUE_CHANGED', queueCheck: 'ROW_BINDING',
-      queueRow: 'MESSAGE', visibleIdentity: 'ALL_MATCH', cellColumn: 'VALUE', cellCheck: 'NAME_COORDINATES',
+      queueRow: 'MESSAGE', visibleIdentity: 'ALL_MATCH', cellColumn: 'TITLE', cellCheck: 'OWNER_PATTERN', ownerPath: 'OUTER', ownerRole: 'CUSTOM',
       actualValue: 'PRIVATE-VALUE' };
     if (missingRow) return { ok: false, attempted: false, code: 'QUEUE_CHANGED', queueCheck: 'ROW_MISSING',
       queueRow: 'SENDER', visibleIdentity: 'ALL_MATCH', actualValue: 'PRIVATE-VALUE' };
@@ -323,7 +323,7 @@ try {
   await once.getByText('Capture import and diagnostics', { exact: true }).click();
   wrongBinding = true;
   await trigger.click();
-  await once.getByRole('status').filter({ hasText: /ROW_BINDING \/ MESSAGE \/ VALUE \/ NAME_COORDINATES/ }).first().waitFor();
+  await once.getByRole('status').filter({ hasText: /ROW_BINDING \/ MESSAGE \/ TITLE \/ OWNER_PATTERN/ }).first().waitFor();
   const beforeExport = [...operations];
   const allDownload = once.waitForEvent('download');
   await once.getByRole('button', { name: 'Export all logs', exact: true }).click();
@@ -336,7 +336,7 @@ try {
   assert.equal(all.attempts[3].events.at(-1).details.queueCheck, 'ROW_MISSING');
   assert.deepEqual(all.attempts[4].events.at(-1).details, {
     reason: 'QUEUE_CHANGED', queueCheck: 'ROW_BINDING', queueRow: 'MESSAGE', visibleIdentity: 'ALL_MATCH',
-    cellColumn: 'VALUE', cellCheck: 'NAME_COORDINATES',
+    cellColumn: 'TITLE', cellCheck: 'OWNER_PATTERN', ownerPath: 'OUTER', ownerRole: 'CUSTOM',
   });
   for (const stage of ['phase1.begin', 'phase1.scan', 'lookup.results', 'phase1.eligible', 'phase1.dispatch', 'phase1.hold']) {
     assert.ok(all.attempts[4].events.some(e => e.stage === stage), stage);
