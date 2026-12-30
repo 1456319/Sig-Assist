@@ -1,4 +1,4 @@
-import { extractErxContext } from './framework-erx-context.mjs';
+import { extractErxContext, queueRecheckDetails } from './framework-erx-context.mjs';
 import { execFile } from 'node:child_process';
 import { readFile, writeFile, mkdir, access } from 'node:fs/promises';
 import { createHash, randomUUID } from 'node:crypto';
@@ -382,20 +382,26 @@ export function createDesktopSession({ run = runDesktopHelper, now = Date.now } 
         bindings.delete(body.token);
         const q = bound?.queue;
         const held = { ok: false, attempted: false, code: 'QUEUE_CHANGED' };
-        if (!q || !bound.receipt || bound.receipt !== body.receipt || !entryWindow ||
-            !exactSendPon(bound.detected, body.pon) || body.pon !== q.pon ||
-            !q.messageId || !q.sender || body.messageId !== q.messageId || body.sender !== q.sender ||
-            !body.facility || (q.facility && q.facility.toLowerCase() !== body.facility.toLowerCase()) ||
-            body.eligibleNewRx !== true || now() >= bound.queueExpires ||
-            ['pid','started','id','handle'].some(k => !entryWindow[k] || bound.detected.entryWindow?.[k] !== entryWindow[k])) return held;
-        if (!checkDispatch || !(await checkDispatch()) || now() >= bound.queueExpires)
-          return { ...held, code: 'HELPER_CHANGED' };
+        const reject = queueCheck => ({ ...held, queueCheck });
+        if (!q) return reject('SESSION');
+        if (!bound.receipt || bound.receipt !== body.receipt) return reject('RECEIPT');
+        if (!exactSendPon(bound.detected, body.pon) || body.pon !== q.pon) return reject('PON');
+        if (!q.messageId || body.messageId !== q.messageId) return reject('MESSAGE');
+        if (!q.sender || body.sender !== q.sender) return reject('SENDER');
+        if (typeof body.facility !== 'string' || !body.facility.trim() ||
+            (q.facility && q.facility.toLowerCase() !== body.facility.toLowerCase())) return reject('FACILITY');
+        if (body.eligibleNewRx !== true) return reject('ELIGIBILITY');
+        if (now() >= bound.queueExpires) return reject('EXPIRED');
+        if (!entryWindow || ['pid','started','id','handle'].some(k =>
+          !entryWindow[k] || bound.detected.entryWindow?.[k] !== entryWindow[k])) return reject('WINDOW');
+        if (!checkDispatch || !(await checkDispatch())) return { ...held, code: 'HELPER_CHANGED' };
+        if (now() >= bound.queueExpires) return reject('EXPIRED');
         bindings.clear();
         const uncertain = { ok: false, attempted: true, uncertain: true, code: 'CHECK_FRAMEWORK' };
         try {
           const result = await run({ action, entryWindow, queueBinding: q, helperId: body.identity.advancementHelperId });
           if (result?.ok === false && result.attempted === false && !result.uncertain)
-            return { ...held, code: result.code === 'HELPER_CHANGED' ? result.code : held.code };
+            return result.code === 'HELPER_CHANGED' ? { ...held, code: result.code } : { ...held, ...queueRecheckDetails(result) };
           if (result?.ok === true && result.attempted === true && result.verified === true && !result.uncertain &&
               ['patient_selection','patient_orders','product_selection','generic_substitution','biosimilar_substitution','house_stock','directions'].includes(result.page)) {
             const destinationEvidence = result.destinationEvidence === 'source_matched' ? 'source_matched' : 'page_only';

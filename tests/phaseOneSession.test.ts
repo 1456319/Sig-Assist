@@ -124,3 +124,33 @@ it('reports only fixed warning categories on a held automatic scan and creates n
     expect((await desktop('detect', {})).queueWarning).toBeUndefined();
   }
 });
+
+describe('Phase 1 recheck details', () => {
+  it.each([
+    [{ pon: 'other' }, 'PON'], [{ messageId: 'other' }, 'MESSAGE'], [{ sender: 'other' }, 'SENDER'],
+    [{ facility: 'other' }, 'FACILITY'], [{ facility: '  ' }, 'FACILITY'], [{ receipt: 'other' }, 'RECEIPT'],
+  ])('holds on %o and consumes the selection before any native action', async (changes, reason) => {
+    const { desktop, run, advance } = harness();
+    const { token } = await desktop('detect', arm);
+    desktop.noteQuery(token, body.pon, 'query');
+    expect(await advance(token, changes)).toMatchObject({ attempted: false, code: 'QUEUE_CHANGED', queueCheck: reason });
+    expect(await advance(token)).toMatchObject({ attempted: false, queueCheck: 'SESSION' });
+    expect(run).toHaveBeenCalledTimes(1);
+  });
+  it.each(['ROW_LOOKUP', 'FINAL_WARNING', 'private-error', '__proto__'])('filters native %s before responding', async queueCheck => {
+    const { desktop, advance } = harness(async () => ({ ok: false, attempted: false, queueCheck,
+      queueRow: 'MESSAGE', visibleIdentity: 'ALL_MATCH', message: 'private-error', value: 'private-error' }));
+    const { token } = await desktop('detect', arm);
+    desktop.noteQuery(token, body.pon, 'query');
+    const result = await advance(token);
+    expect(result).toEqual({ ok: false, attempted: false, code: 'QUEUE_CHANGED',
+      ...(queueCheck === 'ROW_LOOKUP' ? { queueCheck, queueRow: 'MESSAGE', visibleIdentity: 'ALL_MATCH' }
+        : queueCheck === 'FINAL_WARNING' ? { queueCheck, visibleIdentity: 'ALL_MATCH' } : {}) });
+  });
+  it('keeps timeouts and uncertain responses out of the confirmed no-click path', async () => {
+    const { desktop, advance } = harness(async () => ({ ok: false, attempted: false, uncertain: true, queueCheck: 'ROW_READ' }));
+    const { token } = await desktop('detect', arm);
+    desktop.noteQuery(token, body.pon, 'query');
+    expect(await advance(token)).toEqual({ ok: false, attempted: true, uncertain: true, code: 'CHECK_FRAMEWORK' });
+  });
+});

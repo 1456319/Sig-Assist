@@ -15,3 +15,11 @@ export function extractErxContext(result: {
   entryWindow?: { title?: string };
 }): ErxContext | undefined;
 export function receivedTimeFallbackHold(context: ErxContext | undefined): string | undefined;
+
+export interface QueueRecheckDetails {
+  queueCheck?: string;
+  queueRow?: 'MESSAGE' | 'SENDER' | 'PON';
+  visibleIdentity?: 'ALL_MATCH' | 'NOT_CONFIRMED';
+}
+export function queueRecheckDetails(input: unknown): QueueRecheckDetails;
+export function queueRecheckMessage(input: unknown): string;

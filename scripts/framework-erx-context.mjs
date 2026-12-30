@@ -122,3 +122,69 @@ export function receivedTimeFallbackHold(context) {
   }
   return undefined;
 }
+
+// Shared by the connector, browser status and summary exporter. Reject arbitrary
+// helper text at each boundary. These labels never grant permission to advance.
+const queueChecks = Object.freeze({
+  SESSION: 'The queue session was missing or already used.',
+  RECEIPT: 'The exact lookup receipt could not be verified.',
+  PON: 'The order number did not match the detected queue.',
+  MESSAGE: 'The message ID did not match the detected queue.',
+  SENDER: 'The sender did not match the detected queue.',
+  FACILITY: 'The facility could not be matched to the detected queue.',
+  ELIGIBILITY: 'The request was ineligible for automatic processing.',
+  EXPIRED: 'The queue session expired.',
+  WINDOW: 'The selected Framework window could not be verified.',
+  BINDING_READ: 'The helper could not read the original queue selection.',
+  INITIAL_FOCUS: 'Framework lost focus or became blocked before the recheck.',
+  INITIAL_SCAN: 'The first queue rescan was incomplete.',
+  INITIAL_WARNING: 'A warning or unexpected window blocked the first rescan.',
+  INITIAL_CONFLICT: 'The first rescan found conflicting order details.',
+  GRID_BINDING: 'The original detail grid could not be verified on this page.',
+  GRID_PATTERN: 'The two-column grid could not be read by index.',
+  ROW_RANGE: 'A required row was outside the current grid.',
+  ROW_LOOKUP: 'Framework could not retrieve a required cell by index.',
+  ROW_MISSING: 'Framework returned an empty cell reference.',
+  ROW_BINDING: 'Cell coordinates or grid ownership could not be verified.',
+  ROW_READ: 'The helper could not read the current cell text.',
+  ROW_CONFLICT: 'The visible row and indexed row disagreed.',
+  ROW_IDENTITY: 'A required row label or value did not match the original order.',
+  FINAL_SCAN: 'The final queue rescan was incomplete.',
+  FINAL_WARNING: 'A warning or unexpected window blocked the final rescan.',
+  FINAL_CONFLICT: 'The final rescan found conflicting order details.',
+  FINAL_GRID: 'The original grid could not be confirmed on the final scan.',
+  FINAL_ROWS: 'The final grid rows disagreed with the recheck.',
+  FINAL_REBIND: 'The final queue selection could not be verified.',
+  FOCUS_REQUIRED: 'Framework was blocked or lost focus during final verification.',
+  WINDOW_CHANGED: 'The final Framework window did not match.',
+  QUEUE_LAYOUT: 'The final Work Queue layout could not be verified.',
+  QUEUE_WARNING: 'A warning or unexpected window appeared during final verification.',
+  QUEUE_FOLDER: 'The final Process or Sweep folder could not be verified.',
+  NOT_NEWRX: 'The final message type could not be verified as NewRx.',
+  QUEUE_BUTTONS: 'The final queue buttons could not be verified.',
+  QUEUE_GRID: 'The final detail grid could not be verified.',
+  QUEUE_IDENTITY: 'The final order identifiers could not be verified.',
+  QUEUE_HEADER: 'The final queue header could not be verified.',
+  FACILITY_CHANGED: 'The facility changed between scans.',
+  BINDING_CHANGED: 'The final queue selection differed from the original.',
+  BUTTON_PATTERN: 'Framework no longer exposed the Process Request action.',
+  BUTTON_CAPTION: 'The Process Request caption could not be verified.',
+  BUTTON_STATE: 'Process Request was unavailable or outside the selected window.',
+  RECHECK_TIMEOUT: 'The final queue check exceeded 12 seconds.',
+  FINAL_FOCUS: 'Framework lost focus or became blocked before the click.',
+});
+
+export function queueRecheckDetails(input) {
+  const check = input?.queueCheck;
+  if (typeof check !== 'string' || !Object.hasOwn(queueChecks, check)) return {};
+  const result = { queueCheck: check };
+  if (check.startsWith('ROW_') && ['MESSAGE', 'SENDER', 'PON'].includes(input.queueRow)) result.queueRow = input.queueRow;
+  if (['ALL_MATCH', 'NOT_CONFIRMED'].includes(input.visibleIdentity)) result.visibleIdentity = input.visibleIdentity;
+  return result;
+}
+
+export function queueRecheckMessage(input) {
+  const { queueCheck, queueRow } = queueRecheckDetails(input);
+  if (!queueCheck) return 'The Work Queue could not be verified again.';
+  return queueChecks[queueCheck] + ' [' + queueCheck + (queueRow ? ' / ' + queueRow : '') + ']';
+}

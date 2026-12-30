@@ -1,6 +1,7 @@
 // Build new objects from fixed categories, never redact a serialized copy.
 // UIA names, error strings, grids, URLs, timestamps, IDs and clinical prose
 // can all identify someone. Unknown values must not pass through as keys.
+import { queueRecheckDetails } from '../../../scripts/framework-erx-context.mjs';
 import type { DiagnosticEvent } from '../iguana/types';
 import type { TraceEvent } from './traceLogger';
 import type { DiscrepancyReport } from '../clinical/types';
@@ -54,7 +55,7 @@ const reasons = ['QUEUE_WARNING', 'QUEUE_LAYOUT', 'QUEUE_FOLDER', 'QUEUE_BUTTONS
   'QUEUE_NOT_ARMED', 'PON_UNAVAILABLE', 'ORDER_INELIGIBLE', 'ORDER_NOT_UNIQUE', 'DETECTION_EXPIRED',
   'NO_LOOKUP_RECEIPT', 'LOG_LIMIT_REACHED', 'MALFORMED_MESSAGE', 'CANCEL_NOTICE_RECEIVED', 'DOCUTRACK_EDC_WARNING',
   'TRANSLATION_UNAVAILABLE', 'LOOKUP_FAILED', 'CHECK_FRAMEWORK', 'BUILD_MISMATCH', 'IDENTITY_CHANGED',
-  'IDENTITY_UNAVAILABLE', 'IDENTITY_MISMATCH', 'INVALID_ORIGIN'];
+  'IDENTITY_UNAVAILABLE', 'IDENTITY_MISMATCH', 'INVALID_ORIGIN', 'BUSY', 'HELPER_CHANGED'];
 const warnings = ['EPCS_WARNING', 'HL7_WARNING', 'DIALOG', 'NESTED_WINDOW', 'CHECK_FAILED'];
 const pages = ['patient_selection', 'patient_orders', 'product_selection', 'generic_substitution',
   'biosimilar_substitution', 'house_stock', 'directions'];
@@ -64,7 +65,8 @@ export function connectorSummary(events: DiagnosticEvent[], dropped: number, unr
   return { ...header('connector'), latestFullAutoScan, droppedEvents: count(dropped), summary: { unreadableMessages: count(unreadable) },
     events: events.map(e => {
       const d = obj(e.details);
-      const details = { reason: d.reason || d.code ? known(d.reason ?? d.code, reasons) : undefined,
+      const details = { ...(e.stage === 'phase1.hold' ? queueRecheckDetails(d) : {}),
+        reason: d.reason || d.code ? known(d.reason ?? d.code, reasons) : undefined,
         warning: d.warning ? known(d.warning, warnings) : undefined, page: d.page ? known(d.page, pages) : undefined,
         destinationEvidence: d.destinationEvidence ? known(d.destinationEvidence, ['source_matched', 'page_only']) : undefined,
         requests: count(d.requests), cappedPages: count(d.cappedPages), overlaps: count(d.overlaps),

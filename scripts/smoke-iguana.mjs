@@ -233,6 +233,7 @@ try {
   const operations = [];
   let showDirections = false;
   let showWarning = false;
+  let missingRow = false;
   const queueBinding = { pon: 'SYN-ONCE', messageId: 'SYNTHETIC-MESSAGE', sender: 'DEMO-SENDER', facility: 'DEMO-SITE' };
   const phaseDesktop = createDesktopSession({ run: async input => {
     operations.push(input.action);
@@ -250,6 +251,8 @@ try {
     assert.equal(input.action, 'process-request');
     assert.equal(input.queueBinding, queueBinding);
     assert.equal(input.helperId, 'fixture-artifact');
+    if (missingRow) return { ok: false, attempted: false, code: 'QUEUE_CHANGED', queueCheck: 'ROW_MISSING',
+      queueRow: 'SENDER', visibleIdentity: 'ALL_MATCH', actualValue: 'PRIVATE-VALUE' };
     if (showDirections) return { ok: true, verified: true, attempted: true, page: 'directions',
       destinationEvidence: 'source_matched', destinationPage: 'private-page', destinationGrid: 'private-grid',
       fields: { sig: { id: 'private-sig', window: 'fixture', handle: 101, pid: 2, started: '100', manual: false,
@@ -299,6 +302,19 @@ try {
   assert.equal(held.latestFullAutoScan.windows[0].tree[0].type, 'ControlType.Window');
   assert.doesNotMatch(JSON.stringify(held), /PRIVATE-|SYN-ONCE|DEMO-|SYNTHETIC/i);
   assert.deepEqual(operations.slice(6), ['queue-window', 'query']);
+  assert.deepEqual(errors, []);
+  showWarning = false;
+  missingRow = true;
+  await trigger.click();
+  await once.getByRole('status').filter({ hasText: /ROW_MISSING \/ SENDER.*No click was attempted/ }).first().waitFor();
+  const missingDownload = once.waitForEvent('download');
+  await once.getByRole('button', { name: 'Export connector diagnostics', exact: true }).click();
+  const missing = JSON.parse(await readFile(await (await missingDownload).path(), 'utf8'));
+  assert.deepEqual(missing.events.filter(e => e.stage === 'phase1.hold').at(-1).details, {
+    reason: 'QUEUE_CHANGED', queueCheck: 'ROW_MISSING', queueRow: 'SENDER', visibleIdentity: 'ALL_MATCH',
+  });
+  assert.doesNotMatch(JSON.stringify(missing), /PRIVATE-|SYN-ONCE|DEMO-|SYNTHETIC/i);
+  assert.deepEqual(operations.slice(8), ['queue-window', 'query', 'process-request']);
   assert.deepEqual(errors, []);
   await once.close();
   console.log('Phase 1 packaged connector passed: focused selection, current lookup, single transition and replay hold.');

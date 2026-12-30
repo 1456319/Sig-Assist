@@ -216,6 +216,15 @@ describe('Phase 1 intent and changes during verification', () => {
     return fetcher;
   }
   function run() { fireEvent.click(screen.getByRole('button', { name: 'Full Auto' })); }
+  it('reports the failed recheck without claiming a changed order or repeating dispatch', async () => {
+    const fetcher = start({ process: Promise.resolve(json({ ok: false, attempted: false, code: 'QUEUE_CHANGED',
+      queueCheck: 'ROW_BINDING', queueRow: 'MESSAGE', visibleIdentity: 'ALL_MATCH' })) });
+    run();
+    await screen.findByText(/Cell coordinates or grid ownership.*ROW_BINDING \/ MESSAGE.*No click was attempted/i, { selector: '[role="status"]' });
+    expect(fetcher.mock.calls.filter(([url]) => url === advance)).toHaveLength(1);
+    expect(screen.queryByText(/Work Queue changed before clicking/)).toBeNull();
+  });
+
   it('never arms Process Request through Choose entry window', async () => {
     const fetcher = start();
     fireEvent.click(screen.getByRole('button', { name: 'Choose entry window' }));
