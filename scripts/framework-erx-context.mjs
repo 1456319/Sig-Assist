@@ -180,7 +180,8 @@ export function queueRecheckDetails(input) {
   const result = { queueCheck: check };
   if (check === 'ROW_BINDING') {
     if (['TITLE', 'VALUE'].includes(input.cellColumn)) result.cellColumn = input.cellColumn;
-    if (['PATTERN_READ', 'COORDINATES', 'CONTAINING_GRID', 'NAME_FORMAT', 'NAME_COORDINATES',
+    if (['PATTERN_READ', 'COORDINATES', 'CONTAINING_GRID', 'OWNER_READ', 'OWNER_ID',
+      'OWNER_MISMATCH', 'OWNER_MISSING', 'OWNER_RECHECK', 'OWNER_NESTED', 'NAME_FORMAT', 'NAME_COORDINATES',
       'PROCESS', 'PROTECTED_OR_TRIAGE', 'ANCESTRY', 'GRID_STATE'].includes(input.cellCheck)) result.cellCheck = input.cellCheck;
   }
   if (check.startsWith('ROW_') && ['MESSAGE', 'SENDER', 'PON'].includes(input.queueRow)) result.queueRow = input.queueRow;

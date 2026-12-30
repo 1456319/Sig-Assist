@@ -1056,7 +1056,9 @@ public static class FrameworkDesktop {
     }
     // Distinguish inaccessible metadata from contradictory evidence. Never
     // forward cell text, grid IDs, process IDs, names or exception messages.
-    static bool BoundCell(AutomationElement cell, string grid, int row, int column, EntryWindow entry, QueueRecheck held) {
+    static bool BoundCell(AutomationElement cell, string grid, GridPattern source, int row, int column, EntryWindow entry, QueueRecheck held) {
+        bool missingOwner = false;
+        var indexed = cell;
         held.cellColumn = column == 0 ? "TITLE" : "VALUE";
         held.cellCheck = "PATTERN_READ";
         object item;
@@ -1064,8 +1066,26 @@ public static class FrameworkDesktop {
             held.cellCheck = "COORDINATES";
             var p = ((GridItemPattern)item).Current;
             if (p.Row != row || p.Column != column) return false;
-            held.cellCheck = "CONTAINING_GRID";
-            if (Id(p.ContainingGrid) != grid) return false;
+            // Distinguish an omitted provider property from a conflicting owner.
+            // A read exception, stale reference or different grid always stops.
+            held.cellCheck = "OWNER_READ";
+            var owner = p.ContainingGrid;
+            missingOwner = owner == null;
+            if (!missingOwner) {
+                held.cellCheck = "OWNER_ID";
+                var ownerId = Id(owner);
+                held.cellCheck = "OWNER_MISMATCH";
+                if (ownerId != grid) return false;
+            } else {
+                // The selected grid must independently prove this exact visible
+                // cell. Never substitute visible text for an indexed read.
+                held.cellCheck = "OWNER_MISSING";
+                if (held.visibleIdentity != "ALL_MATCH" || cell.Current.IsOffscreen ||
+                    !cell.Current.IsEnabled || p.RowSpan != 1 || p.ColumnSpan != 1) return false;
+                var name = GridCellName.Match(cell.Current.Name ?? "");
+                if (name.Success && (name.Groups[1].Value != row.ToString() ||
+                    name.Groups[2].Value != column.ToString())) return false;
+            }
         } else {
             held.cellCheck = "NAME_FORMAT";
             var match = GridCellName.Match(cell.Current.Name ?? "");
@@ -1083,8 +1103,30 @@ public static class FrameworkDesktop {
             if (Id(cell) == grid) {
                 held.cellCheck = "GRID_STATE";
                 if (current.IsOffscreen || !current.IsEnabled) return false;
+                if (missingOwner) {
+                    held.cellCheck = "OWNER_RECHECK";
+                    if (depth == 0 || current.ControlType != ControlType.DataGrid ||
+                        current.AutomationId != "ERxGrid") return false;
+                    // Reacquire through the same grid after walking the raw
+                    // parent chain. Reject recycling, even with identical text.
+                    var again = source.GetItem(row, column);
+                    if (again == null || !Automation.Compare(indexed, again)) return false;
+                    var check = ((GridItemPattern)again.GetCurrentPattern(GridItemPattern.Pattern)).Current;
+                    if (check.Row != row || check.Column != column || check.RowSpan != 1 || check.ColumnSpan != 1 ||
+                        again.Current.IsOffscreen || !again.Current.IsEnabled || again.Current.IsPassword ||
+                        again.Current.ProcessId != entry.pid) return false;
+                    var secondOwner = check.ContainingGrid;
+                    if (secondOwner != null && Id(secondOwner) != grid) return false;
+                }
                 held.cellCheck = held.cellColumn = null;
                 return true;
+            }
+            if (missingOwner) {
+                held.cellCheck = "OWNER_NESTED";
+                if (current.ControlType == ControlType.DataGrid || current.ControlType == ControlType.Table ||
+                    Object.Equals(cell.GetCurrentPropertyValue(AutomationElement.IsGridPatternAvailableProperty), true))
+                    return false;
+                held.cellCheck = "ANCESTRY";
             }
             cell = TreeWalker.RawViewWalker.GetParent(cell);
         }
@@ -1122,7 +1164,7 @@ public static class FrameworkDesktop {
             var value = grid.GetItem(index, 1);
             if (title == null || value == null) { held.queueCheck = "ROW_MISSING"; return false; }
             held.queueCheck = "ROW_BINDING";
-            if (!BoundCell(title, bound.grid, index, 0, entry, held) || !BoundCell(value, bound.grid, index, 1, entry, held)) return false;
+            if (!BoundCell(title, bound.grid, grid, index, 0, entry, held) || !BoundCell(value, bound.grid, grid, index, 1, entry, held)) return false;
             held.queueCheck = "ROW_READ";
             string label = CellText(title), content = CellText(value);
             held.queueCheck = "ROW_CONFLICT";
