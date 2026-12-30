@@ -44,7 +44,7 @@ index 421a2d4..5cd12e3 100644
    visibleIdentity?: 'ALL_MATCH' | 'NOT_CONFIRMED';
  }
 diff --git a/scripts/framework-erx-context.mjs b/scripts/framework-erx-context.mjs
-index ea28b63..05660ae 100644
+index ea28b63..abb81ee 100644
 --- a/scripts/framework-erx-context.mjs
 +++ b/scripts/framework-erx-context.mjs
 @@ -180,7 +180,10 @@ export function queueRecheckDetails(input) {
@@ -53,14 +53,14 @@ index ea28b63..05660ae 100644
      if (['TITLE', 'VALUE'].includes(input.cellColumn)) result.cellColumn = input.cellColumn;
 -    if (['PATTERN_READ', 'COORDINATES', 'CONTAINING_GRID', 'OWNER_READ', 'OWNER_ID',
 +    if (['OUTER', 'INNER', 'SELF', 'SEPARATE', 'NO_TARGET', 'EXTRA_GRID', 'NO_PAGE'].includes(input.ownerPath)) result.ownerPath = input.ownerPath;
-+    if (['GRID', 'TABLE', 'ITEM', 'CUSTOM', 'PANE', 'OTHER'].includes(input.ownerRole)) result.ownerRole = input.ownerRole;
++    if (['ERX_GRID', 'ERX_TABLE_VIEW', 'ERX_GRID_VIEW', 'GRID', 'TABLE', 'ITEM', 'CUSTOM', 'PANE', 'OTHER'].includes(input.ownerRole)) result.ownerRole = input.ownerRole;
 +    if (['OWNER_STATE', 'OWNER_PATH', 'OWNER_SET', 'OWNER_PATTERN', 'OWNER_SHAPE', 'OWNER_CELL', 'OWNER_REPEAT',
 +      'PATTERN_READ', 'COORDINATES', 'CONTAINING_GRID', 'OWNER_READ', 'OWNER_ID',
        'OWNER_MISMATCH', 'OWNER_MISSING', 'OWNER_RECHECK', 'OWNER_NESTED', 'NAME_FORMAT', 'NAME_COORDINATES',
        'PROCESS', 'PROTECTED_OR_TRIAGE', 'ANCESTRY', 'GRID_STATE'].includes(input.cellCheck)) result.cellCheck = input.cellCheck;
    }
 diff --git a/scripts/smoke-framework-grid.mjs b/scripts/smoke-framework-grid.mjs
-index 736844a..c474875 100644
+index 736844a..cd68539 100644
 --- a/scripts/smoke-framework-grid.mjs
 +++ b/scripts/smoke-framework-grid.mjs
 @@ -65,7 +65,7 @@ try {
@@ -93,7 +93,7 @@ index 736844a..c474875 100644
 +          mode === 'phase-owner-no-pattern' ? 'OWNER_PATTERN' : 'OWNER_CELL', JSON.stringify(blocked));
 +        if (mode !== 'phase-owner-mixed') {
 +          assert.equal(blocked.ownerPath, 'OUTER');
-+          assert.equal(blocked.ownerRole, 'CUSTOM');
++          assert.equal(blocked.ownerRole, 'ERX_GRID_VIEW');
 +          assert.equal(blocked.queueRow, mode === 'phase-owner-no-pattern' ? 'MESSAGE' : 'PON');
 +        }
 +        assert.doesNotMatch(JSON.stringify(blocked), /SYN-MESSAGE|SYN-SENDER|SYNTHETIC-OPEN|SyntheticHost/);
@@ -152,21 +152,41 @@ index 35b7b4f..fbaf21c 100644
    for (const stage of ['phase1.begin', 'phase1.scan', 'lookup.results', 'phase1.eligible', 'phase1.dispatch', 'phase1.hold']) {
      assert.ok(all.attempts[4].events.some(e => e.stage === stage), stage);
 diff --git a/src/lib/diagnostics/shareable.ts b/src/lib/diagnostics/shareable.ts
-index a58e752..442952e 100644
+index a58e752..606dd40 100644
 --- a/src/lib/diagnostics/shareable.ts
 +++ b/src/lib/diagnostics/shareable.ts
-@@ -80,7 +80,9 @@ function projectEvent(e: DiagnosticEvent, start: number) {
+@@ -69,6 +69,13 @@ const warnings = ['EPCS_WARNING', 'HL7_WARNING', 'DIALOG', 'NESTED_WINDOW', 'CHE
+ const pages = ['patient_selection', 'patient_orders', 'product_selection', 'generic_substitution',
+   'biosimilar_substitution', 'house_stock', 'directions'];
+ 
++// Only accept timestamps shaped like the connector's ISO clock. Date.parse
++// alone can also interpret unrelated strings with digits as dates.
++function eventTime(timestamp?: string) {
++  return typeof timestamp === 'string' && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$/.test(timestamp)
++    ? Date.parse(timestamp) : NaN;
++}
++
+ function projectEvent(e: DiagnosticEvent, start: number) {
+   const d = obj(e.details);
+   const details = { ...(e.stage === 'phase1.hold' ? queueRecheckDetails(d) : {}),
+@@ -80,12 +87,14 @@ function projectEvent(e: DiagnosticEvent, start: number) {
      otherHolds: count(d.otherHolds), duplicates: count(d.duplicates), upstreamMs: count(d.upstreamMs),
      queueReady: typeof d.queueReady === 'boolean' ? d.queueReady : undefined,
      candidates: count(d.candidates), status: count(d.status), saturated: typeof d.saturated === 'boolean' ? d.saturated : undefined };
 -  return { elapsedMs: count(Date.parse(e.timestamp) - start), stage: known(e.stage, stages),
 +  // Relative durations can exceed the general counter limit in a long session.
-+  const elapsed = Date.parse(e.timestamp) - start;
-+  return { elapsedMs: Number.isSafeInteger(elapsed) && elapsed >= 0 ? elapsed : undefined, stage: known(e.stage, stages),
++  const elapsed = eventTime(e.timestamp) - start;
++  return { elapsedMs: Number.isSafeInteger(elapsed) && elapsed >= 0 && elapsed <= 7 * 86400000 ? elapsed : undefined, stage: known(e.stage, stages),
      level: known(e.level, ['info', 'debug', 'warn', 'error']), details };
  }
  
-@@ -119,6 +121,7 @@ const retainedStages = new Set(['phase1.begin', 'phase1.scan', 'phase1.eligible'
+ export function connectorSummary(events: DiagnosticEvent[], dropped: number, unreadable?: number, latestFullAutoScan?: ReturnType<typeof desktopSummary>) {
+-  const start = Date.parse(events[0]?.timestamp);
++  const start = eventTime(events[0]?.timestamp);
+   return { ...header('connector'), latestFullAutoScan, droppedEvents: count(dropped), summary: { unreadableMessages: count(unreadable) },
+     events: events.map(e => projectEvent(e, start)) };
+ }
+@@ -119,6 +128,7 @@ const retainedStages = new Set(['phase1.begin', 'phase1.scan', 'phase1.eligible'
  // High-volume lookups can evict their own start before the helper returns.
  export class FullAutoLogs {
    private attempts: Attempt[] = [];
@@ -174,9 +194,12 @@ index a58e752..442952e 100644
    private total = 0;
    private started = 0;
    private collecting = false;
-@@ -133,7 +136,11 @@ export class FullAutoLogs {
+@@ -131,9 +141,13 @@ export class FullAutoLogs {
+     const { stage } = event;
+     if (!retainedStages.has(stage)) return;
      if (stage === 'phase1.begin') {
-       this.started = Date.parse(event.timestamp);
+-      this.started = Date.parse(event.timestamp);
++      this.started = eventTime(event.timestamp);
        this.attempts.push({ number: ++this.total, events: [] });
 -      if (this.attempts.length > 10) this.attempts.shift();
 +      if (this.attempts.length > 10) {
@@ -187,7 +210,7 @@ index a58e752..442952e 100644
        this.collecting = true;
      }
      const attempt = this.attempts[this.attempts.length - 1];
-@@ -163,6 +170,7 @@ export class FullAutoLogs {
+@@ -163,6 +177,7 @@ export class FullAutoLogs {
  
    bundle(events: DiagnosticEvent[], dropped: number, traces: TraceEvent[], unreadable?: number) {
      return { ...header('full-auto'), attemptCount: this.total, olderAttemptsDropped: this.total - this.attempts.length,
@@ -196,7 +219,7 @@ index a58e752..442952e 100644
        connector: connectorSummary(events, dropped, unreadable), trace: traceSummary(traces) };
    }
 diff --git a/tests/fixtures/FrameworkGridFixture.cs b/tests/fixtures/FrameworkGridFixture.cs
-index bfabd65..0d88552 100644
+index bfabd65..6380593 100644
 --- a/tests/fixtures/FrameworkGridFixture.cs
 +++ b/tests/fixtures/FrameworkGridFixture.cs
 @@ -22,7 +22,29 @@ public class ViewPeer : FrameworkElementAutomationPeer {
@@ -240,19 +263,20 @@ index bfabd65..0d88552 100644
              if (grid.OwnerMode == "phase-owner-match") return ProviderFromPeer(grid.Peer);
              // A contradictory provider points back to the cell rather than
              // the grid. Raw ancestry and all three visible rows still match.
-@@ -317,6 +343,10 @@ public static class Fixture {
+@@ -317,6 +343,11 @@ public static class Fixture {
                      grid.Pon = "SYNTHETIC-NEXT"; grid.Peer.Refresh(); timer.Stop();
                      File.WriteAllText(Path.Combine(folder, "next-ready"), "ready");
                  }; timer.Start();
 +            } else if (mode == "phase-owner-wrapper" || mode == "phase-owner-wrong-cell" ||
 +                mode == "phase-owner-no-pattern" || mode == "phase-owner-mixed") {
 +                grid.Host = new GridHost { Inner = grid, ProviderClass = "SyntheticHost" };
++                AutomationProperties.SetAutomationId(grid.Host, "ERxGridView");
 +                page.Children.Add(grid.Host); grid.Host.Children.Add(grid);
              } else page.Children.Add(grid);
              page.Children.Add(TextField("SIG", "OLD OPEN SIG"));
              var stale = new View { ProviderClass = "ERxWorkQueueDirectionsView", HiddenPage = true };
 diff --git a/tests/fullAutoLogs.test.ts b/tests/fullAutoLogs.test.ts
-index a5aaef2..a5d14a0 100644
+index a5aaef2..0abb937 100644
 --- a/tests/fullAutoLogs.test.ts
 +++ b/tests/fullAutoLogs.test.ts
 @@ -50,16 +50,39 @@ describe('Full Auto diagnostic bundle', () => {
@@ -263,7 +287,7 @@ index a5aaef2..a5d14a0 100644
 +    const logs = new FullAutoLogs();
 +    const first = event('phase1.begin');
 +    const hold = event('phase1.hold', { queueCheck: 'ROW_BINDING', cellCheck: 'OWNER_CELL',
-+      ownerRole: 'CUSTOM', ownerPath: 'OUTER', ownerId: privateText }, 3600001);
++      ownerRole: 'ERX_TABLE_VIEW', ownerPath: 'OUTER', ownerId: privateText }, 3600001);
 +    for (let i = 0; i < 102; i++) {
 +      logs.record(first);
 +      logs.scan(true, evidence);
@@ -275,7 +299,7 @@ index a5aaef2..a5d14a0 100644
 +    expect(result.earlierAttempts[0].number).toBe(3);
 +    expect(result.earlierAttempts[0]).not.toHaveProperty('scan');
 +    expect(result.earlierAttempts[0].events[1]).toMatchObject({ elapsedMs: 3600001,
-+      details: { cellCheck: 'OWNER_CELL', ownerRole: 'CUSTOM', ownerPath: 'OUTER' } });
++      details: { cellCheck: 'OWNER_CELL', ownerRole: 'ERX_TABLE_VIEW', ownerPath: 'OUTER' } });
 +    expect(result.connector.events[1].elapsedMs).toBe(3600001);
 +    expect(JSON.stringify(result)).not.toContain(privateText);
 +  });
@@ -297,10 +321,10 @@ index a5aaef2..a5d14a0 100644
      expect(result.attempts[0].number).toBe(3);
      expect(result.attempts[9].scan).toBeUndefined();
 diff --git a/windows/FrameworkDesktop.cs b/windows/FrameworkDesktop.cs
-index fecd306..be61a52 100644
+index fecd306..2d67028 100644
 --- a/windows/FrameworkDesktop.cs
 +++ b/windows/FrameworkDesktop.cs
-@@ -1056,7 +1056,77 @@ public static class FrameworkDesktop {
+@@ -1056,7 +1056,80 @@ public static class FrameworkDesktop {
      }
      // Distinguish inaccessible metadata from contradictory evidence. Never
      // forward cell text, grid IDs, process IDs, names or exception messages.
@@ -320,7 +344,10 @@ index fecd306..be61a52 100644
 +        held.cellCheck = "OWNER_STATE";
 +        var state = owner.Current;
 +        var type = state.ControlType;
-+        held.ownerRole = type == ControlType.DataGrid ? "GRID" : type == ControlType.Table ? "TABLE" :
++        // Map only known Framework control IDs from the Work Queue XAML.
++        held.ownerRole = state.AutomationId == "ERxTableView" ? "ERX_TABLE_VIEW" :
++            state.AutomationId == "ERxGrid" ? "ERX_GRID" : state.AutomationId == "ERxGridView" ? "ERX_GRID_VIEW" :
++            type == ControlType.DataGrid ? "GRID" : type == ControlType.Table ? "TABLE" :
 +            type == ControlType.DataItem ? "ITEM" : type == ControlType.Custom ? "CUSTOM" :
 +            type == ControlType.Pane ? "PANE" : "OTHER";
 +        if (state.ProcessId != entry.pid || state.IsPassword || state.ClassName == "ERxTriageManagerView" ||
@@ -379,7 +406,7 @@ index fecd306..be61a52 100644
          bool missingOwner = false;
          var indexed = cell;
          held.cellColumn = column == 0 ? "TITLE" : "VALUE";
-@@ -1067,7 +1137,7 @@ public static class FrameworkDesktop {
+@@ -1067,7 +1140,7 @@ public static class FrameworkDesktop {
              var p = ((GridItemPattern)item).Current;
              if (p.Row != row || p.Column != column) return false;
              // Distinguish an omitted provider property from a conflicting owner.
@@ -388,7 +415,7 @@ index fecd306..be61a52 100644
              held.cellCheck = "OWNER_READ";
              var owner = p.ContainingGrid;
              missingOwner = owner == null;
-@@ -1075,7 +1145,10 @@ public static class FrameworkDesktop {
+@@ -1075,7 +1148,10 @@ public static class FrameworkDesktop {
                  held.cellCheck = "OWNER_ID";
                  var ownerId = Id(owner);
                  held.cellCheck = "OWNER_MISMATCH";
@@ -400,7 +427,7 @@ index fecd306..be61a52 100644
              } else {
                  // The selected grid must independently prove this exact visible
                  // cell. Never substitute visible text for an indexed read.
-@@ -1136,7 +1209,7 @@ public static class FrameworkDesktop {
+@@ -1136,7 +1212,7 @@ public static class FrameworkDesktop {
      // call so a provider exception identifies the operation without its text.
      sealed class QueueRecheck {
          public bool ok = false, attempted = false, uncertain = false;
@@ -409,7 +436,7 @@ index fecd306..be61a52 100644
      }
      static bool FreshQueueRows(WindowInfo window, QueueBinding bound, EntryWindow entry, QueueRecheck held) {
          held.queueCheck = "GRID_BINDING";
-@@ -1155,6 +1228,7 @@ public static class FrameworkDesktop {
+@@ -1155,6 +1231,7 @@ public static class FrameworkDesktop {
              info.rows.Any(r => r.index == bound.senderRow && Trim(r.title) == "Sender ID" && Trim(r.value) == bound.sender) &&
              info.rows.Any(r => r.index == bound.ponRow && PonTitle(r.title) && Trim(r.value) == bound.pon)
              ? "ALL_MATCH" : "NOT_CONFIRMED";
@@ -417,7 +444,7 @@ index fecd306..be61a52 100644
          foreach (int index in new[] { bound.messageRow, bound.senderRow, bound.ponRow }) {
              held.queueRow = index == bound.messageRow ? "MESSAGE" : index == bound.senderRow ? "SENDER" : "PON";
              held.queueCheck = "ROW_RANGE";
-@@ -1164,7 +1238,8 @@ public static class FrameworkDesktop {
+@@ -1164,7 +1241,8 @@ public static class FrameworkDesktop {
              var value = grid.GetItem(index, 1);
              if (title == null || value == null) { held.queueCheck = "ROW_MISSING"; return false; }
              held.queueCheck = "ROW_BINDING";
@@ -427,7 +454,7 @@ index fecd306..be61a52 100644
              held.queueCheck = "ROW_READ";
              string label = CellText(title), content = CellText(value);
              held.queueCheck = "ROW_CONFLICT";
-@@ -1176,6 +1251,9 @@ public static class FrameworkDesktop {
+@@ -1176,6 +1254,9 @@ public static class FrameworkDesktop {
                  index == bound.ponRow && (!PonTitle(label) || content != bound.pon)) return false;
          }
          held.queueRow = null;
