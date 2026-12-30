@@ -220,7 +220,7 @@ describe('Phase 1 intent and changes during verification', () => {
     const fetcher = start({ process: Promise.resolve(json({ ok: false, attempted: false, code: 'QUEUE_CHANGED',
       queueCheck: 'ROW_BINDING', queueRow: 'MESSAGE', visibleIdentity: 'ALL_MATCH' })) });
     run();
-    await screen.findByText(/Cell coordinates or grid ownership.*ROW_BINDING \/ MESSAGE.*No click was attempted/i);
+    await screen.findByText(/Cell coordinates or grid ownership.*ROW_BINDING \/ MESSAGE.*No click was attempted/i, { selector: '[role="status"]' });
     expect(fetcher.mock.calls.filter(([url]) => url === advance)).toHaveLength(1);
     expect(screen.queryByText(/Work Queue changed before clicking/)).toBeNull();
   });
