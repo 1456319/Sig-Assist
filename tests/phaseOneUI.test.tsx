@@ -43,7 +43,7 @@ beforeEach(() => { localStorage.clear(); });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
 describe('Phase 1 Auto Process E-Rx UI and automatic holds', () => {
-  it('advances once after armed detect, exact Iguana lookup, translation, and identity preflight', async () => {
+  it('advances once after armed detect, exact Iguana lookup and identity preflight', async () => {
     const pon = 'SYN-PHASE1-OK';
     const fetcher = vi.fn<(url: string, init?: RequestInit) => Promise<Response>>().mockImplementation(async url => {
       if (url.endsWith('/detect')) {
@@ -298,8 +298,21 @@ describe('Phase 1 intent and changes during verification', () => {
     expect(screen.getByText(/CHECK_FRAMEWORK/, { selector: '[role="status"]' })).toBeTruthy();
     expect(screen.queryByRole('switch', { name: /Auto Process/ })).toBeNull();
   });
+  it('advances once with a flagged draft and keeps the warning and approval controls in SIG review', async () => {
+    const payload = newRx({ pon, directions: 'Inhale 2 ml via nebulizer twice daily' })
+      .replace('Example 0.5 MG Tablet', 'EXAMPLE NEB SOLUTION')
+      .replace(/<Instruction>.*?<\/Instruction>/, '');
+    const fetcher = start({ payload });
+    run();
+    await screen.findByText(/Phase 1 complete:.*Patient Selection/, { selector: '[role="status"]' });
+    expect(fetcher.mock.calls.filter(([url]) => url === advance)).toHaveLength(1);
+    expect(screen.getByText(/One or more abnormalities were identified/i)).toBeTruthy();
+    expect((screen.getByLabelText(/Final SIG · editable/) as HTMLTextAreaElement).value).toMatch(/^1V/i);
+    expect((screen.getByRole('button', { name: 'Copy reviewed SIG' }) as HTMLButtonElement).disabled).toBe(true);
+    expect(fetcher.mock.calls.some(([url]) => url.endsWith('/send'))).toBe(false);
+  });
+
   it.each([
-    ['unverified nebulizer vial', newRx({ pon, directions: 'Inhale 2 ml via nebulizer twice daily' }).replace('Example 0.5 MG Tablet', 'EXAMPLE NEB SOLUTION').replace(/<Instruction>.*?<\/Instruction>/, '')],
     ['controlled drug', newRx({ pon }).replace('Example 0.5 MG Tablet', 'Oxycodone5MG Tablet')],
     ['schedule evidence', newRx({ pon }).replace('</DrugCoded>', '<DEASchedule>2</DEASchedule></DrugCoded>')],
     ['two patient IDs', newRx({ pon }).replace('<SocialSecurity>', '<MedicalRecordIdentificationNumberEHR>OTHER</MedicalRecordIdentificationNumberEHR><SocialSecurity>')],

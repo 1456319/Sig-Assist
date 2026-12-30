@@ -235,6 +235,7 @@ try {
   let showWarning = false;
   let missingRow = false;
   let wrongBinding = false;
+  let flaggedDraft = false;
   const queueBinding = { pon: 'SYN-ONCE', messageId: 'SYNTHETIC-MESSAGE', sender: 'DEMO-SENDER', facility: 'DEMO-SITE' };
   const phaseDesktop = createDesktopSession({ run: async input => {
     operations.push(input.action);
@@ -268,7 +269,12 @@ try {
       if (url.pathname === '/login.html') return new Response('<form><input name="username"><input name="password"></form>');
       assert.equal(url.searchParams.get('filter'), queueBinding.pon);
       operations.push('query');
-      return new Response(attributeExport([{ payload: newRx({ pon: queueBinding.pon, id: queueBinding.messageId }), channel: siteProfile.channel }]));
+      const source = { pon: queueBinding.pon, id: queueBinding.messageId };
+      const payload = flaggedDraft
+        ? newRx({ ...source, directions: 'Inhale 2 ml via nebulizer twice daily' })
+          .replace('Example 0.5 MG Tablet', 'EXAMPLE NEB SOLUTION').replace(/<Instruction>.*?<\/Instruction>/, '')
+        : newRx(source);
+      return new Response(attributeExport([{ payload, channel: siteProfile.channel }]));
     } }));
   const once = await browser.newPage();
   once.on('pageerror', error => errors.push(error.message));
@@ -347,6 +353,22 @@ try {
   assert.doesNotMatch(JSON.stringify(all), /PRIVATE-|SYN-ONCE|DEMO-|SYNTHETIC|fixture-artifact|ALIAS/i);
   assert.deepEqual(operations, beforeExport);
   assert.deepEqual(errors, []);
+  // Keep a genuine translation warning through a verified Directions handoff.
+  // It must not block or repeat navigation, approve the draft or cause a send.
+  missingRow = false;
+  wrongBinding = false;
+  flaggedDraft = true;
+  queueBinding.pon = 'SYN-FLAGGED';
+  queueBinding.messageId = 'SYN-FLAGGED-MESSAGE';
+  const offset = operations.length;
+  await trigger.click();
+  await once.getByRole('status').filter({ hasText: /Phase 1 complete:.*Directions/ }).first().waitFor();
+  await once.getByText(/One or more abnormalities were identified/i).first().waitFor();
+  assert.match(await once.getByLabel('Final SIG · editable, uppercase').inputValue(), /^1V/i);
+  assert.equal(await once.getByRole('button', { name: 'Send approved SIG to Framework' }).isDisabled(), true);
+  assert.deepEqual(operations.slice(offset), ['queue-window', 'query', 'process-request']);
+  assert.deepEqual(errors, []);
+  console.log('Flagged draft passed: one transition, visible review warning, no approval or send.');
   await once.close();
   console.log('Phase 1 packaged connector passed: focused selection, current lookup, single transition and replay hold.');
 

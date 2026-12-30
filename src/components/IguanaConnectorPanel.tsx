@@ -294,17 +294,6 @@ export function IguanaConnectorPanel({ onSelect, searchQuery, onSearchChange, on
           orders: latestOrders.current,
           candidateIds: intake.candidateIds,
           edcs: latestEdcs.current,
-          translate: order => translateClinicalSig({
-            id: order.id,
-            pon: order.pon,
-            drugName: order.drug,
-            rawProse: order.directions,
-            defaultSigTemplate: order.defaultSig,
-            primaryDiagnosisDescription: order.iguana?.primaryDiagnosisDescription,
-            structuredSig: order.iguana?.structuredSig,
-            sourceFormat: 'ncpdp_xml',
-            traceId: `PHASE1_${order.iguana?.messageId ?? order.pon}`,
-          }, { exclusions }),
         });
         const evaluation = evaluate();
         if (!evaluation.eligible) {
@@ -379,7 +368,7 @@ export function IguanaConnectorPanel({ onSelect, searchQuery, onSearchChange, on
             else select.current(evaluation.order.id);
             const evidence = !matched ? 'Only the screen was confirmed. Verify the order in Framework.'
               : mapped ? 'Source matched. Review the detected Directions fields before sending.' : 'Source matched.';
-            setPhaseOneStatus(`Phase 1 complete: Process Request invoked once; Framework advanced to ${destination}. ${evidence} Stopped for technician review.`);
+            setPhaseOneStatus(`Phase 1 complete: Process Request invoked once; Framework advanced to ${destination}. ${evidence} The SIG draft is available for review.`);
           } else if (advance.uncertain || advance.attempted !== false || advance.ok) {
             const message = 'Phase 1 uncertain (CHECK_FRAMEWORK): Process Request may have been invoked. Inspect Framework before taking any action; Sig-Assist will not retry.';
             diagnostics.emit('error', 'phase1.uncertain', message, { code: advance.code });
@@ -410,7 +399,7 @@ export function IguanaConnectorPanel({ onSelect, searchQuery, onSearchChange, on
         setStatus(error instanceof Error ? error.message : String(error));
       }
     } finally { phaseInFlight.current = 'idle'; active.current = false; setBusy(false); }
-  }, [applyLogs, capture, config, diagnostics, exclusions, policyRevision, onSearchChange, onCandidatesChange, onDetectionMatches, onDesktopDetected]);
+  }, [applyLogs, capture, config, diagnostics, policyRevision, onSearchChange, onCandidatesChange, onDetectionMatches, onDesktopDetected]);
 
   useEffect(() => {
     if (!polling) return;
@@ -529,7 +518,7 @@ export function IguanaConnectorPanel({ onSelect, searchQuery, onSearchChange, on
               setPhaseOneStatus(`Phase 1 hold (${reason}): ${explanation || 'Framework Work Queue is not armed for automatic Process Request.'} No click attempted. Checking Iguana for manual review.`);
               lookup(result.pon, undefined, true, undefined, { ...detection, singlePon: false });
             } else {
-              if (isPhaseOne) setPhaseOneStatus('Full Auto is matching the order in Iguana and checking the translation…');
+              if (isPhaseOne) setPhaseOneStatus('Full Auto is matching the order in Iguana…');
               lookup(result.pon, undefined, true, isPhaseOne ? { detected: result } : undefined, detection);
             }
           } else {
