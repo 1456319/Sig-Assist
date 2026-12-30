@@ -14,6 +14,7 @@ export interface FrameworkDetection {
   expiresAt?: number;
   queueReady?: boolean;
   queueHold?: string;
+  queueWarning?: 'EPCS_WARNING' | 'HL7_WARNING' | 'DIALOG' | 'NESTED_WINDOW' | 'CHECK_FAILED';
   attempted?: boolean;
   destinationEvidence?: 'source_matched' | 'page_only';
   page?: string;

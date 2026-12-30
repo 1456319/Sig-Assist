@@ -268,8 +268,11 @@ export function createDesktopSession({ run = runDesktopHelper, now = Date.now } 
     const queueHold = ['FOCUS_REQUIRED', 'WINDOW_CHANGED', 'QUEUE_LAYOUT', 'QUEUE_WARNING', 'QUEUE_FOLDER',
       'NOT_NEWRX', 'QUEUE_BUTTONS', 'QUEUE_GRID', 'QUEUE_IDENTITY', 'QUEUE_HEADER', 'PON_UNAVAILABLE'].includes(result.queueHold)
       ? result.queueHold : 'QUEUE_NOT_ARMED';
+    const queueWarning = armed && !queue && queueHold === 'QUEUE_WARNING' &&
+      ['EPCS_WARNING', 'HL7_WARNING', 'DIALOG', 'NESTED_WINDOW', 'CHECK_FAILED'].includes(result.queueWarning)
+      ? result.queueWarning : undefined;
     const erxContext = extractErxContext(result);
-    return { ok: true, token, expiresAt, ...(armed ? { queueReady: !!queue, ...(!queue ? { queueHold } : {}) } : {}), pon: result.pon, pons: result.pons ?? [], warnings: result.warnings ?? [],
+    return { ok: true, token, expiresAt, ...(queueWarning ? { queueWarning } : {}), ...(armed ? { queueReady: !!queue, ...(!queue ? { queueHold } : {}) } : {}), pon: result.pon, pons: result.pons ?? [], warnings: result.warnings ?? [],
       instances: result.instances, openErxWindows: result.openErxWindows, viewportStatus: result.viewportStatus,
       ...(erxContext ? { erxContext } : {}),
       entryWindow: entryWindow ? { title: entryWindow.title, pid: entryWindow.pid } : undefined, scanMode: result.scanMode,

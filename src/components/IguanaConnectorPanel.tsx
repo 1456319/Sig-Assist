@@ -480,8 +480,16 @@ export function IguanaConnectorPanel({ onSelect, searchQuery, onSearchChange, on
             onSearchChange(result.pon);
             if (isPhaseOne && result.queueReady !== true) {
               const reason = result.queueHold || 'QUEUE_NOT_ARMED';
-              diagnostics.emit('warn', 'phase1.hold', 'Work Queue verification stopped before dispatch', { reason });
-              setPhaseOneStatus(`Phase 1 hold (${reason}): Framework Work Queue is not armed for automatic Process Request. No click attempted. Checking Iguana for manual review.`);
+              const warning = result.queueWarning;
+              const explanation = warning && ({
+                EPCS_WARNING: 'Framework shows an EPCS warning field.',
+                HL7_WARNING: 'Framework shows an HL7 warning field.',
+                DIALOG: 'Framework shows a dialog or popup.',
+                NESTED_WINDOW: 'Framework shows an unrecognized child window.',
+                CHECK_FAILED: 'The Framework warning check could not finish.',
+              })[warning];
+              diagnostics.emit('warn', 'phase1.hold', 'Work Queue verification stopped before dispatch', { reason, warning });
+              setPhaseOneStatus(`Phase 1 hold (${reason}): ${explanation || 'Framework Work Queue is not armed for automatic Process Request.'} No click attempted. Checking Iguana for manual review.`);
               lookup(result.pon, undefined, true, undefined, { ...detection, singlePon: false });
             } else {
               if (isPhaseOne) setPhaseOneStatus('Full Auto is matching the order in Iguana and checking the translation…');

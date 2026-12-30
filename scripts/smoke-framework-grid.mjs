@@ -1,6 +1,6 @@
 import { execFile, spawn } from 'node:child_process';
 import { promisify } from 'node:util';
-import { mkdtemp, mkdir, readFile, writeFile, rm } from 'node:fs/promises';
+import { copyFile, mkdtemp, mkdir, readFile, writeFile, rm } from 'node:fs/promises';
 import { createInterface } from 'node:readline';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -28,6 +28,13 @@ try {
   await exec(path.join(framework, 'csc.exe'), ['/nologo', '/target:winexe', `/out:${exe}`,
     ...['PresentationFramework', 'PresentationCore', 'WindowsBase', 'UIAutomationTypes', 'UIAutomationProvider'].map(name => `/reference:${path.join(framework, 'WPF', `${name}.dll`)}`),
     '/reference:System.Xaml.dll', path.resolve('tests', 'fixtures', 'FrameworkGridFixture.cs')]);
+  // Compile against the exact helper under test, without launching Framework.
+  const guard = path.join(folder, 'QueueGuardFixture.exe');
+  const assembly = path.join(folder, path.basename(helper));
+  await copyFile(helper, assembly);
+  await exec(path.join(framework, 'csc.exe'), ['/nologo', '/target:exe', '/out:' + guard, '/reference:' + assembly,
+    path.resolve('tests', 'fixtures', 'QueueGuardFixture.cs')]);
+  assert.match((await exec(guard)).stdout, /Queue host and warning checks passed/);
   const accessibility = async mode => (await exec(exe, ['--screen-reader', mode])).stdout.trim();
   const originalAccessibility = await accessibility('get');
   restoreAccessibility = () => accessibility(originalAccessibility);
@@ -62,6 +69,10 @@ try {
     const fixture = await launch(mode, 'open', mode);
     const passive = await run({ action: 'detect' });
     const detected = await run({ action: 'queue-window', entryWindow: passive.entryWindow });
+    if (mode === 'phase-control') {
+      assert.equal(detected.queueHold, 'QUEUE_WARNING');
+      assert.equal(detected.queueWarning, 'EPCS_WARNING');
+    }
     if (mode === 'phase-folder') assert.equal(detected.queueHold, 'QUEUE_FOLDER');
     assert.equal(detected.entryWindow.pid, fixture.app.pid);
     assert.equal(detected.pon, 'SYNTHETIC-OPEN');
