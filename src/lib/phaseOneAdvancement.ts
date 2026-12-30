@@ -1,5 +1,4 @@
 import { isControlledSubstance } from './clinical/paxitEngine';
-import type { ClinicalSigResult } from './clinical/types';
 import { edcMatch, type EdcSnapshot } from './docutrackQueue';
 import type { FrameworkDetection } from './frameworkDesktop';
 import type { IntakeSummary } from './iguana/intake';
@@ -30,11 +29,10 @@ export type PhaseOneHoldReason =
   | 'CANCEL_NOTICE_RECEIVED'
   | 'DOCUTRACK_EDC_WARNING'
   | 'ORDER_NOT_UNIQUE'
-  | 'ORDER_INELIGIBLE'
-  | 'TRANSLATION_UNAVAILABLE';
+  | 'ORDER_INELIGIBLE';
 
 export type PhaseOneEvaluation =
-  | { eligible: true; order: QueueOrder; translation: ClinicalSigResult; receipt: string }
+  | { eligible: true; order: QueueOrder; receipt: string }
   | { eligible: false; reason: PhaseOneHoldReason; message: string };
 
 export interface PhaseOneInput {
@@ -48,7 +46,6 @@ export interface PhaseOneInput {
   orders: QueueOrder[];
   candidateIds: string[];
   edcs?: EdcSnapshot;
-  translate: (order: QueueOrder) => ClinicalSigResult;
   now?: number;
 }
 
@@ -69,7 +66,6 @@ export function evaluatePhaseOneAdvancement(input: PhaseOneInput): PhaseOneEvalu
     orders,
     candidateIds,
     edcs,
-    translate,
     now = Date.now(),
   } = input;
 
@@ -144,19 +140,7 @@ export function evaluatePhaseOneAdvancement(input: PhaseOneInput): PhaseOneEvalu
     return hold('ORDER_NOT_UNIQUE', 'Phase 1 hold: the source identity or directions changed. Review the current order manually.');
   }
 
-  let translation: ClinicalSigResult;
-  try {
-    translation = translate(order);
-  } catch {
-    return hold('TRANSLATION_UNAVAILABLE', 'Phase 1 hold: prescription translation failed. Review manually.');
-  }
-  if (!translation.primarySig?.trim()) {
-    return hold('TRANSLATION_UNAVAILABLE', 'Phase 1 hold: prescription translation returned an empty SIG. Review manually.');
-  }
-
-  if (translation.abnormalities.some(finding => finding.tier !== 'applied_correction')) {
-    return hold('TRANSLATION_UNAVAILABLE', 'Phase 1 hold: the translation needs manual review before advancing.');
-  }
-
-  return { eligible: true, order, translation, receipt };
+  // Intake already created the editable draft. Phase 1 only navigates the
+  // verified queue. The review panel owns translation findings and approval.
+  return { eligible: true, order, receipt };
 }

@@ -6,7 +6,7 @@
 
 Download [the Prototype-FullAuto ZIP](https://github.com/1456319/Sig-Assist/raw/refs/heads/Prototype-FullAuto/windows-demo/Sig-Assist-Windows-Demo.zip), extract it and start **Start-Iguana-Connector.bat** inside the Framework session. For a checkout, run **start-iguana-connector.bat** from the root. Check the displayed build against [BUILD.json](windows-demo/BUILD.json).
 
-Open a NewRx in a Process or Sweep work queue and click **Full Auto** once. It checks the order and translation, invokes **Process Request** once if eligible and stops on the next screen. Later wizard screens and final review remain manual. See [the workflow and holds](docs/FRAMEWORK-DESKTOP.md).
+Open a NewRx in a Process or Sweep work queue and click **Full Auto** once. It checks the current order, invokes **Process Request** once if eligible and stops on the next screen. Translation warnings stay with the editable SIG for later review. Later wizard screens and final review remain manual. See [the workflow and holds](docs/FRAMEWORK-DESKTOP.md).
 
 If Full Auto stops, click **Export all logs** beside **Full Auto** before leaving Order Queue or reloading. Review `sig-assist-summary-full-auto.json` before sharing. It includes recent attempts and their available scans, desktop timings, and connector and trace summaries. You can leave payload capture off. See [how to read a hold](docs/FRAMEWORK-DESKTOP.md#diagnosing-a-phase-1-hold).
 

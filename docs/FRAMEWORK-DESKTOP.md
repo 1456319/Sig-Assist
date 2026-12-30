@@ -4,7 +4,9 @@
 
 Open one NewRx in a Process or Sweep folder and click **Full Auto**. The connector brings the remembered Framework window forward or looks for a single visible window on first use. No checkbox or timed window click is required. If multiple windows make the target ambiguous, use **Choose entry window** once. It only reads.
 
-Sig-Assist checks the PON, exact Iguana result, eligibility and translation. It verifies the foreground queue and source rows again before invoking **Process Request** once. A hold means no automatic retry. If the outcome is uncertain, inspect Framework before any further action. **Stop intake** cancels pending reads but cannot undo an invocation. The connector diagnostics record the phase and hold reason.
+Sig-Assist checks the PON, exact Iguana result and order eligibility. It verifies the foreground queue and source rows again before invoking **Process Request** once. A hold means no automatic retry. If the outcome is uncertain, inspect Framework before any further action. **Stop intake** cancels pending reads but cannot undo an invocation. The connector diagnostics record the phase and hold reason.
+
+Starting with v0.1.56, translation findings appear with the editable SIG. They no longer prevent **Process Request** or block opening the draft after navigation. Intake still creates the draft. Confirm the directions and resolve findings before copying or sending. Full Auto never approves a draft. A cancellation, source mismatch, malformed order or unresolved Framework warning can still stop the first step.
 
 The current boundary is the next verified wizard page. Later patient or product selection, sending drafts and final approval are still manual. A page change alone cannot verify the order. No automatic save or submission is implemented.
 
