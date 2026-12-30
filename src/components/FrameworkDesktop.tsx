@@ -1,3 +1,4 @@
+import { desktopSummary, downloadSummary } from '../lib/diagnostics/shareable';
 import { receivedTimeFallbackHold } from '../../scripts/framework-erx-context.mjs';
 import { useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
@@ -61,7 +62,7 @@ export function FrameworkDetect({
       }
       setEvidence(result.diagnostics);
       if (!result.ok) { if (isPhaseOne) onAutoFailure?.(); setStatus(result.error || 'Framework could not be detected.'); return; }
-      if (inspect) { downloadDesktopDiagnostics(result.diagnostics); setStatus('Desktop diagnostics saved. They contain order information.'); }
+      if (inspect) { downloadSummary(desktopSummary(result.diagnostics)); setStatus('Desktop summary saved without order text or identifiers.'); }
       else {
         setFound(result);
         if (isPhaseOne) onDetected(result, { autoProcess: true });
@@ -108,15 +109,19 @@ export function FrameworkDetect({
     <p className="text-xs text-muted-foreground">Full Auto checks one open NewRx and invokes Process Request once if eligible. This build stops at the next screen. Detect and Choose only read.</p>
     {status && <p className="text-sm" role="status">{status}</p>}
     {!!phaseOneStatus && <p className="text-sm font-medium rounded-md border border-primary/40 bg-primary/5 p-2" role="status">{phaseOneStatus}</p>}
-    {!!evidence && !found?.pon && <button type="button" className={reviewButtonClass} disabled={busy} onClick={() => downloadDesktopDiagnostics(evidence)}>Download PON detection report</button>}
+    {!!evidence && !found?.pon && <button type="button" className={reviewButtonClass} disabled={busy} onClick={() => downloadSummary(desktopSummary(evidence))}>Download PON detection report</button>}
     {found?.entryWindow && <p className="text-xs text-muted-foreground">Entry window: {found.entryWindow.title}. Other Framework windows are ignored.</p>}
     {found?.viewportStatus && <p className="text-sm" role="status">{found.viewportStatus}</p>}
     {found?.warnings?.filter(warning => !warning.startsWith('Multiple PONs') && !(found?.erxContext?.messageReceived && !receivedTimeFallbackHold(found.erxContext) && !found?.pon && !found?.pons?.length && (warning.startsWith('The PON could not be read from an open E-Rx detail grid') || warning.startsWith('The entry window was found, but Framework is not exposing its E-Rx cells')))).map(warning => <p key={warning} role="status" className="text-sm text-amber-600 dark:text-amber-400">{warning}</p>)}
     {(found?.pons?.length ?? 0) > 1 && <div role="alert" className="text-sm text-amber-600 dark:text-amber-400 space-y-2"><p>Multiple PONs detected. Check the intended order.</p><div className="flex flex-wrap gap-2">{found!.pons!.map(pon => <button type="button" className={reviewButtonClass} key={pon} disabled={disabled || busy} onClick={() => onDetected({ ...found!, pon })}>Find PON {pon}</button>)}</div></div>}
     <details><summary className="text-xs cursor-pointer">Framework detection help</summary>
-      <p className="text-xs text-muted-foreground my-2">Run the connector inside the same Windows/Citrix session as Framework. On the first detection, bring your E-Rx entry window forward before returning here. Sig-Assist remembers the first entry window it finds while the connector stays open. Subsequent detections and diagnostics read only that window, even when other Framework instances have E-Rxs open. Choose entry window lets you select or switch it explicitly. Detection stops at the PON; Iguana supplies the directions and administration times. If the PON cannot be read, export desktop diagnostics. The export includes order text.</p>
+      <p className="text-xs text-muted-foreground my-2">Run the connector inside the same Windows/Citrix session as Framework. On the first detection, bring your E-Rx entry window forward before returning here. Sig-Assist remembers the first entry window it finds while the connector stays open. Subsequent detections and diagnostics read only that window, even when other Framework instances have E-Rxs open. Choose entry window lets you select or switch it explicitly. Detection stops at the PON; Iguana supplies the directions and administration times. If the PON cannot be read, export desktop diagnostics. The default export contains control categories and counts only.</p>
       <label className="flex gap-2 text-xs my-2"><input type="checkbox" checked={positionReview} disabled={disabled || busy} onChange={event => setPositionReview(event.target.checked)} />Also position Framework at the SIG/admin-times section (slower). It looks for RxFill Indicator / All Fill Statuses, otherwise leaves the details at the bottom.</label>
       <button type="button" className={reviewButtonClass} disabled={disabled || busy} onClick={() => void detect('inspect')}>Export desktop diagnostics</button>
+      {!!evidence && <details className="mt-2 text-xs">
+        <summary className="cursor-pointer">Private desktop export (contains patient data)</summary>
+        <button type="button" className={reviewButtonClass} onClick={() => downloadDesktopDiagnostics(evidence)}>Save private copy of last desktop scan</button>
+      </details>}
     </details>
   </div>;
 }

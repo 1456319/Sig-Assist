@@ -905,7 +905,7 @@ public static class FrameworkDesktop {
     // One explicit, foreground-only NewRx transition. Never use focus, keyboard
     // shortcuts, mouse coordinates or the wizard's NextButton to advance.
     public sealed class QueueBinding {
-        public string wizard, page, grid, button, folder, received, pon, messageId, sender, facility;
+        public string wizard, wizardParent, page, grid, button, folder, received, pon, messageId, sender, facility;
         public int ponRow, messageRow, senderRow;
     }
     static bool QueueChild(ControlInfo node, string ancestor, Dictionary<string, ControlInfo> nodes) {
@@ -949,12 +949,50 @@ public static class FrameworkDesktop {
     }
     // WPF can host a modal alongside the wizard in the same HWND. An owned
     // top-level dialog check alone misses these and visible warning banners.
-    static bool QueueBlocked(WindowInfo window) {
-        return window.controls.Any(c => !c.hidden && !c.offscreen && c.id != window.id &&
-            (c.type == "ControlType.Window" || MatchesName(c, "EPCSMessageTextbox", "HL7WarningTextbox") ||
-            Regex.IsMatch(c.className ?? "", @"(?:Modal|Dialog|MessageBox|ERxRefuseRequestView|ConfirmPrinterView|FrameworkEcmPopup)", RegexOptions.IgnoreCase) ||
-            Regex.IsMatch(c.automationId ?? "", @"(?:Modal|Dialog|MessageBox|ERxRefuseRequestView|ConfirmPrinterView|FrameworkEcmPopup)", RegexOptions.IgnoreCase)));
+    // The VB6 MDI host exposes ordinary child forms as UIA Windows. Only
+    // recognize the direct host of the one visible wizard and its optional
+    // inert background form. Never exempt a subtree, a caption or all MDI windows.
+    static bool MatchesQueueHost(WindowInfo window, ControlInfo[] visible, ControlInfo[] nested) {
+        if (window.incomplete || nested.Length > 2) return false;
+        var roots = visible.Where(c => c.id == window.id).ToArray();
+        if (roots.Length != 1 || roots[0].className != "ThunderRT6MDIForm" || roots[0].type != "ControlType.Window" || !roots[0].enabled) return false;
+        var clients = visible.Where(c => c.className == "MDIClient").ToArray();
+        if (clients.Length != 1 || clients[0].type != "ControlType.Pane" || clients[0].parentId != window.id || !clients[0].enabled) return false;
+        var wizards = visible.Where(QueueWizard).ToArray();
+        if (wizards.Length != 1 || !wizards[0].enabled || !wizards[0].inOpenErx || wizards[0].inTriage || wizards[0].type != "ControlType.Custom") return false;
+        var forms = visible.Where(c => c.parentId == clients[0].id).ToArray();
+        if (forms.Length != nested.Length || nested.Any(c => c.parentId != clients[0].id ||
+            c.className != "ThunderRT6FormDC" || c.inTriage || c.inOpenErx)) return false;
+        if (nested.Count(c => c.enabled) != 1 || nested.Single(c => c.enabled).id != wizards[0].parentId) return false;
+        foreach (var form in nested) {
+            var children = visible.Where(c => c.parentId == form.id).ToArray();
+            if (form.enabled) {
+                if (children.Length != 2 || children.Count(c => c.type == "ControlType.TitleBar") != 1) return false;
+            } else {
+                if (children.Length != 2 || children.Any(c => c.enabled || c.type != "ControlType.Pane" ||
+                    c.className != "ThunderRT6PictureBoxDC" || visible.Any(d => d.parentId == c.id))) return false;
+            }
+        }
+        return true;
     }
+    // A fixed category can be shared. Never put UI text into a hold reason.
+    public static string QueueBlocker(WindowInfo window) {
+        var visible = window.controls.Where(c => !c.hidden && !c.offscreen).ToArray();
+        var children = visible.Where(c => c.id != window.id).ToArray();
+        const string dialogs = @"(?:Modal|Dialog|MessageBox|ERxRefuseRequestView|ConfirmPrinterView|FrameworkEcmPopup)";
+        foreach (var c in children) {
+            if (MatchesName(c, "EPCSMessageTextbox")) return "EPCS_WARNING";
+            if (MatchesName(c, "HL7WarningTextbox")) return "HL7_WARNING";
+            if (Regex.IsMatch(c.className ?? "", dialogs, RegexOptions.IgnoreCase) ||
+                Regex.IsMatch(c.automationId ?? "", dialogs, RegexOptions.IgnoreCase)) return "DIALOG";
+        }
+        var nested = children.Where(c => c.type == "ControlType.Window").ToArray();
+        if (nested.Length == 0) return null;
+        if (visible.Any(c => String.IsNullOrEmpty(c.id)) || visible.Select(c => c.id).Distinct().Count() != visible.Length ||
+            !MatchesQueueHost(window, visible, nested)) return "NESTED_WINDOW";
+        return null;
+    }
+    static bool QueueBlocked(WindowInfo window) { return QueueBlocker(window) != null; }
     static bool ContradictsQueue(WindowInfo window, QueueBinding expected) {
         return ActiveControls(window).Any(c => Pon(c) != "" && Pon(c) != expected.pon) ||
             window.grids.SelectMany(g => g.rows).Any(row =>
@@ -1010,7 +1048,7 @@ public static class FrameworkDesktop {
                 active.Any(c => Pon(c) != "" && Pon(c) != pon)) return null;
             hold = "QUEUE_HEADER";
             process = back;
-            return new QueueBinding { wizard = wizard.id, page = page.id, grid = table.id, button = back.id, folder = folder,
+            return new QueueBinding { wizard = wizard.id, wizardParent = wizard.parentId, page = page.id, grid = table.id, button = back.id, folder = folder,
                 received = QueueField(fields, "MessageReceivedTextbox"), pon = pon, ponRow = number.index, messageRow = message.index,
                 senderRow = sender.index, messageId = Trim(message.value), sender = Trim(sender.value),
                 facility = grid.rows.Where(r => Trim(r.title) == "Facility ID").Select(r => Trim(r.value)).Distinct().SingleOrDefault() };
@@ -1093,7 +1131,8 @@ public static class FrameworkDesktop {
         var window = Scan(testProcess, false, false, entry).windows.Single();
         if (window.incomplete || !window.openErx || QueueBlocked(window) || ContradictsQueue(window, expected)) return null;
         var active = ActiveControls(window);
-        if (active.Single(QueueWizard).id != expected.wizard) return null;
+        var wizard = active.Single(QueueWizard);
+        if (wizard.id != expected.wizard || wizard.parentId != expected.wizardParent) return null;
         var pages = active.Where(c => WorkflowPage(c.automationId, c.name, c.className) != "").ToArray();
         // Some layouts retain WorkQueueView as a shell. Its Process action
         // must have disappeared or changed before a child counts as progress.
@@ -1198,7 +1237,11 @@ public static class FrameworkDesktop {
         ControlInfo process;
         string hold = "PON_UNAVAILABLE";
         var queueBinding = armQueue && pons.Length == 1 ? BindQueue(snapshot, pons[0], testProcess, out process, out hold) : null;
-        return new { ok = true, queueBinding, queueHold = armQueue && queueBinding == null ? hold : null, pon = pons.Length == 1 ? pons[0] : null, pons = pons, fields = fields, warnings = warnings,
+        string queueWarning = null;
+        if (armQueue && queueBinding == null && hold == "QUEUE_WARNING") {
+            try { queueWarning = QueueBlocker(snapshot.windows.Single()); } catch { queueWarning = "CHECK_FAILED"; }
+        }
+        return new { ok = true, queueBinding, queueWarning, queueHold = armQueue && queueBinding == null ? hold : null, pon = pons.Length == 1 ? pons[0] : null, pons = pons, fields = fields, warnings = warnings,
             instances = snapshot.windows.Select(w => w.pid).Distinct().Count(), openErxWindows = open.Length, viewportStatus = viewportStatus,
             entryWindow = snapshot.entryWindow, scanMode = snapshot.scanMode, diagnostics = snapshot };
     }
@@ -1454,7 +1497,7 @@ public static class FrameworkDesktop {
         if (!expected.ContainsKey("phaseOneSource")) return true;
         var source = Json.Deserialize<QueueBinding>(Serialize(expected["phaseOneSource"]));
         var active = ActiveControls(window);
-        if (window.incomplete || QueueBlocked(window) || active.Single(QueueWizard).id != source.wizard) return false;
+        if (window.incomplete || QueueBlocked(window) || active.Single(QueueWizard).id != source.wizard || active.Single(QueueWizard).parentId != source.wizardParent) return false;
         var page = active.Single(c => c.id == Text(expected["destinationPage"]) && c.enabled &&
             WorkflowPage(c.automationId, "", c.className) == "directions");
         if (!QueueChild(page, source.wizard, active.ToDictionary(c => c.id))) return false;

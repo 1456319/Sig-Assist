@@ -41,10 +41,19 @@ try {
   await page.getByRole('button', { name: 'Export connector diagnostics', exact: true }).click();
   const download = await downloadPromise;
   const diagnostic = JSON.parse(await readFile(await download.path(), 'utf8'));
-  assert.equal(diagnostic.format, 'sig-assist-iguana-diagnostics');
+  assert.equal(diagnostic.format, 'sig-assist-summary-connector');
+  assert.equal(diagnostic.redacted, true);
+  assert.equal(diagnostic.connection, undefined);
+  assert.equal(diagnostic.queue, undefined);
+  assert.doesNotMatch(JSON.stringify(diagnostic), /DEMO-PON|synthetic-msg|never-export-this/);
+  await page.getByText('Private connector export (contains patient data)', { exact: true }).click();
+  const privateDownload = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Export private connector data' }).click();
+  const backup = JSON.parse(await readFile(await (await privateDownload).path(), 'utf8'));
+  assert.equal(backup.format, 'sig-assist-iguana-diagnostics');
   assert.ok(diagnostic.events.some(event => event.stage === 'intake.duplicate'));
-  assert.ok(diagnostic.queue[0].metadata.messageIds.includes('synthetic-msg-1'));
-  assert.equal(JSON.stringify(diagnostic).includes('never-export-this'), false);
+  assert.ok(backup.queue[0].metadata.messageIds.includes('synthetic-msg-1'));
+  assert.equal(JSON.stringify(backup).includes('never-export-this'), false);
   await page.waitForTimeout(650);
   await page.reload();
   await page.getByRole('button').filter({ has: page.getByText('DEMO-PON-1', { exact: true }) }).click();
@@ -109,7 +118,8 @@ try {
   await livePage.getByText('0900, 2100', { exact: true }).waitFor();
   const liveDownloadPromise = livePage.waitForEvent('download');
   await livePage.getByText('Capture import and diagnostics', { exact: true }).click();
-  await livePage.getByRole('button', { name: 'Export connector diagnostics', exact: true }).click();
+  await livePage.getByText('Private connector export (contains patient data)', { exact: true }).click();
+  await livePage.getByRole('button', { name: 'Export private connector data', exact: true }).click();
   const liveDownload = await liveDownloadPromise;
   const liveDiagnostic = JSON.parse(await readFile(await liveDownload.path(), 'utf8'));
   assert.ok(liveDiagnostic.events.some(event => event.stage === 'transport.response' && event.details.status === 200));
@@ -195,6 +205,25 @@ try {
   assert.equal(lookup.cappedPages, 3);
   assert.equal(lookup.overlaps, 2000);
   assert.equal(report.summary.unreadableMessages, 1);
+  async function recoveryDownload(name) {
+    const pending = recoveryPage.waitForEvent('download');
+    await recoveryPage.getByRole('button', { name, exact: true }).click();
+    return JSON.parse(await readFile(await (await pending).path(), 'utf8'));
+  }
+  const scan = await recoveryDownload('Download PON detection report');
+  assert.equal(scan.format, 'sig-assist-summary-desktop');
+  assert.equal(scan.windows[0].openErx, true);
+  assert.doesNotMatch(JSON.stringify(scan), /DEMO-SITE|Process - 03|12\/2\/2026|New Prescription Request/);
+  await recoveryPage.getByText('Framework detection help', { exact: true }).click();
+  await recoveryPage.getByText('Private desktop export (contains patient data)', { exact: true }).click();
+  const fullScan = await recoveryDownload('Save private copy of last desktop scan');
+  assert.equal(fullScan.evidence.windows[0].title, 'Synthetic (DEMO-SITE)');
+  assert.equal(fullScan.evidence.windows[0].controls.at(-1).value, 'Process - 03');
+  await recoveryPage.getByTitle('Open Diagnostic Trace Logs').click();
+  const trace = await recoveryDownload('Export Bundle');
+  assert.equal(trace.format, 'sig-assist-summary-trace');
+  assert.ok(trace.events.length > 0);
+  assert.doesNotMatch(JSON.stringify(trace), /DEMO-SITE|SYN-TARGET|traceId|timestamp|message|stack/);
   assert.deepEqual(actions, ['detect', 'detect']);
   assert.deepEqual(errors, []);
   await recoveryPage.close();
@@ -203,10 +232,16 @@ try {
   // session and preflight together. Only the two external providers are mocked.
   const operations = [];
   let showDirections = false;
+  let showWarning = false;
   const queueBinding = { pon: 'SYN-ONCE', messageId: 'SYNTHETIC-MESSAGE', sender: 'DEMO-SENDER', facility: 'DEMO-SITE' };
   const phaseDesktop = createDesktopSession({ run: async input => {
     operations.push(input.action);
     if (input.action === 'queue-window') {
+      if (showWarning) return { ok: true, queueHold: 'QUEUE_WARNING', queueWarning: 'NESTED_WINDOW',
+        pon: queueBinding.pon, pons: [queueBinding.pon], openErxWindows: 1,
+        diagnostics: { windows: [{ openErx: true, title: 'PRIVATE-WINDOW', controls: [
+          { id: 'PRIVATE-ID', name: 'PRIVATE-NAME', hidden: false, offscreen: false, type: 'ControlType.Window' },
+        ] }] } };
       return { ok: true, queueBinding, pon: queueBinding.pon, pons: [queueBinding.pon], openErxWindows: 1,
         entryWindow: { pid: 2, id: 'fixture', started: '100', handle: 101 },
         diagnostics: { windows: [{ openErx: true, title: 'Synthetic (ALIAS)', controls: [], grids: [] }] },
@@ -251,6 +286,19 @@ try {
   await once.getByText(/Current Framework SIG: SYNTHETIC SIG/).waitFor();
   assert.equal(await once.getByRole('button', { name: 'Send approved SIG to Framework' }).isDisabled(), true);
   assert.deepEqual(operations, ['queue-window', 'query', 'process-request', 'queue-window', 'query', 'process-request']);
+  assert.deepEqual(errors, []);
+  showWarning = true;
+  await trigger.click();
+  await once.getByText(/Framework shows an unrecognized child window.*No click attempted/).first().waitFor();
+  await once.getByText('Capture import and diagnostics', { exact: true }).click();
+  const heldDownload = once.waitForEvent('download');
+  await once.getByRole('button', { name: 'Export connector diagnostics', exact: true }).click();
+  const held = JSON.parse(await readFile(await (await heldDownload).path(), 'utf8'));
+  assert.deepEqual(held.events.filter(e => e.stage === 'phase1.hold').at(-1).details,
+    { reason: 'QUEUE_WARNING', warning: 'NESTED_WINDOW' });
+  assert.equal(held.latestFullAutoScan.windows[0].tree[0].type, 'ControlType.Window');
+  assert.doesNotMatch(JSON.stringify(held), /PRIVATE-|SYN-ONCE|DEMO-|SYNTHETIC/i);
+  assert.deepEqual(operations.slice(6), ['queue-window', 'query']);
   assert.deepEqual(errors, []);
   await once.close();
   console.log('Phase 1 packaged connector passed: focused selection, current lookup, single transition and replay hold.');

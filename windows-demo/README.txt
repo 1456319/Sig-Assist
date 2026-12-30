@@ -29,9 +29,11 @@ See FRAMEWORK-DESKTOP.md for setup, supported fields and current limitations.
 6. Use Revise source or Cancel order to demonstrate copy invalidation.
 7. For a wrong translation, open Flag Discrepancy, verify the corrected SIG,
    add notes, and Save Discrepancy Report. Confirm the saved count increases.
-8. Export discrepancy cases after each session to keep a portable JSON file.
-   Reports stay local; they are not sent to GitHub or a developer automatically.
+8. Use Private case exports > Export discrepancy cases for a local backup.
+   Export case summary contains counts only. Keep full case files private.
 9. Open Trace Logs to inspect translation steps and export runtime diagnostics.
+   For a Full Auto hold, use Capture import and diagnostics > Export connector
+   diagnostics before the next attempt. Review the summary before sharing.
 
 Case files contain exact original directions, PON, corrections and notes.
 Use de-identified examples and remove patient identifiers before sharing.

@@ -113,3 +113,14 @@ it('consumes a Process Request rejected while DocuTrack is busy', async () => {
   expect((await send()).attempted).toBe(false);
   expect(run.mock.calls.some(([request]) => request.action === 'process-request')).toBe(false);
 });
+
+it('reports only fixed warning categories on a held automatic scan and creates no receipt', async () => {
+  for (const warning of ['HL7_WARNING', 'NESTED_WINDOW', 'EPCS_WARNING', 'DIALOG', 'CHECK_FAILED', 'untrusted value']) {
+    const desktop = createDesktopSession({ run: async () => ({ ...detect, queueBinding: undefined, queueHold: 'QUEUE_WARNING', queueWarning: warning }) });
+    const result = await desktop('detect', arm);
+    expect(result.queueReady).toBe(false);
+    expect(result.queueWarning).toBe(warning === 'untrusted value' ? undefined : warning);
+    expect(desktop.noteQuery(result.token, body.pon, 'receipt')).toBeUndefined();
+    expect((await desktop('detect', {})).queueWarning).toBeUndefined();
+  }
+});

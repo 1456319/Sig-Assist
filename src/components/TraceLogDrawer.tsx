@@ -1,3 +1,4 @@
+import { traceSummary, downloadSummary } from '../lib/diagnostics/shareable';
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import {
   X,
@@ -158,7 +159,7 @@ export function TraceLogDrawer({ isOpen, onClose }: TraceLogDrawerProps) {
       return;
     }
     try {
-      const jsonl = traceLogger.exportJsonl();
+      const jsonl = traceSummary(events).events.map(e => JSON.stringify(e)).join('\n');
       await navigator.clipboard.writeText(jsonl);
       setCopiedStatus(true);
       toast.success('Trace log copied to clipboard');
@@ -217,7 +218,7 @@ export function TraceLogDrawer({ isOpen, onClose }: TraceLogDrawerProps) {
     }
   };
 
-  const handleExportBundle = () => {
+  const handlePrivateExport = () => {
     try {
       const bundle = {
         appVersion: __SIG_ASSIST_VERSION__, buildId: __SIG_ASSIST_BUILD__, exportedAt: new Date().toISOString(),
@@ -298,7 +299,7 @@ export function TraceLogDrawer({ isOpen, onClose }: TraceLogDrawerProps) {
                 </span>
               </div>
               <p className="text-[11px] text-muted-foreground">
-                Client-side multi-layer execution telemetry (Zero admin privileges required)
+                Export Bundle and Copy JSONL omit identifiers and free text. Flush to Share writes private logs.
               </p>
             </div>
           </div>
@@ -313,6 +314,9 @@ export function TraceLogDrawer({ isOpen, onClose }: TraceLogDrawerProps) {
 
         {/* Toolbar Controls */}
         <div className="p-3 border-b border-border bg-background flex flex-col gap-2.5">
+          <details className="text-xs"><summary className="cursor-pointer">Private trace export (may contain patient data)</summary>
+            <button type="button" className="underline" onClick={handlePrivateExport}>Download private trace bundle</button>
+          </details>
           {/* Action Row */}
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-1.5">
@@ -325,9 +329,9 @@ export function TraceLogDrawer({ isOpen, onClose }: TraceLogDrawerProps) {
                 <span>{flushedStatus ? 'Flushed!' : 'Flush to Share'}</span>
               </button>
               <button
-                onClick={handleExportBundle}
+                onClick={() => downloadSummary(traceSummary(events))}
                 className="flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded-md bg-secondary text-secondary-foreground hover:bg-secondary/80 transition-colors"
-                title="Download JSON diagnostics bundle via browser Blob"
+                title="Export trace categories without free text or identifiers"
               >
                 <Download className="w-3.5 h-3.5" />
                 <span>Export Bundle</span>
@@ -335,7 +339,7 @@ export function TraceLogDrawer({ isOpen, onClose }: TraceLogDrawerProps) {
               <button
                 onClick={handleCopyJsonl}
                 className="flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded-md bg-muted text-foreground hover:bg-muted/80 transition-colors"
-                title="Copy raw JSONL events to clipboard"
+                title="Copy de-identified event categories"
               >
                 {copiedStatus ? <Check className="w-3.5 h-3.5 text-emerald-500" /> : <Copy className="w-3.5 h-3.5" />}
                 <span>{copiedStatus ? 'Copied!' : 'Copy JSONL'}</span>

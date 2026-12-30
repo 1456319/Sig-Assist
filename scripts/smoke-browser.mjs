@@ -93,6 +93,15 @@ try {
   assert.equal(await split.inputValue(), '2T PO QAM WITH FOOD');
   assert.equal(await splitCopy.isDisabled(), true);
   await page.getByText('2 saved discrepancy reports', { exact: true }).waitFor();
+  const summaryDownload = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Export case summary', exact: true }).click();
+  const counts = JSON.parse(await readFile(await (await summaryDownload).path(), 'utf8'));
+  assert.equal(counts.redacted, true);
+  assert.equal(counts.caseCount, 2);
+  assert.equal(counts.withCorrection, 2);
+  assert.equal(counts.withComment, 2);
+  assert.equal(counts.reports, undefined);
+  await page.getByText('Private case exports (contain patient data)', { exact: true }).click();
   const downloadPromise = page.waitForEvent('download', { timeout: 60000 });
   await page.getByRole('button', { name: 'Export discrepancy cases', exact: true }).click();
   const download = await downloadPromise;
@@ -230,6 +239,9 @@ try {
   await page.getByRole('button', { name: 'Archive current reports' }).click();
   await page.getByText('0 saved discrepancy reports', { exact: true }).waitFor();
   await page.getByText('2 archived reports', { exact: true }).waitFor();
+  if (!await page.getByRole('button', { name: 'Export archived reports' }).isVisible()) {
+    await page.getByText('Private case exports (contain patient data)', { exact: true }).click();
+  }
   const archiveDownload = page.waitForEvent('download', { timeout: 60000 });
   await page.getByRole('button', { name: 'Export archived reports' }).click();
   const archived = JSON.parse(await readFile(await (await archiveDownload).path(), 'utf8'));
