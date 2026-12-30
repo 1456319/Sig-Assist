@@ -123,6 +123,7 @@ try {
   await page.getByText('2 saved discrepancy reports', { exact: true }).waitFor();
   await page.reload();
   await page.getByText('2 saved discrepancy reports', { exact: true }).waitFor();
+  await page.getByText('Private case exports (contain patient data)', { exact: true }).click();
   const downloadPromise = page.waitForEvent('download');
   await page.getByRole('button', { name: 'Export discrepancy cases', exact: true }).click();
   const download = await downloadPromise; const cases = JSON.parse(await readFile(await download.path(), 'utf8'));

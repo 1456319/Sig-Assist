@@ -1,3 +1,4 @@
+import { caseSummary, downloadSummary } from '../lib/diagnostics/shareable';
 import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
 import { getCitrixStorageAdapter } from '../lib/citrixStorage';
@@ -35,10 +36,15 @@ export function DiscrepancyArchive() {
     };
   }, []);
 
-  const handleExport = async (scope: 'active' | 'archived' = 'active') => {
+  const handleExport = async (scope: 'active' | 'archived' = 'active', privateCopy = false) => {
     setExporting(true);
     try {
       const bundle = await exportDiscrepancyCases(scope);
+      if (!privateCopy) {
+        downloadSummary(caseSummary(bundle.reports));
+        toast.success('Downloaded case counts without directions, corrections or notes.');
+        return;
+      }
       const url = URL.createObjectURL(new Blob([JSON.stringify(bundle, null, 2)], { type: 'application/json' }));
       const link = document.createElement('a');
       link.href = url;
@@ -72,18 +78,24 @@ export function DiscrepancyArchive() {
       <p className="text-sm font-medium">{error || (count === null ? 'Loading saved reports…' : `${count} saved discrepancy reports`)}</p>
       <button type="button" onClick={() => handleExport()} disabled={exporting || !count || !!error}
         className="rounded border border-primary/30 px-3 py-2 text-sm text-primary disabled:opacity-50">
-        {exporting ? 'Exporting…' : 'Export discrepancy cases'}
+        {exporting ? 'Exporting…' : 'Export case summary'}
       </button>
     </div>
     <div className="flex flex-wrap gap-2 text-sm">
       <button type="button" disabled={exporting || !count || !!error} onClick={() => archive(true)} className="rounded border px-3 py-2 disabled:opacity-50">Archive current reports</button>
       {archivedIds.length > 0 && <>
         <span className="self-center">{archivedIds.length} archived reports</span>
-        <button type="button" disabled={exporting || !!error} onClick={() => handleExport('archived')} className="rounded border px-3 py-2 disabled:opacity-50">Export archived reports</button>
+        <button type="button" disabled={exporting || !!error} onClick={() => handleExport('archived')} className="rounded border px-3 py-2 disabled:opacity-50">Export archived summary</button>
         <button type="button" disabled={exporting || !!error} onClick={() => archive(false)} className="rounded border px-3 py-2 disabled:opacity-50">Restore archived reports</button>
       </>}
     </div>
     <p className="text-xs text-muted-foreground">Archive current reports clears the current list for your next session. Older cases remain saved and can be exported or restored. It does not clear your orders.</p>
-    <p className="text-xs text-muted-foreground">Reports stay local. Export a file after each session and before changing folders or clearing browser data. Case files include original directions, PON, corrections and notes; remove patient identifiers before sharing.</p>
+    <p className="text-xs text-muted-foreground">Summary exports contain counts only. For replay or backup, save private cases before changing folders or clearing browser data.</p>
+    <details className="text-xs">
+      <summary className="cursor-pointer">Private case exports (contain patient data)</summary>
+      <p>Keep these files local. They include PON, original directions, generated and corrected SIGs, and technician notes.</p>
+      <button type="button" disabled={exporting || !count || !!error} onClick={() => handleExport('active', true)} className="underline mr-3">Export discrepancy cases</button>
+      {archivedIds.length > 0 && <button type="button" disabled={exporting || !!error} onClick={() => handleExport('archived', true)} className="underline">Export archived reports</button>}
+    </details>
   </section>;
 }

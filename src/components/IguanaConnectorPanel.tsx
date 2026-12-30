@@ -1,3 +1,4 @@
+import { connectorSummary, desktopSummary, downloadSummary } from '../lib/diagnostics/shareable';
 import { recordIntakeWorkflow } from '../lib/diagnostics/orderWorkflow';
 import { receivedTimeFallbackHold } from '../../scripts/framework-erx-context.mjs';
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
@@ -64,6 +65,9 @@ export function IguanaConnectorPanel({ onSelect, searchQuery, onSearchChange, on
   const [polling, setPolling] = useState(false);
   const [busy, setBusy] = useState(false);
   const [desktopBusy, setDesktopBusy] = useState(false);
+  // Preserve the actual automatic scan, even after a later manual Inspect.
+  // Keep only the projected structure, never a second copy of the live order.
+  const latestAuto = useRef<ReturnType<typeof desktopSummary>>();
   const [phaseOneStatus, setPhaseOneStatus] = useState('');
   const [status, setStatus] = useState('Enter a PON and find the E‑Rx, or load recent orders. Choose the correct order below.');
   // Detected and DocuTrack PONs identify one order; retain that mode on retry.
@@ -426,6 +430,10 @@ export function IguanaConnectorPanel({ onSelect, searchQuery, onSearchChange, on
   }
 
   function exportBundle() {
+    downloadSummary(connectorSummary(diagnostics.events, diagnostics.dropped, summary?.unreadableMessages, latestAuto.current));
+  }
+
+  function exportPrivateBundle() {
     const bundle = diagnostics.export({
       buildId: __SIG_ASSIST_BUILD__, connection: { serverUrl: config.serverUrl, channel: config.channel, after: config.after, before: config.before, filter: config.filter, limit: config.limit, authMode: config.authMode, cursor: cursor.current },
       runtime: { userAgent: navigator.userAgent, pageProtocol: location.protocol, localTimeZone: Intl.DateTimeFormat().resolvedOptions().timeZone, polling, status }, summary,
@@ -470,11 +478,15 @@ export function IguanaConnectorPanel({ onSelect, searchQuery, onSearchChange, on
         desktopAbortRef={desktopAbort}
         phaseOneStatus={phaseOneStatus}
         onStart={isPhaseOne => {
-          if (isPhaseOne) diagnostics.emit('info', 'phase1.begin', 'Locating the active Work Queue');
+          if (isPhaseOne) {
+            latestAuto.current = undefined;
+            diagnostics.emit('info', 'phase1.begin', 'Locating the active Work Queue');
+          }
           phaseInFlight.current = isPhaseOne ? 'reading' : 'idle'; detectStarted.current = performance.now(); clearCandidates(); setEmptyLookup(undefined); setCandidateView(true); onCandidatesChange?.([]); onSearchChange(''); onLookupStart(); setPhaseOneStatus(''); onDesktopDetected?.(undefined); }}
         onDetected={(result, options) => {
           onDesktopDetected?.(result);
           const isPhaseOne = options?.autoProcess === true;
+          if (isPhaseOne && result.diagnostics) latestAuto.current = desktopSummary(result.diagnostics);
           const detection = { facilityCode: result.erxContext?.facilityCode, started: detectStarted.current ?? performance.now(), hasPonList: Array.isArray(result.pons), singlePon: !receivedTimeFallbackHold(result.erxContext) && !!result.pon && result.pons?.length === 1 && result.pons[0] === result.pon };
           if (result.pon) {
             onSearchChange(result.pon);
@@ -542,9 +554,15 @@ export function IguanaConnectorPanel({ onSelect, searchQuery, onSearchChange, on
           <input aria-label="Import Iguana capture" className="hidden" type="file" accept=".har,.json,.xml,.txt" disabled={busy || desktopBusy || polling || ready === false} onChange={event => { const file = event.target.files?.[0]; if (file) void importFile(file); event.target.value = ''; }} />
         </label>
         <button className={reviewButtonClass} onClick={exportBundle}>Export connector diagnostics</button>
-        <label className="text-sm flex items-center gap-2"><input type="checkbox" role="switch" checked={includePayloads} onChange={event => setIncludePayloads(event.target.checked)} />Include payload evidence</label>
+
       </div>
-      <p className="text-xs text-muted-foreground">Imports inspect captured responses only. Diagnostics contain exact order data and resident references. Payload evidence records up to 20 snapshots of 1 MB each while enabled; authentication fields are omitted. Export before closing this page.</p>
+      <p className="text-xs text-muted-foreground">Connector diagnostics include the latest Full Auto scan and intake events. Identifiers, order text and payloads are omitted. Export before closing this page.</p>
+      <details className="mt-2 text-xs">
+        <summary className="cursor-pointer">Private connector export (contains patient data)</summary>
+        <p>Keep this copy local. Includes the queue, connection settings and unfiltered diagnostic events. Payload recording keeps up to 20 snapshots of 1 MB each.</p>
+        <label className="text-sm flex items-center gap-2"><input type="checkbox" role="switch" checked={includePayloads} onChange={event => setIncludePayloads(event.target.checked)} />Include payload evidence</label>
+        <button type="button" className={reviewButtonClass} onClick={exportPrivateBundle}>Export private connector data</button>
+      </details>
       {summary && <p className="text-sm">Added {summary.added} · revised {summary.revised} · duplicates {summary.duplicates} · CancelRx notices {summary.cancelled} · status events {summary.ignored} · investigate {summary.quarantined}</p>}
       </details>
       <details>
