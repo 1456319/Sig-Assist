@@ -50,16 +50,39 @@ describe('Full Auto diagnostic bundle', () => {
     }
   });
 
+  it('keeps earlier timelines without scans, relative times on long shifts and fixed owner categories', () => {
+    const logs = new FullAutoLogs();
+    const first = event('phase1.begin');
+    const hold = event('phase1.hold', { queueCheck: 'ROW_BINDING', cellCheck: 'OWNER_CELL',
+      ownerRole: 'CUSTOM', ownerPath: 'OUTER', ownerId: privateText }, 3600001);
+    for (let i = 0; i < 102; i++) {
+      logs.record(first);
+      logs.scan(true, evidence);
+      logs.record(hold);
+    }
+    const result = logs.bundle([first, hold], 0, []);
+    expect(result.earlierAttempts).toHaveLength(90);
+    expect(result.attemptsWithoutHistory).toBe(2);
+    expect(result.earlierAttempts[0].number).toBe(3);
+    expect(result.earlierAttempts[0]).not.toHaveProperty('scan');
+    expect(result.earlierAttempts[0].events[1]).toMatchObject({ elapsedMs: 3600001,
+      details: { cellCheck: 'OWNER_CELL', ownerRole: 'CUSTOM', ownerPath: 'OUTER' } });
+    expect(result.connector.events[1].elapsedMs).toBe(3600001);
+    expect(JSON.stringify(result)).not.toContain(privateText);
+  });
+
   it('caps attempts, never reuses an earlier scan and rejects unknown native categories', () => {
     const logs = new FullAutoLogs();
     expect(logs.bundle([], 0, []).attempts).toEqual([]);
     for (let i = 0; i < 12; i++) {
       logs.record(event('phase1.begin'));
       if (i < 11) logs.scan(true, evidence);
-      logs.record(event('phase1.hold', { queueCheck: 'ROW_BINDING', cellCheck: privateText, cellColumn: privateText }));
+      logs.record(event('phase1.hold', { queueCheck: 'ROW_BINDING', cellCheck: privateText, cellColumn: privateText, ownerRole: privateText, ownerPath: privateText }));
     }
     const result = logs.bundle([], 0, []);
     expect(result.olderAttemptsDropped).toBe(2);
+    expect(result.earlierAttempts.map(a => a.number)).toEqual([1, 2]);
+    expect(result.attemptsWithoutHistory).toBe(0);
     expect(result.attempts).toHaveLength(10);
     expect(result.attempts[0].number).toBe(3);
     expect(result.attempts[9].scan).toBeUndefined();

@@ -80,7 +80,9 @@ function projectEvent(e: DiagnosticEvent, start: number) {
     otherHolds: count(d.otherHolds), duplicates: count(d.duplicates), upstreamMs: count(d.upstreamMs),
     queueReady: typeof d.queueReady === 'boolean' ? d.queueReady : undefined,
     candidates: count(d.candidates), status: count(d.status), saturated: typeof d.saturated === 'boolean' ? d.saturated : undefined };
-  return { elapsedMs: count(Date.parse(e.timestamp) - start), stage: known(e.stage, stages),
+  // Relative durations can exceed the general counter limit in a long session.
+  const elapsed = Date.parse(e.timestamp) - start;
+  return { elapsedMs: Number.isSafeInteger(elapsed) && elapsed >= 0 ? elapsed : undefined, stage: known(e.stage, stages),
     level: known(e.level, ['info', 'debug', 'warn', 'error']), details };
 }
 
@@ -119,6 +121,7 @@ const retainedStages = new Set(['phase1.begin', 'phase1.scan', 'phase1.eligible'
 // High-volume lookups can evict their own start before the helper returns.
 export class FullAutoLogs {
   private attempts: Attempt[] = [];
+  private earlier: Pick<Attempt, 'number' | 'events'>[] = [];
   private total = 0;
   private started = 0;
   private collecting = false;
@@ -133,7 +136,11 @@ export class FullAutoLogs {
     if (stage === 'phase1.begin') {
       this.started = Date.parse(event.timestamp);
       this.attempts.push({ number: ++this.total, events: [] });
-      if (this.attempts.length > 10) this.attempts.shift();
+      if (this.attempts.length > 10) {
+        const previous = this.attempts.shift();
+        if (previous) this.earlier.push({ number: previous.number, events: previous.events });
+        if (this.earlier.length > 90) this.earlier.shift();
+      }
       this.collecting = true;
     }
     const attempt = this.attempts[this.attempts.length - 1];
@@ -163,6 +170,7 @@ export class FullAutoLogs {
 
   bundle(events: DiagnosticEvent[], dropped: number, traces: TraceEvent[], unreadable?: number) {
     return { ...header('full-auto'), attemptCount: this.total, olderAttemptsDropped: this.total - this.attempts.length,
+      earlierAttempts: this.earlier, attemptsWithoutHistory: this.total - this.attempts.length - this.earlier.length,
       attempts: this.attempts, latestManualScan: this.manualScan, desktopResponses: this.operations,
       connector: connectorSummary(events, dropped, unreadable), trace: traceSummary(traces) };
   }

@@ -22,7 +22,29 @@ public class ViewPeer : FrameworkElementAutomationPeer {
     protected override AutomationControlType GetAutomationControlTypeCore() { return AutomationControlType.Custom; }
     protected override bool IsOffscreenCore() { return view.HiddenPage; }
 }
+// A custom host wraps the visible ERxGrid. It may project the very same
+// cells, misdirect just one indexed read, or lack grid support entirely.
+public class GridHost : View {
+    public DetailGrid Inner;
+    public GridHostPeer Peer;
+    protected override AutomationPeer OnCreateAutomationPeer() { Peer = new GridHostPeer(this); return Peer; }
+}
+public class GridHostPeer : ViewPeer, IGridProvider {
+    GridHost host;
+    public GridHostPeer(GridHost owner) : base(owner) { host = owner; }
+    public override object GetPattern(PatternInterface pattern) {
+        if (pattern == PatternInterface.Grid && host.Inner.OwnerMode != "phase-owner-no-pattern") return this;
+        return base.GetPattern(pattern);
+    }
+    public int RowCount { get { return host.Inner.RowCount; } }
+    public int ColumnCount { get { return 2; } }
+    public IRawElementProviderSimple GetItem(int row, int column) {
+        if (host.Inner.OwnerMode == "phase-owner-wrong-cell" && row == 10 && column == 1) row = 9;
+        return host.Inner.Peer.GetItem(row, column);
+    }
+}
 public class DetailGrid : FrameworkElement {
+    public GridHost Host;
     public string Folder, Pon;
     public bool ScrollOnly, FailScroll, RawOnly, Empty, NoAnchor, IndexedVisible, PointOnly, PointConnected, Ready = true;
     public bool AutoScrollNull, DelayedIndex, ZeroCount, InteriorOnly, StalePage;
@@ -184,6 +206,10 @@ public class CellPeer : FrameworkElementAutomationPeer, IValueProvider, IGridIte
     public int ColumnSpan { get { return 1; } }
     public IRawElementProviderSimple ContainingGrid {
         get {
+            if (grid.Host != null) {
+                if (grid.OwnerMode == "phase-owner-mixed" && row == 9) return ProviderFromPeer(grid.Peer);
+                return ProviderFromPeer(grid.Host.Peer);
+            }
             if (grid.OwnerMode == "phase-owner-match") return ProviderFromPeer(grid.Peer);
             // A contradictory provider points back to the cell rather than
             // the grid. Raw ancestry and all three visible rows still match.
@@ -317,6 +343,10 @@ public static class Fixture {
                     grid.Pon = "SYNTHETIC-NEXT"; grid.Peer.Refresh(); timer.Stop();
                     File.WriteAllText(Path.Combine(folder, "next-ready"), "ready");
                 }; timer.Start();
+            } else if (mode == "phase-owner-wrapper" || mode == "phase-owner-wrong-cell" ||
+                mode == "phase-owner-no-pattern" || mode == "phase-owner-mixed") {
+                grid.Host = new GridHost { Inner = grid, ProviderClass = "SyntheticHost" };
+                page.Children.Add(grid.Host); grid.Host.Children.Add(grid);
             } else page.Children.Add(grid);
             page.Children.Add(TextField("SIG", "OLD OPEN SIG"));
             var stale = new View { ProviderClass = "ERxWorkQueueDirectionsView", HiddenPage = true };
