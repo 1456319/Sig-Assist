@@ -73,8 +73,9 @@ technician/pharmacist checks.
 3. Enter the corrected SIG and explain the missed clause, incorrect translation,
    or preferred code in **Notes / Rationale**. Notes alone are allowed when the
    expected answer is not yet established. Click **Save Discrepancy Report**.
-4. Confirm that the saved report count increases. **Export discrepancy cases**
-   downloads the active cases from the current storage destination as JSON.
+4. Confirm that the saved report count increases. **Export case summary** saves
+   counts only. For replay or backup use **Private case exports → Export discrepancy cases**
+   to download the active cases from the current storage destination as JSON.
    This control is also available in Workbench and Settings.
 5. Export after each session, before changing folders, replacing the HTML at a
    different path, or clearing browser data. Keep the exported files; reports
@@ -85,7 +86,7 @@ correction, notes, timestamp, source build fingerprint, default template,
 abnormalities, and generated split-card context when available. Queue reports
 also include edited split-card drafts and review preference context. Older
 reports are included in exports even when they lack the new metadata.
-**Archive current reports** starts a fresh active list while keeping earlier reports saved. Use **Export archived reports** to export older cases or **Restore archived reports** to bring them back. New active exports omit archived cases, preventing repeated reports in each session. The count and success message appear only after storage accepts the write.
+**Archive current reports** starts a fresh active list while keeping earlier reports saved. Use **Private case exports → Export archived reports** to export older cases or **Restore archived reports** to bring them back. New active exports omit archived cases, preventing repeated reports in each session. The count and success message appear only after storage accepts the write.
 Clearing the order queue does not clear discrepancy reports. Browser storage
 can be cleared by policy or by the user; the exported JSON is the portable record.
 

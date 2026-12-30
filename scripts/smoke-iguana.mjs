@@ -205,6 +205,25 @@ try {
   assert.equal(lookup.cappedPages, 3);
   assert.equal(lookup.overlaps, 2000);
   assert.equal(report.summary.unreadableMessages, 1);
+  async function recoveryDownload(name) {
+    const pending = recoveryPage.waitForEvent('download');
+    await recoveryPage.getByRole('button', { name, exact: true }).click();
+    return JSON.parse(await readFile(await (await pending).path(), 'utf8'));
+  }
+  const scan = await recoveryDownload('Download PON detection report');
+  assert.equal(scan.format, 'sig-assist-summary-desktop');
+  assert.equal(scan.windows[0].openErx, true);
+  assert.doesNotMatch(JSON.stringify(scan), /DEMO-SITE|Process - 03|12\/2\/2026|New Prescription Request/);
+  await recoveryPage.getByText('Framework detection help', { exact: true }).click();
+  await recoveryPage.getByText('Private desktop export (contains patient data)', { exact: true }).click();
+  const fullScan = await recoveryDownload('Save private copy of last desktop scan');
+  assert.equal(fullScan.evidence.windows[0].title, 'Synthetic (DEMO-SITE)');
+  assert.equal(fullScan.evidence.windows[0].controls.at(-1).value, 'Process - 03');
+  await recoveryPage.getByTitle('Open Diagnostic Trace Logs').click();
+  const trace = await recoveryDownload('Export Bundle');
+  assert.equal(trace.format, 'sig-assist-summary-trace');
+  assert.ok(trace.events.length > 0);
+  assert.doesNotMatch(JSON.stringify(trace), /DEMO-SITE|SYN-TARGET|traceId|timestamp|message|stack/);
   assert.deepEqual(actions, ['detect', 'detect']);
   assert.deepEqual(errors, []);
   await recoveryPage.close();

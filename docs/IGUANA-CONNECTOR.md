@@ -40,9 +40,9 @@ resubmit/dequeue messages, change channels, or insert anything into Framework.
 7. If no order matches, **Search the last 7 days** widens the time window without
    another field. Saved results also filter as you type a patient reference,
    facility or drug. The live search uses the same text as Iguana's log filter.
-8. Expand **Capture import and diagnostics** to enable **Include payload
-   evidence** or **Export connector diagnostics**, including when a fetch returns
-   zero entries. This supplies the response-profile evidence for further fixes.
+8. Expand **Capture import and diagnostics** and use **Export connector
+   diagnostics**. This works even when a fetch returns zero entries. Keep payload
+   capture off for normal troubleshooting.
 9. To collect ongoing orders, **Start polling**. Keep Order Queue open: leaving
    that view stops polling. New arrivals do not switch away from the selected
    order or replace its technician draft.
@@ -215,9 +215,18 @@ complete collection of a saturated historical window.
 - A uniquely matched CancelRx from the same sender records an advisory and clears prior approval. Check the current DocuTrack Process folder and pending Framework order. Unmatched or conflicting identities are reported. Replays preserve technician cancellations.
 - HL7 records are classified for diagnostics and not queued by this adapter.
 
-## Verbose diagnostic evidence
+## Diagnostic exports
 
-**Export connector diagnostics** downloads a versioned JSON bundle containing:
+**Export connector diagnostics** saves `sig-assist-summary-connector.json` locally.
+It includes the build, relative timing, selected event categories, counts,
+hold and warning codes and the latest available Full Auto window structure.
+Choose it before the next attempt or leaving Order Queue. It excludes order
+text, source identifiers, free-form errors, connection settings and payloads.
+Review the file before sharing. Trace Logs also defaults to categories for
+**Export Bundle** and **Copy JSONL**. **Flush to Share** writes private logs.
+
+**Private connector export → Export private connector data** downloads a
+detailed local troubleshooting bundle. The private copy can include the following.
 
 - Source build fingerprint, browser/protocol, current state, last counts,
   configured server-time window, cursor, filter, channel and limit.
@@ -236,9 +245,8 @@ complete collection of a saturated historical window.
   so an untruncated API snapshot remains parseable; nested authentication removal
   does not leave orphan closing tags.
 
-Exports contain exact prescription data/resident references and are marked
-`redacted: false`; they are not anonymized. They stay local and are not uploaded
-automatically. Export before leaving Order Queue/closing the page: connector
+Private bundles contain exact prescription data and resident references. They are marked
+`redacted: false` and stay local. Export before leaving Order Queue because connector
 diagnostics/cursor are in memory. Queue metadata follows existing browser/folder
 persistence. Restart with an overlapping After time to recover missed logs;
 saved sources prevent duplicate orders. Console request/result/error JSON
