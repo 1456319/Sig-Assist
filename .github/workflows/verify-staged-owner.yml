@@ -1,0 +1,27 @@
+name: Verify staged grid ownership change
+on:
+  push:
+    branches: [ci/verify-fullauto-grid-owner]
+permissions:
+  contents: read
+jobs:
+  prepare:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: git apply --ignore-space-change owner.patch
+      - run: npm ci
+      - run: npm run prototype:package
+      - uses: actions/upload-artifact@v4
+        with:
+          name: checked-package
+          path: windows-demo/Sig-Assist-Windows-Demo.zip
+      - run: node scripts/smoke-framework-grid.mjs
+      - run: npm test
+      - run: node scripts/smoke-iguana.mjs

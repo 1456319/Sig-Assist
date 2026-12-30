@@ -1,0 +1,257 @@
+diff --git a/package-lock.json b/package-lock.json
+index 75136c2..fb15f83 100644
+--- a/package-lock.json
++++ b/package-lock.json
+@@ -1,12 +1,12 @@
+ {
+   "name": "vite-react-typescript-starter",
+-  "version": "0.1.53",
++  "version": "0.1.54",
+   "lockfileVersion": 3,
+   "requires": true,
+   "packages": {
+     "": {
+       "name": "vite-react-typescript-starter",
+-      "version": "0.1.53",
++      "version": "0.1.54",
+       "dependencies": {
+         "@hookform/resolvers": "^3.9.0",
+         "@radix-ui/react-accordion": "^1.2.0",
+diff --git a/package.json b/package.json
+index d6addbd..a135d8f 100644
+--- a/package.json
++++ b/package.json
+@@ -1,7 +1,7 @@
+ {
+   "name": "vite-react-typescript-starter",
+   "private": true,
+-  "version": "0.1.53",
++  "version": "0.1.54",
+   "type": "module",
+   "scripts": {
+     "dev": "vite",
+diff --git a/scripts/framework-erx-context.mjs b/scripts/framework-erx-context.mjs
+index 580ce19..ea28b63 100644
+--- a/scripts/framework-erx-context.mjs
++++ b/scripts/framework-erx-context.mjs
+@@ -180,7 +180,8 @@ export function queueRecheckDetails(input) {
+   const result = { queueCheck: check };
+   if (check === 'ROW_BINDING') {
+     if (['TITLE', 'VALUE'].includes(input.cellColumn)) result.cellColumn = input.cellColumn;
+-    if (['PATTERN_READ', 'COORDINATES', 'CONTAINING_GRID', 'NAME_FORMAT', 'NAME_COORDINATES',
++    if (['PATTERN_READ', 'COORDINATES', 'CONTAINING_GRID', 'OWNER_READ', 'OWNER_ID',
++      'OWNER_MISMATCH', 'OWNER_MISSING', 'OWNER_RECHECK', 'OWNER_NESTED', 'NAME_FORMAT', 'NAME_COORDINATES',
+       'PROCESS', 'PROTECTED_OR_TRIAGE', 'ANCESTRY', 'GRID_STATE'].includes(input.cellCheck)) result.cellCheck = input.cellCheck;
+   }
+   if (check.startsWith('ROW_') && ['MESSAGE', 'SENDER', 'PON'].includes(input.queueRow)) result.queueRow = input.queueRow;
+diff --git a/scripts/smoke-framework-grid.mjs b/scripts/smoke-framework-grid.mjs
+index c609333..736844a 100644
+--- a/scripts/smoke-framework-grid.mjs
++++ b/scripts/smoke-framework-grid.mjs
+@@ -65,7 +65,7 @@ try {
+   assert.equal(queueOnly.openErxWindows, 0); assert.deepEqual(queueOnly.pons, [], summary(queueOnly));
+   // The fixture uses nested WPF captions and no automation ID on the three
+   // wizard buttons, as in the installed provider. No production app is used.
+-  for (const mode of ['phase-folder', 'phase-denial', 'phase-disabled', 'phase-control', 'phase-overlay', 'phase-row-binding', 'phase-missing-cell', 'phase-late', 'phase-indexed', 'phase-shell', 'phase-wrong', 'phase-directions', 'phase-duplicate', 'phase-advance', 'phase-stuck']) {
++  for (const mode of ['phase-folder', 'phase-denial', 'phase-disabled', 'phase-control', 'phase-overlay', 'phase-owner-match', 'phase-owner-missing', 'phase-owner-conflict', 'phase-owner-span', 'phase-row-binding', 'phase-missing-cell', 'phase-late', 'phase-indexed', 'phase-shell', 'phase-wrong', 'phase-directions', 'phase-duplicate', 'phase-advance', 'phase-stuck']) {
+     const fixture = await launch(mode, 'open', mode);
+     const passive = await run({ action: 'detect' });
+     const detected = await run({ action: 'queue-window', entryWindow: passive.entryWindow });
+@@ -78,13 +78,24 @@ try {
+     assert.equal(detected.pon, 'SYNTHETIC-OPEN');
+     const clicks = () => readFile(path.join(fixture.dir, 'invocations'), 'utf8');
+     await assert.rejects(clicks());
+-    if (['phase-advance', 'phase-stuck', 'phase-indexed', 'phase-shell', 'phase-wrong', 'phase-directions', 'phase-duplicate', 'phase-row-binding', 'phase-missing-cell', 'phase-late'].includes(mode)) {
++    if (['phase-advance', 'phase-stuck', 'phase-indexed', 'phase-shell', 'phase-wrong', 'phase-directions', 'phase-duplicate', 'phase-owner-match', 'phase-owner-missing', 'phase-owner-conflict', 'phase-owner-span', 'phase-row-binding', 'phase-missing-cell', 'phase-late'].includes(mode)) {
+       assert.ok(detected.queueBinding, mode + ' binding ' + summary(detected));
+       const input = { action: 'process-request', queueBinding: detected.queueBinding, entryWindow: detected.entryWindow };
+       const changed = await run({ ...input, queueBinding: { ...input.queueBinding, messageId: 'OTHER' } });
+       assert.equal(changed.attempted, false);
+       assert.ok(['INITIAL_CONFLICT', 'ROW_IDENTITY'].includes(changed.queueCheck), JSON.stringify(changed));
+       await assert.rejects(clicks());
++      if (mode === 'phase-owner-conflict' || mode === 'phase-owner-span') {
++        const result = await run(input);
++        assert.equal(result.attempted, false, JSON.stringify(result));
++        assert.equal(result.queueCheck, 'ROW_BINDING');
++        assert.equal(result.visibleIdentity, 'ALL_MATCH');
++        assert.equal(result.queueRow, 'MESSAGE');
++        assert.equal(result.cellColumn, 'TITLE');
++        assert.equal(result.cellCheck, mode === 'phase-owner-conflict' ? 'OWNER_MISMATCH' : 'OWNER_MISSING', JSON.stringify(result));
++        await assert.rejects(clicks());
++        await stop(fixture.app); continue;
++      }
+       if (mode === 'phase-row-binding') {
+         const misdirected = await run(input);
+         assert.equal(misdirected.attempted, false);
+@@ -134,7 +145,7 @@ try {
+           const approved = await run(transfer);
+           assert.equal(approved.verified, true, JSON.stringify(approved));
+         }
+-      } else if (['phase-advance', 'phase-indexed', 'phase-shell'].includes(mode)) {
++      } else if (['phase-advance', 'phase-indexed', 'phase-shell', 'phase-owner-match', 'phase-owner-missing'].includes(mode)) {
+         assert.equal(result.destinationEvidence, 'page_only');
+         assert.deepEqual(result.fields, {});
+         assert.equal(result.verified, true);
+diff --git a/tests/fixtures/FrameworkGridFixture.cs b/tests/fixtures/FrameworkGridFixture.cs
+index f2940f1..bfabd65 100644
+--- a/tests/fixtures/FrameworkGridFixture.cs
++++ b/tests/fixtures/FrameworkGridFixture.cs
+@@ -28,6 +28,7 @@ public class DetailGrid : FrameworkElement {
+     public bool AutoScrollNull, DelayedIndex, ZeroCount, InteriorOnly, StalePage;
+     public bool AccessibilityTest, ScreenReaderRequired, AccessibilityFault;
+     public bool PhaseOne, PartialPeers, MissingIndexedCell, MisdirectedCell;
++    public string OwnerMode;
+     public Action OnIdentityRead;
+     public int RequestedRow = -1, PonRow = -1;
+     public int IndexedRow = -1;
+@@ -147,7 +148,7 @@ public class DetailGridPeer : FrameworkElementAutomationPeer, IGridProvider, ISc
+         if (vertical == ScrollAmount.SmallDecrement) SetScrollPercent(-1, Math.Max(0, VerticalScrollPercent - 200.0 / (grid.RowCount - 30)));
+     }
+ }
+-public class CellPeer : FrameworkElementAutomationPeer, IValueProvider {
++public class CellPeer : FrameworkElementAutomationPeer, IValueProvider, IGridItemProvider {
+     DetailGrid grid;
+     int row, col;
+     public CellPeer(DetailGrid owner, int rowIndex, int columnIndex) : base(new TextBlock()) { grid = owner; row = rowIndex; col = columnIndex; }
+@@ -173,7 +174,23 @@ public class CellPeer : FrameworkElementAutomationPeer, IValueProvider {
+     protected override bool IsControlElementCore() { return !grid.RawOnly && !(grid.PartialPeers && row == grid.PonRow); }
+     protected override bool IsContentElementCore() { return !grid.RawOnly && !(grid.PartialPeers && row == grid.PonRow); }
+     protected override bool IsEnabledCore() { return true; }
+-    public override object GetPattern(PatternInterface pattern) { return pattern == PatternInterface.Value ? this : null; }
++    public override object GetPattern(PatternInterface pattern) {
++        if (pattern == PatternInterface.GridItem && grid.OwnerMode != null) return this;
++        return pattern == PatternInterface.Value ? this : null;
++    }
++    public int Row { get { return row; } }
++    public int Column { get { return col; } }
++    public int RowSpan { get { return grid.OwnerMode == "phase-owner-span" ? 2 : 1; } }
++    public int ColumnSpan { get { return 1; } }
++    public IRawElementProviderSimple ContainingGrid {
++        get {
++            if (grid.OwnerMode == "phase-owner-match") return ProviderFromPeer(grid.Peer);
++            // A contradictory provider points back to the cell rather than
++            // the grid. Raw ancestry and all three visible rows still match.
++            if (grid.OwnerMode == "phase-owner-conflict") return ProviderFromPeer(this);
++            return null;
++        }
++    }
+     public bool IsReadOnly { get { return true; } }
+     public string Value { get { return grid.PartialPeers && row == grid.PonRow ? "" : TextValue; } }
+     public void SetValue(string value) { throw new InvalidOperationException("Read only"); }
+@@ -242,6 +259,7 @@ public static class Fixture {
+                 page.Children.Add(TextField("CurrentFolder", "Process - 02"));
+             }
+             if (mode.StartsWith("phase-")) {
++                if (mode.StartsWith("phase-owner-")) grid.OwnerMode = mode;
+                 grid.MisdirectedCell = mode == "phase-row-binding";
+                 grid.MissingIndexedCell = mode == "phase-missing-cell";
+                 grid.PhaseOne = true; grid.ScrollOnly = false; grid.Start = 0; grid.PonRow = mode == "phase-indexed" ? 67 : 10;
+diff --git a/tests/fullAutoLogs.test.ts b/tests/fullAutoLogs.test.ts
+index b44da4f..a5aaef2 100644
+--- a/tests/fullAutoLogs.test.ts
++++ b/tests/fullAutoLogs.test.ts
+@@ -37,6 +37,19 @@ describe('Full Auto diagnostic bundle', () => {
+     expect(JSON.stringify(bundle)).not.toContain('"port"');
+   });
+ 
++  it('retains fixed grid ownership reasons without exposing provider details', () => {
++    for (const cellCheck of ['CONTAINING_GRID', 'OWNER_READ', 'OWNER_ID', 'OWNER_MISMATCH',
++      'OWNER_MISSING', 'OWNER_RECHECK', 'OWNER_NESTED']) {
++      const logs = new FullAutoLogs();
++      logs.record(event('phase1.begin'));
++      logs.record(event('phase1.hold', { queueCheck: 'ROW_BINDING', queueRow: 'MESSAGE', cellColumn: 'TITLE',
++        cellCheck, ownerId: privateText, error: privateText, visibleIdentity: 'ALL_MATCH' }));
++      const report = logs.bundle([], 0, []);
++      expect(report.attempts[0].events[1].details.cellCheck).toBe(cellCheck);
++      expect(JSON.stringify(report)).not.toContain(privateText);
++    }
++  });
++
+   it('caps attempts, never reuses an earlier scan and rejects unknown native categories', () => {
+     const logs = new FullAutoLogs();
+     expect(logs.bundle([], 0, []).attempts).toEqual([]);
+diff --git a/windows/FrameworkDesktop.cs b/windows/FrameworkDesktop.cs
+index 69ca9b3..fecd306 100644
+--- a/windows/FrameworkDesktop.cs
++++ b/windows/FrameworkDesktop.cs
+@@ -1056,7 +1056,9 @@ public static class FrameworkDesktop {
+     }
+     // Distinguish inaccessible metadata from contradictory evidence. Never
+     // forward cell text, grid IDs, process IDs, names or exception messages.
+-    static bool BoundCell(AutomationElement cell, string grid, int row, int column, EntryWindow entry, QueueRecheck held) {
++    static bool BoundCell(AutomationElement cell, string grid, GridPattern source, int row, int column, EntryWindow entry, QueueRecheck held) {
++        bool missingOwner = false;
++        var indexed = cell;
+         held.cellColumn = column == 0 ? "TITLE" : "VALUE";
+         held.cellCheck = "PATTERN_READ";
+         object item;
+@@ -1064,8 +1066,26 @@ public static class FrameworkDesktop {
+             held.cellCheck = "COORDINATES";
+             var p = ((GridItemPattern)item).Current;
+             if (p.Row != row || p.Column != column) return false;
+-            held.cellCheck = "CONTAINING_GRID";
+-            if (Id(p.ContainingGrid) != grid) return false;
++            // Distinguish an omitted provider property from a conflicting owner.
++            // A read exception, stale reference or different grid always stops.
++            held.cellCheck = "OWNER_READ";
++            var owner = p.ContainingGrid;
++            missingOwner = owner == null;
++            if (!missingOwner) {
++                held.cellCheck = "OWNER_ID";
++                var ownerId = Id(owner);
++                held.cellCheck = "OWNER_MISMATCH";
++                if (ownerId != grid) return false;
++            } else {
++                // The selected grid must independently prove this exact visible
++                // cell. Never substitute visible text for an indexed read.
++                held.cellCheck = "OWNER_MISSING";
++                if (held.visibleIdentity != "ALL_MATCH" || cell.Current.IsOffscreen ||
++                    !cell.Current.IsEnabled || p.RowSpan != 1 || p.ColumnSpan != 1) return false;
++                var name = GridCellName.Match(cell.Current.Name ?? "");
++                if (name.Success && (name.Groups[1].Value != row.ToString() ||
++                    name.Groups[2].Value != column.ToString())) return false;
++            }
+         } else {
+             held.cellCheck = "NAME_FORMAT";
+             var match = GridCellName.Match(cell.Current.Name ?? "");
+@@ -1083,9 +1103,31 @@ public static class FrameworkDesktop {
+             if (Id(cell) == grid) {
+                 held.cellCheck = "GRID_STATE";
+                 if (current.IsOffscreen || !current.IsEnabled) return false;
++                if (missingOwner) {
++                    held.cellCheck = "OWNER_RECHECK";
++                    if (depth == 0 || current.ControlType != ControlType.DataGrid ||
++                        current.AutomationId != "ERxGrid") return false;
++                    // Reacquire through the same grid after walking the raw
++                    // parent chain. Reject recycling, even with identical text.
++                    var again = source.GetItem(row, column);
++                    if (again == null || !Automation.Compare(indexed, again)) return false;
++                    var check = ((GridItemPattern)again.GetCurrentPattern(GridItemPattern.Pattern)).Current;
++                    if (check.Row != row || check.Column != column || check.RowSpan != 1 || check.ColumnSpan != 1 ||
++                        again.Current.IsOffscreen || !again.Current.IsEnabled || again.Current.IsPassword ||
++                        again.Current.ProcessId != entry.pid) return false;
++                    var secondOwner = check.ContainingGrid;
++                    if (secondOwner != null && Id(secondOwner) != grid) return false;
++                }
+                 held.cellCheck = held.cellColumn = null;
+                 return true;
+             }
++            if (missingOwner) {
++                held.cellCheck = "OWNER_NESTED";
++                if (current.ControlType == ControlType.DataGrid || current.ControlType == ControlType.Table ||
++                    Object.Equals(cell.GetCurrentPropertyValue(AutomationElement.IsGridPatternAvailableProperty), true))
++                    return false;
++                held.cellCheck = "ANCESTRY";
++            }
+             cell = TreeWalker.RawViewWalker.GetParent(cell);
+         }
+         return false;
+@@ -1122,7 +1164,7 @@ public static class FrameworkDesktop {
+             var value = grid.GetItem(index, 1);
+             if (title == null || value == null) { held.queueCheck = "ROW_MISSING"; return false; }
+             held.queueCheck = "ROW_BINDING";
+-            if (!BoundCell(title, bound.grid, index, 0, entry, held) || !BoundCell(value, bound.grid, index, 1, entry, held)) return false;
++            if (!BoundCell(title, bound.grid, grid, index, 0, entry, held) || !BoundCell(value, bound.grid, grid, index, 1, entry, held)) return false;
+             held.queueCheck = "ROW_READ";
+             string label = CellText(title), content = CellText(value);
+             held.queueCheck = "ROW_CONFLICT";
