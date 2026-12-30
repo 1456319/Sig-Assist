@@ -8,7 +8,7 @@ Download [the Prototype-FullAuto ZIP](https://github.com/1456319/Sig-Assist/raw/
 
 Open a NewRx in a Process or Sweep work queue and click **Full Auto** once. It checks the order and translation, invokes **Process Request** once if eligible and stops on the next screen. Later wizard screens and final review remain manual. See [the workflow and holds](docs/FRAMEWORK-DESKTOP.md).
 
-For a Full Auto hold, use **Capture import and diagnostics → Export connector diagnostics** before trying again or leaving Order Queue. In v0.1.51, `sig-assist-summary-connector.json` contains categorized events and the latest available Full Auto scan structure. Review the summary before sharing. Private exports, case backups and screenshots can contain patient information.
+If Full Auto stops, click **Export all logs** beside **Full Auto** before leaving Order Queue or reloading. Review `sig-assist-summary-full-auto.json` before sharing. It includes recent attempts and their available scans, desktop timings, and connector and trace summaries. You can leave payload capture off. See [how to read a hold](docs/FRAMEWORK-DESKTOP.md#diagnosing-a-phase-1-hold).
 
 Both checkout shortcuts call [windows/launch-connector.cmd](windows/launch-connector.cmd). This is the only connector launcher to edit. The ZIP installs that implementation directly. Checkouts use the local build. Extracted copies can update to newer release versions.
 

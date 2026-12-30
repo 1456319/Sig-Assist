@@ -10,9 +10,15 @@ The current boundary is the next verified wizard page. Later patient or product 
 
 ### Diagnosing a Phase 1 hold
 
+In v0.1.53, click **Export all logs** next to **Full Auto** while the queue page is still open. Save `sig-assist-summary-full-auto.json` before refreshing or leaving the page. The button uses data already in memory. It does not scan Framework, repeat a lookup or invoke Process Request.
+
+The report includes the latest ten attempts with up to 32 selected events each, the available scan for each attempt, the latest manual scan, up to 80 desktop responses, and connector and trace summaries. `attemptCount` counts all attempts in this session. `olderAttemptsDropped` counts those outside the ten-attempt history. A report with zero attempts cannot explain a hold from an earlier session. Review the file before sharing. Leave private exports, recordings and payload capture off for this check.
+
+For `ROW_BINDING`, open the last attempt's `phase1.hold` event. Under `details`, check `queueRow` for the row and `cellColumn` for the label (`TITLE`) or contents (`VALUE`). `cellCheck` identifies where verification stopped. For example, `NAME_FORMAT` means the helper could not parse the cell coordinates from its name. `NAME_COORDINATES` means the parsed coordinates disagreed with the request. `ALL_MATCH` describes the visible identifiers only. It does not establish that the fresh indexed read returned the same cell.
+
 If Full Auto reports `QUEUE_WARNING`, no automatic click was attempted at that check. A read-only Iguana lookup can still populate the review. The initial check distinguishes visible EPCS or HL7 warning fields, a dialog, an unexpected child window and a failed warning check. Even a blank warning field counts. The native helper recognizes the specific enabled Framework queue host and optional disabled background form. Other nested windows still block the action.
 
-Before another attempt, select **Capture import and diagnostics → Export connector diagnostics**. The latest available automatic scan stays with the page even after a manual desktop inspection. A new Full Auto run clears it. If acquisition fails before a scan returns, the hold can be present without a tree. Only the most recent automatic scan is retained, even when the event list contains several attempts.
+The separate **Capture import and diagnostics → Export connector diagnostics** option keeps only the latest automatic scan. A manual inspection leaves that scan intact. A new Full Auto attempt clears it. If acquisition fails before a scan returns, a hold may have no tree.
 
 ## Manual workflow
 
