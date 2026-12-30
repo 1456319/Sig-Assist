@@ -1074,26 +1074,50 @@ public static class FrameworkDesktop {
         }
         return false;
     }
-    static bool FreshQueueRows(WindowInfo window, QueueBinding bound, EntryWindow entry) {
+    // Only fixed labels cross the helper boundary. Set the check before a UIA
+    // call so a provider exception identifies the operation without its text.
+    sealed class QueueRecheck {
+        public bool ok = false, attempted = false, uncertain = false;
+        public string code = "QUEUE_CHANGED", queueCheck = "BINDING_READ", queueRow, visibleIdentity;
+    }
+    static bool FreshQueueRows(WindowInfo window, QueueBinding bound, EntryWindow entry, QueueRecheck held) {
+        held.queueCheck = "GRID_BINDING";
         var table = window.controls.Single(c => c.id == bound.grid).element;
         if (!WorkflowWithin(table, bound.page, entry)) return false;
         // Read only the bound indices. Never rescan another window or advance
         // on the strength of stale rows collected before the network request.
+        held.queueCheck = "GRID_PATTERN";
         var grid = (GridPattern)table.GetCurrentPattern(GridPattern.Pattern);
         if (grid.Current.ColumnCount != 2) return false;
+        var info = window.grids.Single();
+        // This describes the fresh viewport *before* indexed reads. Matching
+        // visible text alone never authorizes an invocation.
+        held.visibleIdentity = info.id == bound.grid &&
+            info.rows.Any(r => r.index == bound.messageRow && Trim(r.title) == "Message ID" && Trim(r.value) == bound.messageId) &&
+            info.rows.Any(r => r.index == bound.senderRow && Trim(r.title) == "Sender ID" && Trim(r.value) == bound.sender) &&
+            info.rows.Any(r => r.index == bound.ponRow && PonTitle(r.title) && Trim(r.value) == bound.pon)
+            ? "ALL_MATCH" : "NOT_CONFIRMED";
         foreach (int index in new[] { bound.messageRow, bound.senderRow, bound.ponRow }) {
+            held.queueRow = index == bound.messageRow ? "MESSAGE" : index == bound.senderRow ? "SENDER" : "PON";
+            held.queueCheck = "ROW_RANGE";
             if (index < 0 || index >= grid.Current.RowCount) return false;
+            held.queueCheck = "ROW_LOOKUP";
             var title = grid.GetItem(index, 0);
             var value = grid.GetItem(index, 1);
+            if (title == null || value == null) { held.queueCheck = "ROW_MISSING"; return false; }
+            held.queueCheck = "ROW_BINDING";
             if (!BoundCell(title, bound.grid, index, 0, entry) || !BoundCell(value, bound.grid, index, 1, entry)) return false;
+            held.queueCheck = "ROW_READ";
             string label = CellText(title), content = CellText(value);
-            var info = window.grids.Single();
+            held.queueCheck = "ROW_CONFLICT";
             if (info.rows.Any(r => r.index == index && (Trim(r.title) != label || Trim(r.value) != content))) return false;
             AddRow(info, index, label, content);
+            held.queueCheck = "ROW_IDENTITY";
             if (index == bound.messageRow && (label != "Message ID" || content != bound.messageId) ||
                 index == bound.senderRow && (label != "Sender ID" || content != bound.sender) ||
                 index == bound.ponRow && (!PonTitle(label) || content != bound.pon)) return false;
         }
+        held.queueRow = null;
         return true;
     }
     // A stable wizard page proves navigation only. For field discovery require
@@ -1147,24 +1171,37 @@ public static class FrameworkDesktop {
         return "";
     }
     static object ProcessQueueOnce(Dictionary<string, object> input, EntryWindow entry, string testProcess) {
-        var held = new { ok = false, attempted = false, uncertain = false, code = "QUEUE_CHANGED" };
+        var held = new QueueRecheck();
         var uncertain = new { ok = false, attempted = true, uncertain = true, code = "CHECK_FRAMEWORK" };
         try {
             var expected = Json.Deserialize<QueueBinding>(Serialize(input["queueBinding"]));
-            if (expected == null || !QueueUnobstructed(entry, testProcess)) return held;
+            if (expected == null) return held;
+            held.queueCheck = "INITIAL_FOCUS";
+            if (!QueueUnobstructed(entry, testProcess)) return held;
             var clock = Stopwatch.StartNew();
             // Re-read just the three identified rows, never scroll the
             // queue or run accessibility recovery to make a click possible.
+            held.queueCheck = "INITIAL_SCAN";
             var initial = Scan(testProcess, false, false, entry).windows.Single();
-            if (initial.incomplete || QueueBlocked(initial) || ContradictsQueue(initial, expected) ||
-                !FreshQueueRows(initial, expected, entry)) return held;
+            if (initial.incomplete) return held;
+            held.queueCheck = "INITIAL_WARNING";
+            if (QueueBlocked(initial)) return held;
+            held.queueCheck = "INITIAL_CONFLICT";
+            if (ContradictsQueue(initial, expected) || !FreshQueueRows(initial, expected, entry, held)) return held;
             // GetItem can cause a provider refresh. Rebuild the entire shell
             // afterwards to catch a late modal, order change or disabled button.
+            held.queueCheck = "FINAL_SCAN";
             var snapshot = Scan(testProcess, false, false, entry);
             var final = snapshot.windows.Single();
-            if (final.incomplete || QueueBlocked(final) || ContradictsQueue(final, expected)) return held;
+            if (final.incomplete) return held;
+            held.queueCheck = "FINAL_WARNING";
+            if (QueueBlocked(final)) return held;
+            held.queueCheck = "FINAL_CONFLICT";
+            if (ContradictsQueue(final, expected)) return held;
+            held.queueCheck = "FINAL_GRID";
             var grid = final.grids.Single();
             if (grid.id != expected.grid) return held;
+            held.queueCheck = "FINAL_ROWS";
             foreach (var row in initial.grids.Single().rows.Where(r =>
                 r.index == expected.ponRow || r.index == expected.messageRow || r.index == expected.senderRow)) {
                 if (grid.rows.Any(r => r.index == row.index && (r.title != row.title || r.value != row.value))) return held;
@@ -1172,18 +1209,28 @@ public static class FrameworkDesktop {
             }
             ControlInfo process;
             string hold;
+            held.queueCheck = "FINAL_REBIND";
             var fresh = BindQueue(snapshot, expected.pon, testProcess, out process, out hold);
-            if (fresh == null || fresh.facility != null && expected.facility != null && expected.facility != fresh.facility) return held;
+            if (fresh == null) { held.queueCheck = hold; return held; }
+            held.queueCheck = "FACILITY_CHANGED";
+            if (fresh.facility != null && expected.facility != null && expected.facility != fresh.facility) return held;
             // Facility is often above the scrolled viewport. All three stable
             // identifiers, their indices, the wizard, controls and header must match.
             fresh.facility = expected.facility;
+            held.queueCheck = "BINDING_CHANGED";
             if (Serialize(fresh) != Serialize(expected)) return held;
+            held.queueCheck = "BUTTON_PATTERN";
             var button = process.element;
             var invoke = (InvokePattern)button.GetCurrentPattern(InvokePattern.Pattern);
-            if (!QueueCaption(process, "BackButton", "Process Request", entry, expected.wizard) ||
-                !QueueUnobstructed(entry, testProcess) || !WorkflowWithin(button, entry.id, entry) ||
-                !button.Current.IsEnabled || button.Current.IsOffscreen || clock.ElapsedMilliseconds > 12000 ||
-                GetForegroundWindow() != new IntPtr(entry.handle)) return held;
+            held.queueCheck = "BUTTON_CAPTION";
+            if (!QueueCaption(process, "BackButton", "Process Request", entry, expected.wizard)) return held;
+            held.queueCheck = "FINAL_FOCUS";
+            if (!QueueUnobstructed(entry, testProcess)) return held;
+            held.queueCheck = "BUTTON_STATE";
+            if (!WorkflowWithin(button, entry.id, entry) || !button.Current.IsEnabled || button.Current.IsOffscreen) return held;
+            if (clock.ElapsedMilliseconds > 12000) { held.queueCheck = "RECHECK_TIMEOUT"; return held; }
+            held.queueCheck = "FINAL_FOCUS";
+            if (GetForegroundWindow() != new IntPtr(entry.handle)) return held;
             writeAttempted = true;
             invoke.Invoke();
             var wait = Stopwatch.StartNew();

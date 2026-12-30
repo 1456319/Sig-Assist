@@ -42,6 +42,20 @@ describe('default diagnostic downloads', () => {
     expect(JSON.stringify(out)).not.toContain(stamp);
   });
 
+  it('keeps only fixed recheck categories, scoped to holds', () => {
+    const details = { code: 'QUEUE_CHANGED', queueCheck: 'ROW_LOOKUP', queueRow: 'SENDER',
+      visibleIdentity: 'ALL_MATCH', grid: privateText };
+    const events = [details, { ...details, queueCheck: privateText }, { ...details, queueRow: privateText, visibleIdentity: privateText }]
+      .map(d => ({ details: d, stage: 'phase1.hold', timestamp: stamp, level: 'warn', message: privateText }));
+    const out = connectorSummary([...events, { ...events[0], stage: 'lookup.results' }] as Parameters<typeof connectorSummary>[0], 0);
+    expect(out.events[0].details).toMatchObject({ reason: 'QUEUE_CHANGED', queueCheck: 'ROW_LOOKUP',
+      queueRow: 'SENDER', visibleIdentity: 'ALL_MATCH' });
+    expect(out.events[1].details.queueCheck).toBeUndefined();
+    expect(out.events[2].details.queueRow).toBeUndefined();
+    expect(out.events[3].details.queueCheck).toBeUndefined();
+    expect(JSON.stringify(out)).not.toContain(privateText);
+  });
+
   it('drops trace messages, stacks, arbitrary keys, paths and timestamps', () => {
     const out = traceSummary([{ id: privateText, traceId: privateText, timestamp: stamp, layer: 'intake',
       component: privateText, level: 'WARN', message: privateText, error: { name: privateText, message: privateText, stack: privateText },

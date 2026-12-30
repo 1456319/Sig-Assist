@@ -1,6 +1,6 @@
 import { connectorSummary, desktopSummary, downloadSummary } from '../lib/diagnostics/shareable';
 import { recordIntakeWorkflow } from '../lib/diagnostics/orderWorkflow';
-import { receivedTimeFallbackHold } from '../../scripts/framework-erx-context.mjs';
+import { receivedTimeFallbackHold, queueRecheckDetails, queueRecheckMessage } from '../../scripts/framework-erx-context.mjs';
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { toast } from 'sonner';
 import { useReviewSession } from '../hooks/use-review-session';
@@ -308,7 +308,7 @@ export function IguanaConnectorPanel({ onSelect, searchQuery, onSearchChange, on
         const preflight = await probeAdvancementIdentity();
         if (!current()) return;
         if (!preflight.ok) {
-          const message = `Phase 1 hold (${preflight.reason}): connector/helper build identity could not be verified. Restart from the current ZIP before retrying.`;
+          const message = `Phase 1 hold (${preflight.reason}): connector/helper build identity could not be verified. Close old Sig-Assist tabs and restart the connector from the current ZIP.`;
           diagnostics.emit('warn', 'phase1.hold', message, { reason: preflight.reason });
           setPhaseOneStatus(message);
           return;
@@ -375,8 +375,11 @@ export function IguanaConnectorPanel({ onSelect, searchQuery, onSearchChange, on
             diagnostics.emit('error', 'phase1.uncertain', message, { code: advance.code });
             setPhaseOneStatus(message);
           } else {
-            const message = `Phase 1 hold (${advance.code || 'QUEUE_CHANGED'}): Framework Work Queue changed before clicking. No click was attempted.`;
-            diagnostics.emit('warn', 'phase1.hold', message, { code: advance.code });
+            const why = advance.code === 'HELPER_CHANGED' ? 'The connector or helper changed. Reopen the current build.'
+              : advance.code === 'BUSY' ? 'Another desktop operation was in progress.'
+              : queueRecheckMessage(advance);
+            const message = `Phase 1 hold (${advance.code || 'QUEUE_CHANGED'}): ${why} No click was attempted.`;
+            diagnostics.emit('warn', 'phase1.hold', message, { code: advance.code, ...queueRecheckDetails(advance) });
             setPhaseOneStatus(message);
           }
         } catch {

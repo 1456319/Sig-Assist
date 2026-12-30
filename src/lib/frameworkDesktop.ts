@@ -1,4 +1,4 @@
-import { extractErxContext, type ErxContext } from '../../scripts/framework-erx-context.mjs';
+import { extractErxContext, type ErxContext, type QueueRecheckDetails } from '../../scripts/framework-erx-context.mjs';
 import { recordPilotEvent } from './pilotDiagnostics';
 
 export const rxEntryFields = [
@@ -6,7 +6,7 @@ export const rxEntryFields = [
 ] as const;
 export type RxEntryField = typeof rxEntryFields[number][0];
 
-export interface FrameworkDetection {
+export interface FrameworkDetection extends QueueRecheckDetails {
   ok: boolean;
   error?: string;
   code?: string;
