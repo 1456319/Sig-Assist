@@ -234,6 +234,7 @@ try {
   let showDirections = false;
   let showWarning = false;
   let missingRow = false;
+  let wrongBinding = false;
   const queueBinding = { pon: 'SYN-ONCE', messageId: 'SYNTHETIC-MESSAGE', sender: 'DEMO-SENDER', facility: 'DEMO-SITE' };
   const phaseDesktop = createDesktopSession({ run: async input => {
     operations.push(input.action);
@@ -251,6 +252,9 @@ try {
     assert.equal(input.action, 'process-request');
     assert.equal(input.queueBinding, queueBinding);
     assert.equal(input.helperId, 'fixture-artifact');
+    if (wrongBinding) return { ok: false, attempted: false, code: 'QUEUE_CHANGED', queueCheck: 'ROW_BINDING',
+      queueRow: 'MESSAGE', visibleIdentity: 'ALL_MATCH', cellColumn: 'VALUE', cellCheck: 'NAME_COORDINATES',
+      actualValue: 'PRIVATE-VALUE' };
     if (missingRow) return { ok: false, attempted: false, code: 'QUEUE_CHANGED', queueCheck: 'ROW_MISSING',
       queueRow: 'SENDER', visibleIdentity: 'ALL_MATCH', actualValue: 'PRIVATE-VALUE' };
     if (showDirections) return { ok: true, verified: true, attempted: true, page: 'directions',
@@ -315,6 +319,33 @@ try {
   });
   assert.doesNotMatch(JSON.stringify(missing), /PRIVATE-|SYN-ONCE|DEMO-|SYNTHETIC/i);
   assert.deepEqual(operations.slice(8), ['queue-window', 'query', 'process-request']);
+  assert.deepEqual(errors, []);
+  await once.getByText('Capture import and diagnostics', { exact: true }).click();
+  wrongBinding = true;
+  await trigger.click();
+  await once.getByRole('status').filter({ hasText: /ROW_BINDING \/ MESSAGE \/ VALUE \/ NAME_COORDINATES/ }).first().waitFor();
+  const beforeExport = [...operations];
+  const allDownload = once.waitForEvent('download');
+  await once.getByRole('button', { name: 'Export all logs', exact: true }).click();
+  const file = await allDownload;
+  assert.equal(file.suggestedFilename(), 'sig-assist-summary-full-auto.json');
+  const all = JSON.parse(await readFile(await file.path(), 'utf8'));
+  assert.equal(all.redacted, true);
+  assert.equal(all.attemptCount, 5);
+  assert.equal(all.attempts[2].scan.windows[0].tree[0].type, 'ControlType.Window');
+  assert.equal(all.attempts[3].events.at(-1).details.queueCheck, 'ROW_MISSING');
+  assert.deepEqual(all.attempts[4].events.at(-1).details, {
+    reason: 'QUEUE_CHANGED', queueCheck: 'ROW_BINDING', queueRow: 'MESSAGE', visibleIdentity: 'ALL_MATCH',
+    cellColumn: 'VALUE', cellCheck: 'NAME_COORDINATES',
+  });
+  for (const stage of ['phase1.begin', 'phase1.scan', 'lookup.results', 'phase1.eligible', 'phase1.dispatch', 'phase1.hold']) {
+    assert.ok(all.attempts[4].events.some(e => e.stage === stage), stage);
+  }
+  assert.equal(all.desktopResponses.at(-1).operation, 'process-request');
+  assert.ok(all.trace.eventCount > 0);
+  assert.ok(all.connector.events.some(e => e.stage === 'phase1.advanced'));
+  assert.doesNotMatch(JSON.stringify(all), /PRIVATE-|SYN-ONCE|DEMO-|SYNTHETIC|fixture-artifact|ALIAS/i);
+  assert.deepEqual(operations, beforeExport);
   assert.deepEqual(errors, []);
   await once.close();
   console.log('Phase 1 packaged connector passed: focused selection, current lookup, single transition and replay hold.');

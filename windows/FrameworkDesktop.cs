@@ -1054,22 +1054,38 @@ public static class FrameworkDesktop {
                 facility = grid.rows.Where(r => Trim(r.title) == "Facility ID").Select(r => Trim(r.value)).Distinct().SingleOrDefault() };
         } catch { return null; }
     }
-    static bool BoundCell(AutomationElement cell, string grid, int row, int column, EntryWindow entry) {
-        if (cell == null) return false;
-        // Indexed providers can expose connected cells outside the viewport.
-        // Require both exact coordinates and ancestry to the selected grid.
+    // Distinguish inaccessible metadata from contradictory evidence. Never
+    // forward cell text, grid IDs, process IDs, names or exception messages.
+    static bool BoundCell(AutomationElement cell, string grid, int row, int column, EntryWindow entry, QueueRecheck held) {
+        held.cellColumn = column == 0 ? "TITLE" : "VALUE";
+        held.cellCheck = "PATTERN_READ";
         object item;
         if (cell.TryGetCurrentPattern(GridItemPattern.Pattern, out item)) {
+            held.cellCheck = "COORDINATES";
             var p = ((GridItemPattern)item).Current;
-            if (p.Row != row || p.Column != column || Id(p.ContainingGrid) != grid) return false;
+            if (p.Row != row || p.Column != column) return false;
+            held.cellCheck = "CONTAINING_GRID";
+            if (Id(p.ContainingGrid) != grid) return false;
         } else {
+            held.cellCheck = "NAME_FORMAT";
             var match = GridCellName.Match(cell.Current.Name ?? "");
-            if (!match.Success || match.Groups[1].Value != row.ToString() || match.Groups[2].Value != column.ToString()) return false;
+            if (!match.Success) return false;
+            held.cellCheck = "NAME_COORDINATES";
+            if (match.Groups[1].Value != row.ToString() || match.Groups[2].Value != column.ToString()) return false;
         }
         for (int depth = 0; cell != null && depth < 24; depth++) {
+            held.cellCheck = "PROCESS";
             var current = cell.Current;
-            if (current.ProcessId != entry.pid || current.IsPassword || current.ClassName == "ERxTriageManagerView") return false;
-            if (Id(cell) == grid) return !current.IsOffscreen && current.IsEnabled;
+            if (current.ProcessId != entry.pid) return false;
+            held.cellCheck = "PROTECTED_OR_TRIAGE";
+            if (current.IsPassword || current.ClassName == "ERxTriageManagerView") return false;
+            held.cellCheck = "ANCESTRY";
+            if (Id(cell) == grid) {
+                held.cellCheck = "GRID_STATE";
+                if (current.IsOffscreen || !current.IsEnabled) return false;
+                held.cellCheck = held.cellColumn = null;
+                return true;
+            }
             cell = TreeWalker.RawViewWalker.GetParent(cell);
         }
         return false;
@@ -1078,7 +1094,7 @@ public static class FrameworkDesktop {
     // call so a provider exception identifies the operation without its text.
     sealed class QueueRecheck {
         public bool ok = false, attempted = false, uncertain = false;
-        public string code = "QUEUE_CHANGED", queueCheck = "BINDING_READ", queueRow, visibleIdentity;
+        public string code = "QUEUE_CHANGED", queueCheck = "BINDING_READ", queueRow, visibleIdentity, cellColumn, cellCheck;
     }
     static bool FreshQueueRows(WindowInfo window, QueueBinding bound, EntryWindow entry, QueueRecheck held) {
         held.queueCheck = "GRID_BINDING";
@@ -1106,7 +1122,7 @@ public static class FrameworkDesktop {
             var value = grid.GetItem(index, 1);
             if (title == null || value == null) { held.queueCheck = "ROW_MISSING"; return false; }
             held.queueCheck = "ROW_BINDING";
-            if (!BoundCell(title, bound.grid, index, 0, entry) || !BoundCell(value, bound.grid, index, 1, entry)) return false;
+            if (!BoundCell(title, bound.grid, index, 0, entry, held) || !BoundCell(value, bound.grid, index, 1, entry, held)) return false;
             held.queueCheck = "ROW_READ";
             string label = CellText(title), content = CellText(value);
             held.queueCheck = "ROW_CONFLICT";

@@ -178,13 +178,18 @@ export function queueRecheckDetails(input) {
   const check = input?.queueCheck;
   if (typeof check !== 'string' || !Object.hasOwn(queueChecks, check)) return {};
   const result = { queueCheck: check };
+  if (check === 'ROW_BINDING') {
+    if (['TITLE', 'VALUE'].includes(input.cellColumn)) result.cellColumn = input.cellColumn;
+    if (['PATTERN_READ', 'COORDINATES', 'CONTAINING_GRID', 'NAME_FORMAT', 'NAME_COORDINATES',
+      'PROCESS', 'PROTECTED_OR_TRIAGE', 'ANCESTRY', 'GRID_STATE'].includes(input.cellCheck)) result.cellCheck = input.cellCheck;
+  }
   if (check.startsWith('ROW_') && ['MESSAGE', 'SENDER', 'PON'].includes(input.queueRow)) result.queueRow = input.queueRow;
   if (['ALL_MATCH', 'NOT_CONFIRMED'].includes(input.visibleIdentity)) result.visibleIdentity = input.visibleIdentity;
   return result;
 }
 
 export function queueRecheckMessage(input) {
-  const { queueCheck, queueRow } = queueRecheckDetails(input);
+  const { queueCheck, queueRow, cellColumn, cellCheck } = queueRecheckDetails(input);
   if (!queueCheck) return 'The Work Queue could not be verified again.';
-  return queueChecks[queueCheck] + ' [' + queueCheck + (queueRow ? ' / ' + queueRow : '') + ']';
+  return queueChecks[queueCheck] + ' [' + [queueCheck, queueRow, cellColumn, cellCheck].filter(Boolean).join(' / ') + ']';
 }

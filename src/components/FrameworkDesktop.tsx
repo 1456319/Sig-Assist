@@ -10,6 +10,8 @@ export function FrameworkDetect({
   onStart,
   onDetected,
   onAutoFailure,
+  onDiagnosticScan,
+  onExportAllLogs,
   onDesktopBusyChange,
   desktopAbortRef,
   phaseOneStatus,
@@ -18,6 +20,8 @@ export function FrameworkDetect({
   onStart: (isPhaseOne: boolean) => void;
   onDetected: (result: FrameworkDetection, options?: { autoProcess: boolean }) => void;
   onAutoFailure?: () => void;
+  onDiagnosticScan?: (automatic: boolean, evidence: unknown) => void;
+  onExportAllLogs?: () => void;
   onDesktopBusyChange?: (busy: boolean) => void;
   desktopAbortRef?: { current?: AbortController };
   phaseOneStatus?: string;
@@ -61,6 +65,7 @@ export function FrameworkDetect({
         return;
       }
       setEvidence(result.diagnostics);
+      onDiagnosticScan?.(isPhaseOne, result.diagnostics);
       if (!result.ok) { if (isPhaseOne) onAutoFailure?.(); setStatus(result.error || 'Framework could not be detected.'); return; }
       if (inspect) { downloadSummary(desktopSummary(result.diagnostics)); setStatus('Desktop summary saved without order text or identifiers.'); }
       else {
@@ -103,6 +108,9 @@ export function FrameworkDetect({
     <div className="flex flex-wrap items-center gap-2">
       <button type="button" className={`${reviewButtonClass} bg-primary text-primary-foreground`} disabled={disabled || busy} onClick={() => void detect()}>Detect open E-Rx</button>
       <button type="button" className={reviewButtonClass} disabled={disabled || busy} onClick={() => void detect('auto')}>Full Auto</button>
+      {onExportAllLogs && <button type="button" className={reviewButtonClass}
+        title="Download one redacted Full Auto report from this session. No additional desktop scan."
+        onClick={onExportAllLogs}>Export all logs</button>}
       <button type="button" className={reviewButtonClass} disabled={disabled || busy} onClick={() => void detect('choose')}>Choose entry window</button>
       <span className="text-xs text-muted-foreground">Windows desktop integration · pilot</span>
     </div>

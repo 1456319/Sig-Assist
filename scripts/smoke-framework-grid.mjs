@@ -65,7 +65,7 @@ try {
   assert.equal(queueOnly.openErxWindows, 0); assert.deepEqual(queueOnly.pons, [], summary(queueOnly));
   // The fixture uses nested WPF captions and no automation ID on the three
   // wizard buttons, as in the installed provider. No production app is used.
-  for (const mode of ['phase-folder', 'phase-denial', 'phase-disabled', 'phase-control', 'phase-overlay', 'phase-missing-cell', 'phase-late', 'phase-indexed', 'phase-shell', 'phase-wrong', 'phase-directions', 'phase-duplicate', 'phase-advance', 'phase-stuck']) {
+  for (const mode of ['phase-folder', 'phase-denial', 'phase-disabled', 'phase-control', 'phase-overlay', 'phase-row-binding', 'phase-missing-cell', 'phase-late', 'phase-indexed', 'phase-shell', 'phase-wrong', 'phase-directions', 'phase-duplicate', 'phase-advance', 'phase-stuck']) {
     const fixture = await launch(mode, 'open', mode);
     const passive = await run({ action: 'detect' });
     const detected = await run({ action: 'queue-window', entryWindow: passive.entryWindow });
@@ -78,13 +78,25 @@ try {
     assert.equal(detected.pon, 'SYNTHETIC-OPEN');
     const clicks = () => readFile(path.join(fixture.dir, 'invocations'), 'utf8');
     await assert.rejects(clicks());
-    if (['phase-advance', 'phase-stuck', 'phase-indexed', 'phase-shell', 'phase-wrong', 'phase-directions', 'phase-duplicate', 'phase-missing-cell', 'phase-late'].includes(mode)) {
+    if (['phase-advance', 'phase-stuck', 'phase-indexed', 'phase-shell', 'phase-wrong', 'phase-directions', 'phase-duplicate', 'phase-row-binding', 'phase-missing-cell', 'phase-late'].includes(mode)) {
       assert.ok(detected.queueBinding, mode + ' binding ' + summary(detected));
       const input = { action: 'process-request', queueBinding: detected.queueBinding, entryWindow: detected.entryWindow };
       const changed = await run({ ...input, queueBinding: { ...input.queueBinding, messageId: 'OTHER' } });
       assert.equal(changed.attempted, false);
       assert.ok(['INITIAL_CONFLICT', 'ROW_IDENTITY'].includes(changed.queueCheck), JSON.stringify(changed));
       await assert.rejects(clicks());
+      if (mode === 'phase-row-binding') {
+        const misdirected = await run(input);
+        assert.equal(misdirected.attempted, false);
+        assert.equal(misdirected.queueCheck, 'ROW_BINDING');
+        assert.equal(misdirected.queueRow, 'MESSAGE');
+        assert.equal(misdirected.visibleIdentity, 'ALL_MATCH');
+        assert.equal(misdirected.cellColumn, 'VALUE');
+        assert.equal(misdirected.cellCheck, 'NAME_COORDINATES');
+        assert.doesNotMatch(JSON.stringify(misdirected), /SYN-MESSAGE|SYN-SENDER|SYNTHETIC-OPEN/);
+        await assert.rejects(clicks());
+        await stop(fixture.app); continue;
+      }
       if (mode === 'phase-missing-cell') {
         // Visible data cannot override a failed fresh indexed read.
         const missing = await run(input);

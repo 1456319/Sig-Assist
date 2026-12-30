@@ -18,6 +18,8 @@ export function receivedTimeFallbackHold(context: ErxContext | undefined): strin
 
 export interface QueueRecheckDetails {
   queueCheck?: string;
+  cellColumn?: 'TITLE' | 'VALUE';
+  cellCheck?: string;
   queueRow?: 'MESSAGE' | 'SENDER' | 'PON';
   visibleIdentity?: 'ALL_MATCH' | 'NOT_CONFIRMED';
 }
