@@ -32,11 +32,22 @@ Starting in v0.1.55, a second grid identifier requires independent proof. The ce
 
 | Check | What stopped the second-provider check |
 | --- | --- |
-| `OWNER_STATE` | The owner, visible identifiers or cell state could not be confirmed. |
+| `OWNER_STATE` | Through v0.1.56 this combined owner and cell failures. The older record cannot identify the individual property. |
+| `OWNER_STATE_READ` or `CELL_STATE_READ` | Windows could not finish reading the provider or the indexed cell. |
+| `OWNER_PROCESS` or `CELL_PROCESS` | The provider or cell belongs to a different process. |
+| `OWNER_PROTECTED` or `CELL_PROTECTED` | The provider or cell is protected or belongs to triage. |
+| `OWNER_IDENTITY` | The fresh viewport did not confirm all three identifiers. |
+| `OWNER_DISABLED` or `CELL_DISABLED` | Windows reports that the provider or cell is disabled. |
+| `OWNER_OFFSCREEN` or `CELL_OFFSCREEN` | Windows reports that the provider or cell is offscreen. |
+| `OWNER_REFRESH` | A fresh indexed read failed or changed the cell, owner, coordinates or span. |
 | `OWNER_PATH` | The helper could not place both providers on one verified path to the queue page. |
 | `OWNER_SET` | The six cells did not consistently identify one provider in the same position. |
 | `OWNER_PATTERN` or `OWNER_SHAPE` | The owner could not serve as a grid or its dimensions differed. |
 | `OWNER_CELL` or `OWNER_REPEAT` | The two providers or the repeated read did not return the same cell with stable coordinates and ownership. |
+
+In v0.1.57 a custom provider reporting an offscreen owner or cell can trigger one extra read of that same grid coordinate per request. The same cell and owner must become visible and enabled and pass all six checks. A persistent offscreen state still holds. This read does not invoke Process Request, switch windows or repeat the Iguana lookup.
+
+For a disabled or offscreen hold, `ownerGrid` records whether Windows advertises the grid pattern (`YES` or `NO`). A missing value means the capability was unavailable or not checked. The path on a state hold is only a hint from walking the cell's parents. Neither hint authorizes an action.
 
 Look in the same hold event for `ownerPath` and `ownerRole`. `OUTER` means the owner contains the selected grid. `INNER` means the owner lies between the grid and cell. `SELF`, `SEPARATE`, `EXTRA_GRID`, `NO_TARGET` and `NO_PAGE` describe rejected paths. The `ownerRole` category can identify `ERX_GRID_VIEW`, `ERX_GRID` or `ERX_TABLE_VIEW` if the provider supplies one of the known control IDs. Otherwise the report uses a general control type. Only fixed categories are exported. No provider name or runtime identifier is required.
 

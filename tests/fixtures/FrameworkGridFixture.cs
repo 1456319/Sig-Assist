@@ -27,11 +27,21 @@ public class ViewPeer : FrameworkElementAutomationPeer {
 public class GridHost : View {
     public DetailGrid Inner;
     public GridHostPeer Peer;
+    public bool Checking;
+    public bool Refreshed;
     protected override AutomationPeer OnCreateAutomationPeer() { Peer = new GridHostPeer(this); return Peer; }
 }
 public class GridHostPeer : ViewPeer, IGridProvider {
     GridHost host;
     public GridHostPeer(GridHost owner) : base(owner) { host = owner; }
+    protected override bool IsOffscreenCore() {
+        return host.Checking && (host.Inner.OwnerMode == "phase-owner-state-hidden" ||
+            (!host.Refreshed && (host.Inner.OwnerMode == "phase-owner-state-transient" ||
+             host.Inner.OwnerMode == "phase-owner-state-recycled")));
+    }
+    protected override bool IsEnabledCore() {
+        return !host.Checking || host.Inner.OwnerMode != "phase-owner-state-disabled";
+    }
     public override object GetPattern(PatternInterface pattern) {
         if (pattern == PatternInterface.Grid && host.Inner.OwnerMode != "phase-owner-no-pattern") return this;
         return base.GetPattern(pattern);
@@ -122,6 +132,12 @@ public class DetailGridPeer : FrameworkElementAutomationPeer, IGridProvider, ISc
     public int ColumnCount { get { return 2; } }
     public IRawElementProviderSimple GetItem(int row, int column) {
         grid.GetCalls++; grid.Save();
+        // Only a repeat of the first bound coordinate can clear the
+        // transient state. One case deliberately returns a different peer.
+        if (grid.Host != null && grid.Host.Checking && row == 8 && column == 0) {
+            grid.Host.Refreshed = true;
+            if (grid.OwnerMode == "phase-owner-state-recycled") return ProviderFromPeer(cells[9, 0]);
+        }
         // The live viewport has all three matching rows. Only the indexed
         // Message ID value points to the wrong row on recheck.
         if (grid.MisdirectedCell && row == 8 && column == 1) return ProviderFromPeer(cells[9, 1]);
@@ -195,7 +211,9 @@ public class CellPeer : FrameworkElementAutomationPeer, IValueProvider, IGridIte
     }
     protected override bool IsControlElementCore() { return !grid.RawOnly && !(grid.PartialPeers && row == grid.PonRow); }
     protected override bool IsContentElementCore() { return !grid.RawOnly && !(grid.PartialPeers && row == grid.PonRow); }
-    protected override bool IsEnabledCore() { return true; }
+    protected override bool IsEnabledCore() {
+        return grid.OwnerMode != "phase-owner-state-cell" || row != 8 || col != 0;
+    }
     public override object GetPattern(PatternInterface pattern) {
         if (pattern == PatternInterface.GridItem && grid.OwnerMode != null) return this;
         return pattern == PatternInterface.Value ? this : null;
@@ -208,6 +226,7 @@ public class CellPeer : FrameworkElementAutomationPeer, IValueProvider, IGridIte
         get {
             if (grid.Host != null) {
                 if (grid.OwnerMode == "phase-owner-mixed" && row == 9) return ProviderFromPeer(grid.Peer);
+                if (grid.OwnerMode.StartsWith("phase-owner-state-") && row == 8 && col == 0) grid.Host.Checking = true;
                 return ProviderFromPeer(grid.Host.Peer);
             }
             if (grid.OwnerMode == "phase-owner-match") return ProviderFromPeer(grid.Peer);
@@ -344,9 +363,9 @@ public static class Fixture {
                     File.WriteAllText(Path.Combine(folder, "next-ready"), "ready");
                 }; timer.Start();
             } else if (mode == "phase-owner-wrapper" || mode == "phase-owner-wrong-cell" ||
-                mode == "phase-owner-no-pattern" || mode == "phase-owner-mixed") {
+                mode == "phase-owner-no-pattern" || mode == "phase-owner-mixed" || mode.StartsWith("phase-owner-state-")) {
                 grid.Host = new GridHost { Inner = grid, ProviderClass = "SyntheticHost" };
-                AutomationProperties.SetAutomationId(grid.Host, "ERxGridView");
+                if (!mode.StartsWith("phase-owner-state-")) AutomationProperties.SetAutomationId(grid.Host, "ERxGridView");
                 page.Children.Add(grid.Host); grid.Host.Children.Add(grid);
             } else page.Children.Add(grid);
             page.Children.Add(TextField("SIG", "OLD OPEN SIG"));

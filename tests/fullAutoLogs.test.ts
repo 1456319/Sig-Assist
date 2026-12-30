@@ -39,13 +39,15 @@ describe('Full Auto diagnostic bundle', () => {
 
   it('retains fixed grid ownership reasons without exposing provider details', () => {
     for (const cellCheck of ['CONTAINING_GRID', 'OWNER_READ', 'OWNER_ID', 'OWNER_MISMATCH',
-      'OWNER_MISSING', 'OWNER_RECHECK', 'OWNER_NESTED']) {
+      'OWNER_MISSING', 'OWNER_RECHECK', 'OWNER_NESTED', 'OWNER_STATE',
+      'OWNER_STATE_READ', 'OWNER_PROCESS', 'OWNER_PROTECTED', 'OWNER_IDENTITY', 'OWNER_DISABLED',
+      'OWNER_OFFSCREEN', 'CELL_STATE_READ', 'CELL_PROCESS', 'CELL_PROTECTED', 'CELL_DISABLED', 'CELL_OFFSCREEN', 'OWNER_REFRESH']) {
       const logs = new FullAutoLogs();
       logs.record(event('phase1.begin'));
       logs.record(event('phase1.hold', { queueCheck: 'ROW_BINDING', queueRow: 'MESSAGE', cellColumn: 'TITLE',
-        cellCheck, ownerId: privateText, error: privateText, visibleIdentity: 'ALL_MATCH' }));
+        cellCheck, ownerGrid: 'NO', ownerId: privateText, error: privateText, visibleIdentity: 'ALL_MATCH' }));
       const report = logs.bundle([], 0, []);
-      expect(report.attempts[0].events[1].details.cellCheck).toBe(cellCheck);
+      expect(report.attempts[0].events[1].details).toMatchObject({ cellCheck, ownerGrid: 'NO' });
       expect(JSON.stringify(report)).not.toContain(privateText);
     }
   });
@@ -77,7 +79,7 @@ describe('Full Auto diagnostic bundle', () => {
     for (let i = 0; i < 12; i++) {
       logs.record(event('phase1.begin'));
       if (i < 11) logs.scan(true, evidence);
-      logs.record(event('phase1.hold', { queueCheck: 'ROW_BINDING', cellCheck: privateText, cellColumn: privateText, ownerRole: privateText, ownerPath: privateText }));
+      logs.record(event('phase1.hold', { queueCheck: 'ROW_BINDING', cellCheck: privateText, cellColumn: privateText, ownerRole: privateText, ownerPath: privateText, ownerGrid: privateText }));
     }
     const result = logs.bundle([], 0, []);
     expect(result.olderAttemptsDropped).toBe(2);
