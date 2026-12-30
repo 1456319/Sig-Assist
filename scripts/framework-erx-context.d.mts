@@ -20,6 +20,8 @@ export interface QueueRecheckDetails {
   queueCheck?: string;
   cellColumn?: 'TITLE' | 'VALUE';
   cellCheck?: string;
+  ownerPath?: string;
+  ownerRole?: string;
   queueRow?: 'MESSAGE' | 'SENDER' | 'PON';
   visibleIdentity?: 'ALL_MATCH' | 'NOT_CONFIRMED';
 }

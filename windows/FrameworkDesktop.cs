@@ -1056,7 +1056,80 @@ public static class FrameworkDesktop {
     }
     // Distinguish inaccessible metadata from contradictory evidence. Never
     // forward cell text, grid IDs, process IDs, names or exception messages.
-    static bool BoundCell(AutomationElement cell, string grid, GridPattern source, int row, int column, EntryWindow entry, QueueRecheck held) {
+    // A provider can expose GridPattern on both a view and its grid. Treat
+    // distinct IDs as a conflict unless BOTH providers independently resolve
+    // ALL six coordinates to identical elements on the same raw tree path.
+    // This state lives for one recheck only and is never serialized.
+    sealed class GridProof {
+        public string owner, relation;
+        public int verified;
+    }
+    static bool SameGridView(AutomationElement cell, AutomationElement owner, string ownerId,
+        QueueBinding bound, GridPattern source, int row, int column, EntryWindow entry, QueueRecheck held, GridProof proof) {
+        held.cellCheck = "OWNER_MISMATCH";
+        if (ownerId == Id(cell)) { held.ownerPath = "SELF"; return false; }
+        held.cellCheck = "OWNER_STATE";
+        var state = owner.Current;
+        var type = state.ControlType;
+        // Map only known Framework control IDs from the Work Queue XAML.
+        held.ownerRole = state.AutomationId == "ERxTableView" ? "ERX_TABLE_VIEW" :
+            state.AutomationId == "ERxGrid" ? "ERX_GRID" : state.AutomationId == "ERxGridView" ? "ERX_GRID_VIEW" :
+            type == ControlType.DataGrid ? "GRID" : type == ControlType.Table ? "TABLE" :
+            type == ControlType.DataItem ? "ITEM" : type == ControlType.Custom ? "CUSTOM" :
+            type == ControlType.Pane ? "PANE" : "OTHER";
+        if (state.ProcessId != entry.pid || state.IsPassword || state.ClassName == "ERxTriageManagerView" ||
+            state.IsOffscreen || !state.IsEnabled || held.visibleIdentity != "ALL_MATCH" ||
+            cell.Current.IsOffscreen || !cell.Current.IsEnabled) return false;
+        held.cellCheck = "OWNER_PATH";
+        bool seenGrid = false, seenOwner = false, seenPage = false;
+        var node = cell;
+        for (int depth = 0; node != null && depth < 24; depth++, node = TreeWalker.RawViewWalker.GetParent(node)) {
+            var c = node.Current;
+            if (c.ProcessId != entry.pid || c.IsPassword || c.ClassName == "ERxTriageManagerView") return false;
+            var id = Id(node);
+            if (id == bound.page) { seenPage = true; break; }
+            if (id == bound.grid) {
+                if (seenGrid || c.ControlType != ControlType.DataGrid || c.AutomationId != "ERxGrid" ||
+                    !c.IsEnabled || c.IsOffscreen) return false;
+                seenGrid = true;
+            } else if (id == ownerId) {
+                if (seenOwner) return false;
+                seenOwner = true;
+                held.ownerPath = seenGrid ? "OUTER" : "INNER";
+            } else if (depth > 0 && (c.ControlType == ControlType.DataGrid || c.ControlType == ControlType.Table ||
+                Object.Equals(node.GetCurrentPropertyValue(AutomationElement.IsGridPatternAvailableProperty), true))) {
+                held.ownerPath = "EXTRA_GRID"; return false;
+            }
+        }
+        if (!seenGrid || !seenOwner || !seenPage) {
+            held.ownerPath = !seenGrid ? "NO_TARGET" : !seenOwner ? "SEPARATE" : "NO_PAGE";
+            return false;
+        }
+        held.cellCheck = "OWNER_SET";
+        if (proof.owner == null) { proof.owner = ownerId; proof.relation = held.ownerPath; }
+        if (proof.owner != ownerId || proof.relation != held.ownerPath) return false;
+        held.cellCheck = "OWNER_PATTERN";
+        object pattern;
+        if (!owner.TryGetCurrentPattern(GridPattern.Pattern, out pattern)) return false;
+        var view = (GridPattern)pattern;
+        held.cellCheck = "OWNER_SHAPE";
+        if (view.Current.ColumnCount != 2 || view.Current.RowCount != source.Current.RowCount) return false;
+        held.cellCheck = "OWNER_CELL";
+        var paired = view.GetItem(row, column);
+        if (paired == null || !Automation.Compare(cell, paired)) return false;
+        held.cellCheck = "OWNER_REPEAT";
+        var again = source.GetItem(row, column);
+        if (again == null || !Automation.Compare(again, paired) || again.Current.ProcessId != entry.pid ||
+            again.Current.IsPassword || again.Current.IsOffscreen || !again.Current.IsEnabled) return false;
+        var check = ((GridItemPattern)again.GetCurrentPattern(GridItemPattern.Pattern)).Current;
+        if (check.Row != row || check.Column != column || check.RowSpan != 1 || check.ColumnSpan != 1 ||
+            !Automation.Compare(check.ContainingGrid, owner)) return false;
+        proof.verified++;
+        held.ownerPath = held.ownerRole = null;
+        return true;
+    }
+    static bool BoundCell(AutomationElement cell, QueueBinding bound, GridPattern source, int row, int column, EntryWindow entry, QueueRecheck held, GridProof proof) {
+        string grid = bound.grid;
         bool missingOwner = false;
         var indexed = cell;
         held.cellColumn = column == 0 ? "TITLE" : "VALUE";
@@ -1067,7 +1140,7 @@ public static class FrameworkDesktop {
             var p = ((GridItemPattern)item).Current;
             if (p.Row != row || p.Column != column) return false;
             // Distinguish an omitted provider property from a conflicting owner.
-            // A read exception, stale reference or different grid always stops.
+            // Never treat a conflicting reference as missing.
             held.cellCheck = "OWNER_READ";
             var owner = p.ContainingGrid;
             missingOwner = owner == null;
@@ -1075,7 +1148,10 @@ public static class FrameworkDesktop {
                 held.cellCheck = "OWNER_ID";
                 var ownerId = Id(owner);
                 held.cellCheck = "OWNER_MISMATCH";
-                if (ownerId != grid) return false;
+                if (ownerId != grid) {
+                    if (p.RowSpan != 1 || p.ColumnSpan != 1 ||
+                        !SameGridView(cell, owner, ownerId, bound, source, row, column, entry, held, proof)) return false;
+                }
             } else {
                 // The selected grid must independently prove this exact visible
                 // cell. Never substitute visible text for an indexed read.
@@ -1136,7 +1212,7 @@ public static class FrameworkDesktop {
     // call so a provider exception identifies the operation without its text.
     sealed class QueueRecheck {
         public bool ok = false, attempted = false, uncertain = false;
-        public string code = "QUEUE_CHANGED", queueCheck = "BINDING_READ", queueRow, visibleIdentity, cellColumn, cellCheck;
+        public string code = "QUEUE_CHANGED", queueCheck = "BINDING_READ", queueRow, visibleIdentity, cellColumn, cellCheck, ownerPath, ownerRole;
     }
     static bool FreshQueueRows(WindowInfo window, QueueBinding bound, EntryWindow entry, QueueRecheck held) {
         held.queueCheck = "GRID_BINDING";
@@ -1155,6 +1231,7 @@ public static class FrameworkDesktop {
             info.rows.Any(r => r.index == bound.senderRow && Trim(r.title) == "Sender ID" && Trim(r.value) == bound.sender) &&
             info.rows.Any(r => r.index == bound.ponRow && PonTitle(r.title) && Trim(r.value) == bound.pon)
             ? "ALL_MATCH" : "NOT_CONFIRMED";
+        var proof = new GridProof();
         foreach (int index in new[] { bound.messageRow, bound.senderRow, bound.ponRow }) {
             held.queueRow = index == bound.messageRow ? "MESSAGE" : index == bound.senderRow ? "SENDER" : "PON";
             held.queueCheck = "ROW_RANGE";
@@ -1164,7 +1241,8 @@ public static class FrameworkDesktop {
             var value = grid.GetItem(index, 1);
             if (title == null || value == null) { held.queueCheck = "ROW_MISSING"; return false; }
             held.queueCheck = "ROW_BINDING";
-            if (!BoundCell(title, bound.grid, grid, index, 0, entry, held) || !BoundCell(value, bound.grid, grid, index, 1, entry, held)) return false;
+            if (!BoundCell(title, bound, grid, index, 0, entry, held, proof) ||
+                !BoundCell(value, bound, grid, index, 1, entry, held, proof)) return false;
             held.queueCheck = "ROW_READ";
             string label = CellText(title), content = CellText(value);
             held.queueCheck = "ROW_CONFLICT";
@@ -1176,6 +1254,9 @@ public static class FrameworkDesktop {
                 index == bound.ponRow && (!PonTitle(label) || content != bound.pon)) return false;
         }
         held.queueRow = null;
+        if (proof.owner != null && proof.verified != 6) {
+            held.queueCheck = "ROW_BINDING"; held.cellCheck = "OWNER_SET"; return false;
+        }
         return true;
     }
     // A stable wizard page proves navigation only. For field discovery require
