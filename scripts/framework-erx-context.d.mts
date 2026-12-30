@@ -22,6 +22,7 @@ export interface QueueRecheckDetails {
   cellCheck?: string;
   ownerPath?: string;
   ownerRole?: string;
+  ownerGrid?: 'YES' | 'NO';
   queueRow?: 'MESSAGE' | 'SENDER' | 'PON';
   visibleIdentity?: 'ALL_MATCH' | 'NOT_CONFIRMED';
 }

@@ -1063,23 +1063,81 @@ public static class FrameworkDesktop {
     sealed class GridProof {
         public string owner, relation;
         public int verified;
+        public bool refreshed;
+    }
+    // Read failures are distinct from a provider explicitly reporting false.
+    // Do not inspect a foreign or protected provider for diagnostics.
+    static string GridState(AutomationElement cell, AutomationElement owner, EntryWindow entry, QueueRecheck held) {
+        held.cellCheck = "OWNER_STATE_READ";
+        var state = owner.Current;
+        if (state.ProcessId != entry.pid) return "OWNER_PROCESS";
+        if (state.IsPassword || state.ClassName == "ERxTriageManagerView" ||
+            state.AutomationId == "ERxTriageManagerView") return "OWNER_PROTECTED";
+        var type = state.ControlType;
+        var id = state.AutomationId;
+        held.ownerRole = id == "ERxTableView" ? "ERX_TABLE_VIEW" :
+            id == "ERxGrid" ? "ERX_GRID" : id == "ERxGridView" ? "ERX_GRID_VIEW" :
+            type == ControlType.DataGrid ? "GRID" : type == ControlType.Table ? "TABLE" :
+            type == ControlType.DataItem ? "ITEM" : type == ControlType.Custom ? "CUSTOM" :
+            type == ControlType.Pane ? "PANE" : "OTHER";
+        if (held.visibleIdentity != "ALL_MATCH") return "OWNER_IDENTITY";
+        if (!state.IsEnabled) return "OWNER_DISABLED";
+        bool hidden = state.IsOffscreen;
+        held.cellCheck = "CELL_STATE_READ";
+        var item = cell.Current;
+        if (item.ProcessId != entry.pid) return "CELL_PROCESS";
+        if (item.IsPassword || item.ClassName == "ERxTriageManagerView" ||
+            item.AutomationId == "ERxTriageManagerView") return "CELL_PROTECTED";
+        if (!item.IsEnabled) return "CELL_DISABLED";
+        if (item.IsOffscreen) return "CELL_OFFSCREEN";
+        return hidden ? "OWNER_OFFSCREEN" : null;
     }
     static bool SameGridView(AutomationElement cell, AutomationElement owner, string ownerId,
         QueueBinding bound, GridPattern source, int row, int column, EntryWindow entry, QueueRecheck held, GridProof proof) {
         held.cellCheck = "OWNER_MISMATCH";
         if (ownerId == Id(cell)) { held.ownerPath = "SELF"; return false; }
-        held.cellCheck = "OWNER_STATE";
-        var state = owner.Current;
-        var type = state.ControlType;
-        // Map only known Framework control IDs from the Work Queue XAML.
-        held.ownerRole = state.AutomationId == "ERxTableView" ? "ERX_TABLE_VIEW" :
-            state.AutomationId == "ERxGrid" ? "ERX_GRID" : state.AutomationId == "ERxGridView" ? "ERX_GRID_VIEW" :
-            type == ControlType.DataGrid ? "GRID" : type == ControlType.Table ? "TABLE" :
-            type == ControlType.DataItem ? "ITEM" : type == ControlType.Custom ? "CUSTOM" :
-            type == ControlType.Pane ? "PANE" : "OTHER";
-        if (state.ProcessId != entry.pid || state.IsPassword || state.ClassName == "ERxTriageManagerView" ||
-            state.IsOffscreen || !state.IsEnabled || held.visibleIdentity != "ALL_MATCH" ||
-            cell.Current.IsOffscreen || !cell.Current.IsEnabled) return false;
+        var failure = GridState(cell, owner, entry, held);
+        // Some virtualized peers can still be settling after GetItem. Allow
+        // one read-only refresh per request, never a second invocation. Both
+        // runtime identities, the coordinate and unit spans must survive it.
+        if (!proof.refreshed && held.ownerRole == "CUSTOM" &&
+            (failure == "OWNER_OFFSCREEN" || failure == "CELL_OFFSCREEN")) {
+            proof.refreshed = true;
+            held.cellCheck = "OWNER_REFRESH";
+            var fresh = source.GetItem(row, column);
+            if (fresh == null || !Automation.Compare(fresh, cell)) return false;
+            var item = ((GridItemPattern)fresh.GetCurrentPattern(GridItemPattern.Pattern)).Current;
+            var parent = item.ContainingGrid;
+            if (parent == null || !Automation.Compare(parent, owner) || item.Row != row || item.Column != column ||
+                item.RowSpan != 1 || item.ColumnSpan != 1) return false;
+            cell = fresh;
+            owner = parent;
+            failure = GridState(cell, owner, entry, held);
+        }
+        if (failure != null) {
+            held.cellCheck = failure;
+            // An unavailable peer is never proof of ownership. Record only
+            // fixed structural hints before returning the original hold.
+            if (failure == "OWNER_DISABLED" || failure == "OWNER_OFFSCREEN" ||
+                failure == "CELL_DISABLED" || failure == "CELL_OFFSCREEN") {
+                try {
+                    object available = owner.GetCurrentPropertyValue(AutomationElement.IsGridPatternAvailableProperty, true);
+                    if (available is bool) held.ownerGrid = (bool)available ? "YES" : "NO";
+                    bool pastGrid = false;
+                    var cursor = cell;
+                    for (int depth = 0; cursor != null && depth < 24; depth++, cursor = TreeWalker.RawViewWalker.GetParent(cursor)) {
+                        var cur = cursor.Current;
+                        if (cur.ProcessId != entry.pid || cur.IsPassword || cur.ClassName == "ERxTriageManagerView" ||
+                            cur.AutomationId == "ERxTriageManagerView") break;
+                        var key = Id(cursor);
+                        if (key == bound.page) { held.ownerPath = "SEPARATE"; break; }
+                        if (key == ownerId) { held.ownerPath = pastGrid ? "OUTER" : "INNER"; break; }
+                        if (key == bound.grid) pastGrid = true;
+                    }
+                } catch { /* optional hints must not replace the hold */ }
+            }
+            return false;
+        }
         held.cellCheck = "OWNER_PATH";
         bool seenGrid = false, seenOwner = false, seenPage = false;
         var node = cell;
@@ -1124,6 +1182,10 @@ public static class FrameworkDesktop {
         var check = ((GridItemPattern)again.GetCurrentPattern(GridItemPattern.Pattern)).Current;
         if (check.Row != row || check.Column != column || check.RowSpan != 1 || check.ColumnSpan != 1 ||
             !Automation.Compare(check.ContainingGrid, owner)) return false;
+        if (proof.refreshed) {
+            failure = GridState(again, owner, entry, held);
+            if (failure != null) { held.cellCheck = failure; return false; }
+        }
         proof.verified++;
         held.ownerPath = held.ownerRole = null;
         return true;
@@ -1212,7 +1274,7 @@ public static class FrameworkDesktop {
     // call so a provider exception identifies the operation without its text.
     sealed class QueueRecheck {
         public bool ok = false, attempted = false, uncertain = false;
-        public string code = "QUEUE_CHANGED", queueCheck = "BINDING_READ", queueRow, visibleIdentity, cellColumn, cellCheck, ownerPath, ownerRole;
+        public string code = "QUEUE_CHANGED", queueCheck = "BINDING_READ", queueRow, visibleIdentity, cellColumn, cellCheck, ownerPath, ownerRole, ownerGrid;
     }
     static bool FreshQueueRows(WindowInfo window, QueueBinding bound, EntryWindow entry, QueueRecheck held) {
         held.queueCheck = "GRID_BINDING";

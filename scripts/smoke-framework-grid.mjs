@@ -65,7 +65,14 @@ try {
   assert.equal(queueOnly.openErxWindows, 0); assert.deepEqual(queueOnly.pons, [], summary(queueOnly));
   // The fixture uses nested WPF captions and no automation ID on the three
   // wizard buttons, as in the installed provider. No production app is used.
-  for (const mode of ['phase-folder', 'phase-denial', 'phase-disabled', 'phase-control', 'phase-overlay', 'phase-owner-wrapper', 'phase-owner-match', 'phase-owner-missing', 'phase-owner-no-pattern', 'phase-owner-mixed', 'phase-owner-wrong-cell', 'phase-owner-conflict', 'phase-owner-span', 'phase-row-binding', 'phase-missing-cell', 'phase-late', 'phase-indexed', 'phase-shell', 'phase-wrong', 'phase-directions', 'phase-duplicate', 'phase-advance', 'phase-stuck']) {
+  const stateHolds = {
+    'phase-owner-state-hidden': 'OWNER_OFFSCREEN',
+    'phase-owner-state-recycled': 'OWNER_REFRESH',
+    'phase-owner-state-disabled': 'OWNER_DISABLED',
+    'phase-owner-state-cell': 'CELL_DISABLED',
+  };
+  const stateCases = ['phase-owner-state-transient', ...Object.keys(stateHolds)];
+  for (const mode of [...stateCases, 'phase-folder', 'phase-denial', 'phase-disabled', 'phase-control', 'phase-overlay', 'phase-owner-wrapper', 'phase-owner-match', 'phase-owner-missing', 'phase-owner-no-pattern', 'phase-owner-mixed', 'phase-owner-wrong-cell', 'phase-owner-conflict', 'phase-owner-span', 'phase-row-binding', 'phase-missing-cell', 'phase-late', 'phase-indexed', 'phase-shell', 'phase-wrong', 'phase-directions', 'phase-duplicate', 'phase-advance', 'phase-stuck']) {
     const fixture = await launch(mode, 'open', mode);
     const passive = await run({ action: 'detect' });
     const detected = await run({ action: 'queue-window', entryWindow: passive.entryWindow });
@@ -78,13 +85,30 @@ try {
     assert.equal(detected.pon, 'SYNTHETIC-OPEN');
     const clicks = () => readFile(path.join(fixture.dir, 'invocations'), 'utf8');
     await assert.rejects(clicks());
-    if (['phase-advance', 'phase-stuck', 'phase-indexed', 'phase-shell', 'phase-wrong', 'phase-directions', 'phase-duplicate', 'phase-owner-wrapper', 'phase-owner-match', 'phase-owner-missing', 'phase-owner-no-pattern', 'phase-owner-mixed', 'phase-owner-wrong-cell', 'phase-owner-conflict', 'phase-owner-span', 'phase-row-binding', 'phase-missing-cell', 'phase-late'].includes(mode)) {
+    if ([...stateCases, 'phase-advance', 'phase-stuck', 'phase-indexed', 'phase-shell', 'phase-wrong', 'phase-directions', 'phase-duplicate', 'phase-owner-wrapper', 'phase-owner-match', 'phase-owner-missing', 'phase-owner-no-pattern', 'phase-owner-mixed', 'phase-owner-wrong-cell', 'phase-owner-conflict', 'phase-owner-span', 'phase-row-binding', 'phase-missing-cell', 'phase-late'].includes(mode)) {
       assert.ok(detected.queueBinding, mode + ' binding ' + summary(detected));
       const input = { action: 'process-request', queueBinding: detected.queueBinding, entryWindow: detected.entryWindow };
       const changed = await run({ ...input, queueBinding: { ...input.queueBinding, messageId: 'OTHER' } });
       assert.equal(changed.attempted, false);
       assert.ok(['INITIAL_CONFLICT', 'ROW_IDENTITY'].includes(changed.queueCheck), JSON.stringify(changed));
       await assert.rejects(clicks());
+      if (Object.hasOwn(stateHolds, mode)) {
+        const result = await run(input);
+        assert.equal(result.attempted, false, JSON.stringify(result));
+        assert.equal(result.queueCheck, 'ROW_BINDING', JSON.stringify(result));
+        assert.equal(result.visibleIdentity, 'ALL_MATCH');
+        assert.equal(result.queueRow, 'MESSAGE');
+        assert.equal(result.cellColumn, 'TITLE');
+        assert.equal(result.cellCheck, stateHolds[mode], JSON.stringify(result));
+        assert.equal(result.ownerRole, 'CUSTOM');
+        if (result.cellCheck !== 'OWNER_REFRESH') {
+          assert.equal(result.ownerPath, 'OUTER');
+          assert.equal(result.ownerGrid, 'YES');
+        }
+        assert.doesNotMatch(JSON.stringify(result), /SYN-MESSAGE|SYN-SENDER|SYNTHETIC-OPEN|SyntheticHost/);
+        await assert.rejects(clicks());
+        await stop(fixture.app); continue;
+      }
       if (['phase-owner-no-pattern', 'phase-owner-mixed', 'phase-owner-wrong-cell'].includes(mode)) {
         const blocked = await run(input);
         assert.equal(blocked.attempted, false, JSON.stringify(blocked));
@@ -161,7 +185,7 @@ try {
           const approved = await run(transfer);
           assert.equal(approved.verified, true, JSON.stringify(approved));
         }
-      } else if (['phase-advance', 'phase-indexed', 'phase-shell', 'phase-owner-wrapper', 'phase-owner-match', 'phase-owner-missing'].includes(mode)) {
+      } else if (['phase-owner-state-transient', 'phase-advance', 'phase-indexed', 'phase-shell', 'phase-owner-wrapper', 'phase-owner-match', 'phase-owner-missing'].includes(mode)) {
         assert.equal(result.destinationEvidence, 'page_only');
         assert.deepEqual(result.fields, {});
         assert.equal(result.verified, true);
@@ -174,6 +198,7 @@ try {
     } else assert.equal(detected.queueBinding, null);
     await stop(fixture.app);
   }
+  console.log('Custom owner state passed including transient recovery, hidden, recycled and disabled peers.');
   console.log('Grid ownership passed: reciprocal host, wrong cell, missing pattern, mixed owners and self-owner.');
   console.log('Phase 1 passed: denial, disabled, EPCS, changed message, single Invoke, readback and unconfirmed response.');
   // The workstation report showed this MDI request pane with no Work Queue wizard.
