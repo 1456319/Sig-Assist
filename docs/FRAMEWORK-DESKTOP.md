@@ -10,11 +10,23 @@ The current boundary is the next verified wizard page. Later patient or product 
 
 ### Diagnosing a Phase 1 hold
 
-In v0.1.53, click **Export all logs** next to **Full Auto** while the queue page is still open. Save `sig-assist-summary-full-auto.json` before refreshing or leaving the page. The button uses data already in memory. It does not scan Framework, repeat a lookup or invoke Process Request.
+Starting in v0.1.53, click **Export all logs** next to **Full Auto** while the queue page is still open. Save `sig-assist-summary-full-auto.json` before refreshing or leaving the page. The button uses data already in memory. It does not scan Framework, repeat a lookup or invoke Process Request.
 
 The report includes the latest ten attempts with up to 32 selected events each, the available scan for each attempt, the latest manual scan, up to 80 desktop responses, and connector and trace summaries. `attemptCount` counts all attempts in this session. `olderAttemptsDropped` counts those outside the ten-attempt history. A report with zero attempts cannot explain a hold from an earlier session. Review the file before sharing. Leave private exports, recordings and payload capture off for this check.
 
 For `ROW_BINDING`, open the last attempt's `phase1.hold` event. Under `details`, check `queueRow` for the row and `cellColumn` for the label (`TITLE`) or contents (`VALUE`). `cellCheck` identifies where verification stopped. For example, `NAME_FORMAT` means the helper could not parse the cell coordinates from its name. `NAME_COORDINATES` means the parsed coordinates disagreed with the request. `ALL_MATCH` describes the visible identifiers only. It does not establish that the fresh indexed read returned the same cell.
+
+Starting in v0.1.54, read the last `cellCheck` when the helper cannot verify grid ownership. Older builds grouped these stops under `CONTAINING_GRID`.
+
+| Check | What stopped verification |
+| --- | --- |
+| `OWNER_READ` or `OWNER_ID` | Windows could not return the owner reference or its runtime identifier. |
+| `OWNER_MISMATCH` | Windows returned a different owner. A matching label cannot override that conflict. |
+| `OWNER_MISSING` | The owner was absent and the visible identifiers, cell state, span or coordinates could not support an independent check. |
+| `OWNER_NESTED` | The path to the selected grid crossed another table or grid, or the helper could not exclude one. |
+| `OWNER_RECHECK` | The selected grid or the second indexed read could not confirm the same cell. |
+
+When Windows omits the owner, the helper requires all three visible identifiers, an enabled visible single-cell result, the selected grid in its parent chain and a second matching indexed read. The helper still checks the actual labels and values, then verifies the window, queue and button again before invocation. There is no click retry.
 
 If Full Auto reports `QUEUE_WARNING`, no automatic click was attempted at that check. A read-only Iguana lookup can still populate the review. The initial check distinguishes visible EPCS or HL7 warning fields, a dialog, an unexpected child window and a failed warning check. Even a blank warning field counts. The native helper recognizes the specific enabled Framework queue host and optional disabled background form. Other nested windows still block the action.
 

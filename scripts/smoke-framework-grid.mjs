@@ -65,7 +65,7 @@ try {
   assert.equal(queueOnly.openErxWindows, 0); assert.deepEqual(queueOnly.pons, [], summary(queueOnly));
   // The fixture uses nested WPF captions and no automation ID on the three
   // wizard buttons, as in the installed provider. No production app is used.
-  for (const mode of ['phase-folder', 'phase-denial', 'phase-disabled', 'phase-control', 'phase-overlay', 'phase-row-binding', 'phase-missing-cell', 'phase-late', 'phase-indexed', 'phase-shell', 'phase-wrong', 'phase-directions', 'phase-duplicate', 'phase-advance', 'phase-stuck']) {
+  for (const mode of ['phase-folder', 'phase-denial', 'phase-disabled', 'phase-control', 'phase-overlay', 'phase-owner-match', 'phase-owner-missing', 'phase-owner-conflict', 'phase-owner-span', 'phase-row-binding', 'phase-missing-cell', 'phase-late', 'phase-indexed', 'phase-shell', 'phase-wrong', 'phase-directions', 'phase-duplicate', 'phase-advance', 'phase-stuck']) {
     const fixture = await launch(mode, 'open', mode);
     const passive = await run({ action: 'detect' });
     const detected = await run({ action: 'queue-window', entryWindow: passive.entryWindow });
@@ -78,13 +78,24 @@ try {
     assert.equal(detected.pon, 'SYNTHETIC-OPEN');
     const clicks = () => readFile(path.join(fixture.dir, 'invocations'), 'utf8');
     await assert.rejects(clicks());
-    if (['phase-advance', 'phase-stuck', 'phase-indexed', 'phase-shell', 'phase-wrong', 'phase-directions', 'phase-duplicate', 'phase-row-binding', 'phase-missing-cell', 'phase-late'].includes(mode)) {
+    if (['phase-advance', 'phase-stuck', 'phase-indexed', 'phase-shell', 'phase-wrong', 'phase-directions', 'phase-duplicate', 'phase-owner-match', 'phase-owner-missing', 'phase-owner-conflict', 'phase-owner-span', 'phase-row-binding', 'phase-missing-cell', 'phase-late'].includes(mode)) {
       assert.ok(detected.queueBinding, mode + ' binding ' + summary(detected));
       const input = { action: 'process-request', queueBinding: detected.queueBinding, entryWindow: detected.entryWindow };
       const changed = await run({ ...input, queueBinding: { ...input.queueBinding, messageId: 'OTHER' } });
       assert.equal(changed.attempted, false);
       assert.ok(['INITIAL_CONFLICT', 'ROW_IDENTITY'].includes(changed.queueCheck), JSON.stringify(changed));
       await assert.rejects(clicks());
+      if (mode === 'phase-owner-conflict' || mode === 'phase-owner-span') {
+        const result = await run(input);
+        assert.equal(result.attempted, false, JSON.stringify(result));
+        assert.equal(result.queueCheck, 'ROW_BINDING');
+        assert.equal(result.visibleIdentity, 'ALL_MATCH');
+        assert.equal(result.queueRow, 'MESSAGE');
+        assert.equal(result.cellColumn, 'TITLE');
+        assert.equal(result.cellCheck, mode === 'phase-owner-conflict' ? 'OWNER_MISMATCH' : 'OWNER_MISSING', JSON.stringify(result));
+        await assert.rejects(clicks());
+        await stop(fixture.app); continue;
+      }
       if (mode === 'phase-row-binding') {
         const misdirected = await run(input);
         assert.equal(misdirected.attempted, false);
@@ -134,7 +145,7 @@ try {
           const approved = await run(transfer);
           assert.equal(approved.verified, true, JSON.stringify(approved));
         }
-      } else if (['phase-advance', 'phase-indexed', 'phase-shell'].includes(mode)) {
+      } else if (['phase-advance', 'phase-indexed', 'phase-shell', 'phase-owner-match', 'phase-owner-missing'].includes(mode)) {
         assert.equal(result.destinationEvidence, 'page_only');
         assert.deepEqual(result.fields, {});
         assert.equal(result.verified, true);

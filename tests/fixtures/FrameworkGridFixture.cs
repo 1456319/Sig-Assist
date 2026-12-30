@@ -28,6 +28,7 @@ public class DetailGrid : FrameworkElement {
     public bool AutoScrollNull, DelayedIndex, ZeroCount, InteriorOnly, StalePage;
     public bool AccessibilityTest, ScreenReaderRequired, AccessibilityFault;
     public bool PhaseOne, PartialPeers, MissingIndexedCell, MisdirectedCell;
+    public string OwnerMode;
     public Action OnIdentityRead;
     public int RequestedRow = -1, PonRow = -1;
     public int IndexedRow = -1;
@@ -147,7 +148,7 @@ public class DetailGridPeer : FrameworkElementAutomationPeer, IGridProvider, ISc
         if (vertical == ScrollAmount.SmallDecrement) SetScrollPercent(-1, Math.Max(0, VerticalScrollPercent - 200.0 / (grid.RowCount - 30)));
     }
 }
-public class CellPeer : FrameworkElementAutomationPeer, IValueProvider {
+public class CellPeer : FrameworkElementAutomationPeer, IValueProvider, IGridItemProvider {
     DetailGrid grid;
     int row, col;
     public CellPeer(DetailGrid owner, int rowIndex, int columnIndex) : base(new TextBlock()) { grid = owner; row = rowIndex; col = columnIndex; }
@@ -173,7 +174,23 @@ public class CellPeer : FrameworkElementAutomationPeer, IValueProvider {
     protected override bool IsControlElementCore() { return !grid.RawOnly && !(grid.PartialPeers && row == grid.PonRow); }
     protected override bool IsContentElementCore() { return !grid.RawOnly && !(grid.PartialPeers && row == grid.PonRow); }
     protected override bool IsEnabledCore() { return true; }
-    public override object GetPattern(PatternInterface pattern) { return pattern == PatternInterface.Value ? this : null; }
+    public override object GetPattern(PatternInterface pattern) {
+        if (pattern == PatternInterface.GridItem && grid.OwnerMode != null) return this;
+        return pattern == PatternInterface.Value ? this : null;
+    }
+    public int Row { get { return row; } }
+    public int Column { get { return col; } }
+    public int RowSpan { get { return grid.OwnerMode == "phase-owner-span" ? 2 : 1; } }
+    public int ColumnSpan { get { return 1; } }
+    public IRawElementProviderSimple ContainingGrid {
+        get {
+            if (grid.OwnerMode == "phase-owner-match") return ProviderFromPeer(grid.Peer);
+            // A contradictory provider points back to the cell rather than
+            // the grid. Raw ancestry and all three visible rows still match.
+            if (grid.OwnerMode == "phase-owner-conflict") return ProviderFromPeer(this);
+            return null;
+        }
+    }
     public bool IsReadOnly { get { return true; } }
     public string Value { get { return grid.PartialPeers && row == grid.PonRow ? "" : TextValue; } }
     public void SetValue(string value) { throw new InvalidOperationException("Read only"); }
@@ -242,6 +259,7 @@ public static class Fixture {
                 page.Children.Add(TextField("CurrentFolder", "Process - 02"));
             }
             if (mode.StartsWith("phase-")) {
+                if (mode.StartsWith("phase-owner-")) grid.OwnerMode = mode;
                 grid.MisdirectedCell = mode == "phase-row-binding";
                 grid.MissingIndexedCell = mode == "phase-missing-cell";
                 grid.PhaseOne = true; grid.ScrollOnly = false; grid.Start = 0; grid.PonRow = mode == "phase-indexed" ? 67 : 10;
