@@ -14,6 +14,16 @@ If Full Auto reports `QUEUE_WARNING`, no automatic click was attempted at that c
 
 Before another attempt, select **Capture import and diagnostics → Export connector diagnostics**. The latest available automatic scan stays with the page even after a manual desktop inspection. A new Full Auto run clears it. If acquisition fails before a scan returns, the hold can be present without a tree. Only the most recent automatic scan is retained, even when the event list contains several attempts.
 
+A `QUEUE_CHANGED` hold means the connector or helper could not verify the selection again before the click. The order may still be unchanged. Starting in v0.1.52, read the code in brackets in the status message or open the latest `phase1.hold` event in `sig-assist-summary-connector.json`.
+
+| Field | What it records |
+| --- | --- |
+| `queueCheck` | The check that stopped the request. For example, `ROW_LOOKUP` means Framework could not retrieve an indexed cell, and `ROW_CONFLICT` means the indexed and visible reads disagreed. |
+| `queueRow` | Which row was being checked, when available. `MESSAGE`, `SENDER` and `PON` identify row roles only. |
+| `visibleIdentity` | Whether the fresh viewport already matched all three expected rows before individual cell reads. `NOT_CONFIRMED` can mean some rows were offscreen. Neither result authorizes a click. |
+
+`IDENTITY_MISMATCH` concerns the running software. Close older Sig-Assist tabs and restart the connector from one extracted build. Check the version and build ID in that page before testing. An uncertain outcome (`CHECK_FRAMEWORK`) requires inspecting Framework before taking further action because a click might have occurred. Never use another attempt to determine whether a previous one succeeded.
+
 ## Manual workflow
 
 1. Extract the complete current ZIP. Start `Start-Iguana-Connector.bat` **inside the same Windows/Citrix session as Framework**. A connector on a local PC cannot inspect fields inside a remote Citrix application.
